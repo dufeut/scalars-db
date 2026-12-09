@@ -1,0 +1,94 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	scalarsdb "github.com/dufeut/scalars-db"
+)
+
+const sample = "../../contract/examples/shop-v2-v4.migrations.json"
+
+func exec(t *testing.T, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code = run(args, &out, &errb, func(string) string { return "" })
+	return code, out.String(), errb.String()
+}
+
+func TestCheckCommand(t *testing.T) {
+	code, out, errs := exec(t, "check", sample)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	if strings.TrimSpace(out) != "ok" {
+		t.Fatalf("stdout %q", out)
+	}
+}
+
+func TestErrorFormat(t *testing.T) {
+	raw, err := os.ReadFile(sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := strings.Replace(string(raw), `"message": "`, `"message": "tampered `, 1)
+	if bad == string(raw) {
+		t.Fatal("sample has no message to tamper with")
+	}
+	path := filepath.Join(t.TempDir(), "bad.migrations.json")
+	if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errs := exec(t, "check", path)
+	if code != 1 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	if !strings.HasPrefix(errs, "error[checksum_mismatch]:") {
+		t.Fatalf("stderr %q", errs)
+	}
+	if !strings.Contains(errs, "--> revision ") {
+		t.Fatalf("no revision line: %q", errs)
+	}
+}
+
+func TestPlanJSON(t *testing.T) {
+	code, out, errs := exec(t, "plan", "--json", "../../contract/examples/shop-v0-v4.migrations.json")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	var res scalarsdb.Result
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if len(res.Revisions) != 4 {
+		t.Fatalf("%d revisions", len(res.Revisions))
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{},
+		{"nope"},
+		{"check"},
+		{"status", sample},                // no database
+		{"apply", sample},                 // no database
+		{"rollback", sample},              // no database, no --to
+		{"rollback", "--db", "x", sample}, // no --to
+		{"check", "--bogus", sample},
+	} {
+		if code, _, errs := exec(t, args...); code != 2 && !(len(args) == 0 && code == 0) {
+			t.Errorf("%v: exit %d (%s)", args, code, errs)
+		}
+	}
+}
+
+func TestMissingFile(t *testing.T) {
+	code, _, errs := exec(t, "check", "no-such-file.json")
+	if code != 1 || !strings.HasPrefix(errs, "error: ") {
+		t.Fatalf("exit %d: %q", code, errs)
+	}
+}

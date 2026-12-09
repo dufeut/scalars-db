@@ -1,0 +1,87 @@
+# scalars-db
+
+Applies Schema Studio `scalars-migrations/1` bundles to Postgres 16 or newer.
+It does migrations only: no introspection, no code generation, no auth.
+`id_default: uuidv7` emits `DEFAULT uuidv7()`, which needs Postgres 18; on an
+older server the run refuses with `unsupported_server` before changing anything.
+
+## Install
+
+    go install github.com/dufeut/scalars-db/cmd/scalars-db@latest
+
+## Commands
+
+    scalars-db apply    <bundle>             apply the pending revisions
+    scalars-db rollback <bundle> --to <n>    run the down steps back to version n
+    scalars-db status   <bundle>             show each revision as applied, partial or pending
+    scalars-db plan     <bundle>             print the SQL apply would run
+    scalars-db check    <bundle>             verify the bundle; no database needed
+
+Flags:
+
+| Flag | Meaning |
+| --- | --- |
+| `--db <url>` | Postgres URL; default `$SCALARS_DB_URL`. Needed by `apply`, `rollback`, `status`; optional for `plan` (offline without it) |
+| `--to <n>` | target version; required by `rollback` |
+| `--confirm-destroy` | allow steps marked destructive |
+| `--skip-scalars` | do not install the scalars schema; only check it exists |
+| `--lock-timeout <d>` | wait this long for another run on the database (default `30s`) |
+| `--json` | print the result as JSON on stdout |
+
+Progress goes to stderr, one line per event. Exit codes: 0 success, 1 a failed
+run, 2 bad usage.
+
+## Example
+
+    $ export SCALARS_DB_URL=postgres://postgres:postgres@localhost:54318/demo
+    $ scalars-db check shop.migrations.json
+    ok
+    $ scalars-db apply shop.migrations.json --confirm-destroy
+    scalars installed
+    revision 1 started
+    revision 1 done
+    ...
+    applied 1 create_shop
+    applied 2 rename_user_to_account_add_total
+    applied 3 drop_status_add_note
+    applied 4 restore_v2
+    current: 4
+    $ scalars-db apply shop.migrations.json --to 2
+    error[ahead_of_target]: the database is at version 4, past the target 2; use rollback to go back
+      --> revision 4
+
+(Progress lines go to stderr, the rest to stdout; `...` marks lines left out.)
+
+## Errors
+
+Errors print as `error[<code>]: <message>`, with `  --> revision <n>` on a
+second line when the error belongs to a revision. Codes: `invalid_bundle`,
+`checksum_mismatch`, `snapshot_mismatch`, `has_problems`,
+`unsupported_setting`, `unsupported_change`, `unsupported_backfill`,
+`scalars_too_old`, `scalars_missing`, `project_mismatch`, `behind_bundle`,
+`ahead_of_bundle`, `ahead_of_target`, `rollback_beyond_bundle`,
+`partial_revision`, `destructive_not_confirmed`, `backfill_required`,
+`enum_value_removed`, `unsupported_server`, `lock_timeout`, `sql_failed`.
+
+## Core API
+
+```go
+import scalarsdb "github.com/dufeut/scalars-db"
+
+cfg, _ := pgxpool.ParseConfig(url)
+cfg.MaxConns = 4 // at least 2 per concurrent Run
+pool, _ := pgxpool.NewWithConfig(ctx, cfg)
+res, err := scalarsdb.Run(ctx, scalarsdb.Job{
+	Action: scalarsdb.Apply, Bundle: raw,
+	OnEvent: func(e scalarsdb.Event) { log.Println(e.Kind, e.Version) },
+}, pool) // pool may be nil for Check and Plan
+var se *scalarsdb.Error
+if errors.As(err, &se) { log.Println(se.Code, se.Version, se.Message) }
+```
+
+The core never prints, exits, parses flags or reads the environment.
+
+## Bundle format
+
+The format, its JSON Schema, the `$db` settings catalogue and sample bundles
+live in [`contract/`](contract/).
