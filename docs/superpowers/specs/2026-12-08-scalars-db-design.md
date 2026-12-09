@@ -97,7 +97,8 @@ core serves all of them:
    run pulls jobs from the product over outbound HTTPS, or the **CLI** runs
    in their CI.
 
-**The core** (`pkg/`, importable Go):
+**The core** (the module's root package `scalarsdb`, importable Go; its
+helpers under `internal/`):
 
 - A **job** is the unit of work: a bundle, a target connection, an action
   (`apply`, `rollback`, `plan`, `status`, `check`) and options (`to`,
@@ -241,8 +242,10 @@ column that a re-run fills and finishes; status reports the revision as
 
 Reuse astroladb's version manager, adapted:
 
-- Table `scalars_db.migrations` (in its own schema): project id, version,
-  revision name, checksum, applied at, duration, direction.
+- Schema `scalars_db` with `project` (one row: project id, name, installed
+  scalars version) and `revisions` (one row per applied revision: version,
+  revision, name, checksum, segments done, partial, applied at, duration).
+  A rollback deletes the row: the table is what is applied now.
 - A database refuses a bundle whose `project.id` differs from what it has
   recorded.
 - Lock: Postgres advisory lock (`pg_advisory_lock` keyed on the project id),
