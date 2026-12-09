@@ -1,0 +1,88 @@
+This folder is the home of the format; scalars-gui tests against this copy.
+# scalars-migrations/1
+
+The migration bundle Schema Studio exports from its migrations page
+(`/studio/<id>/migrations`). It is the contract between the Studio and
+anything that builds storage from a schema.
+
+- `scalars-migrations-1.schema.json`: JSON Schema (draft 2020-12) for the bundle.
+- `examples/`: sample bundles exported from a fixed project. Build and test a
+  consumer against them.
+  - `shop-v0-v4.migrations.json`: from an empty database, the full history
+  - `shop-v2-v4.migrations.json`: upgrades a database at v2
+  - `shop-checkpoint-v2-v4.migrations.json`: from an empty database, starting
+    at the checkpoint v2
+
+## Out of scope here: database generators
+
+This repo produces bundles. It does not turn them into SQL or any other
+database's DDL. Postgres, MySQL, SQLite and other generators belong in a
+separate project that reads bundles. The conventions already agreed for a
+Postgres generator are recorded in
+`docs/superpowers/specs/2026-12-07-migration-export-design.md`, section
+"Conventions handed to a separate generator project".
+
+## What a bundle holds
+
+- `base`: the models file at `from`, or at `baseline` (`{}` when both are
+  absent).
+- `baseline`: present only when the bundle starts at a checkpoint (then `from`
+  is null). It names the version, with its checksum, that `base` stands in
+  for. See "Starting at a checkpoint".
+- One revision per version after `from` (or `baseline`), up to `to`. Each
+  revision holds:
+  - `up` and `down`: the steps, exactly as the Studio stores them
+  - `risk`: one list of marks per step
+  - `snapshot`: the models file after the revision
+  - `checksum`
+- Models files keep `$db`, the storage settings. Keys and values come from the
+  Studio's catalogue (`src/core/db.ts`). A consumer should refuse a setting it
+  doesn't support rather than ignore it.
+- `backfill` on `add_field` and `change_field` is the value for rows that
+  already exist. scalars has already checked it against the field's type.
+
+A consumer can either replay the steps, which keeps renames as renames, or
+compare snapshots.
+
+## Starting at a checkpoint
+
+A checkpoint is a version marked in the Studio as a starting point for new
+databases. A bundle that starts at one has `from: null`, its `base` is the
+checkpoint's models file, and `baseline` names the checkpoint. A runner:
+
+- on an empty database: applies `base`, records `baseline.checksum` as
+  applied, then applies the revisions
+- on a database already at or past the baseline: skips `base` and applies the
+  revisions after its current checksum
+- on a database before the baseline: this bundle can't upgrade it; export a
+  bundle from that database's version instead
+
+Checksums don't change: a revision has the same checksum whether or not the
+bundle starts at a checkpoint.
+
+## Checksums
+
+`checksum(N) = sha256_hex(JCS(content(N)) + checksum(N-1))`, starting from the
+literal `genesis` before version 1. `content(N)` is
+`{ version, message, createdAt, scalarsVersion, up, snapshot }`. JCS is RFC 8785.
+The chain always starts at version 1, so a revision has the same checksum in
+every bundle that contains it.
+
+## Compatibility
+
+- Consumers must ignore keys they don't know. Adding an optional key keeps `/1`.
+- A change that breaks consumers moves the format to `/2`, with a new schema file.
+- The published schema allows unknown keys. The Studio's tests check bundles
+  against a closed copy, so an undocumented key fails the build.
+
+## Updating
+
+`test/bundle-schema.test.ts` checks the schema, the examples and what the
+Studio emits against each other. After an intended change to the bundle,
+regenerate the examples from `packages/schema-studio`:
+
+```bash
+UPDATE_EXAMPLES=1 npx vitest run test/bundle-schema.test.ts
+```
+
+Then update the schema if the test still fails, and review the diff.

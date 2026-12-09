@@ -1,0 +1,397 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scalars.dev/schemas/scalars-migrations-1.schema.json",
+  "title": "scalars-migrations/1",
+  "description": "A migration bundle exported by Schema Studio. It records schema changes; it holds no SQL. Consumers must ignore keys they do not know: additive changes keep the /1 format.",
+  "type": "object",
+  "required": ["format", "project", "from", "to", "base", "revisions"],
+  "properties": {
+    "format": { "const": "scalars-migrations/1" },
+    "project": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" }
+      }
+    },
+    "from": {
+      "description": "The version the bundle starts after; null when it starts from an empty file.",
+      "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/versionRef" }]
+    },
+    "to": { "$ref": "#/$defs/versionRef" },
+    "baseline": {
+      "description": "The checkpoint `base` stands in for: the bundle is for an empty database, and `base` replaces every version up to this one. Present only when `from` is null.",
+      "$ref": "#/$defs/versionRef"
+    },
+    "base": {
+      "description": "The models file at `from`, or at `baseline`, with $db; {} when both are absent.",
+      "$ref": "#/$defs/modelsFile"
+    },
+    "revisions": {
+      "description": "One revision per version after `from` (or `baseline`), up to `to`, oldest first.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/revision" }
+    }
+  },
+  "if": { "required": ["baseline"] },
+  "then": { "properties": { "from": { "type": "null" } } },
+  "$defs": {
+    "checksum": {
+      "description": "sha256 hex of canonical(content) + the previous checksum; the chain starts from the literal \"genesis\" before version 1.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "versionRef": {
+      "type": "object",
+      "required": ["version", "checksum"],
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "checksum": { "$ref": "#/$defs/checksum" }
+      }
+    },
+    "revision": {
+      "type": "object",
+      "required": [
+        "revision",
+        "version",
+        "name",
+        "message",
+        "createdAt",
+        "scalarsVersion",
+        "hasProblems",
+        "up",
+        "down",
+        "risk",
+        "snapshot",
+        "checksum"
+      ],
+      "properties": {
+        "revision": {
+          "description": "The version number, zero-padded to at least 3 digits (wider when the bundle's highest version needs it).",
+          "type": "string",
+          "pattern": "^[0-9]{3,}$"
+        },
+        "version": { "type": "integer", "minimum": 1 },
+        "name": {
+          "description": "The message as snake_case, at most 50 characters; \"revision\" when nothing is left.",
+          "type": "string",
+          "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
+          "maxLength": 50
+        },
+        "message": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "scalarsVersion": { "type": "string" },
+        "hasProblems": {
+          "description": "True when scalars reported problems with the snapshot at commit time.",
+          "type": "boolean"
+        },
+        "up": {
+          "description": "The steps from the previous snapshot to this one, exactly as stored.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/step" }
+        },
+        "down": {
+          "description": "`up` inverted and reversed.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/step" }
+        },
+        "risk": {
+          "description": "One list of marks per step, in the same order as `up` and `down`.",
+          "type": "object",
+          "required": ["up", "down"],
+          "properties": {
+            "up": { "$ref": "#/$defs/riskLists" },
+            "down": { "$ref": "#/$defs/riskLists" }
+          }
+        },
+        "snapshot": {
+          "description": "The models file after this revision, with $db.",
+          "$ref": "#/$defs/modelsFile"
+        },
+        "checksum": { "$ref": "#/$defs/checksum" }
+      }
+    },
+    "riskLists": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": { "enum": ["destructive", "needs_data", "review"] },
+        "uniqueItems": true
+      }
+    },
+
+    "modelsFile": {
+      "description": "A scalars models file, plus Studio's $db settings. Domain, model and field definitions follow the scalars models format and are checked by scalars, not here.",
+      "type": "object",
+      "properties": {
+        "$schema": { "type": "string" },
+        "$db": { "$ref": "#/$defs/dbSettings" }
+      },
+      "patternProperties": { "^\\$": true },
+      "additionalProperties": {
+        "description": "A domain: model name to model definition.",
+        "type": "object",
+        "additionalProperties": { "$ref": "#/$defs/modelDef" }
+      }
+    },
+    "modelDef": {
+      "description": "Field name to field definition. Keys starting with $ are metadata, such as $value.",
+      "type": "object",
+      "properties": {
+        "$value": { "type": "boolean" },
+        "$db": { "$ref": "#/$defs/dbSettings" }
+      },
+      "patternProperties": { "^\\$": true },
+      "additionalProperties": { "$ref": "#/$defs/fieldDef" }
+    },
+    "fieldDef": {
+      "description": "A type name or reference, or an object with `type` and the type's settings.",
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string" },
+            "$db": { "$ref": "#/$defs/dbSettings" }
+          }
+        }
+      ]
+    },
+    "dbSettings": {
+      "description": "Settings that affect only storage. A setting at its default is never written. Keys and values come from Studio's catalogue; a consumer should refuse what it does not support.",
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+
+    "name": { "type": "string", "minLength": 1 },
+    "index": { "type": "integer", "minimum": 0 },
+    "modelKind": { "enum": ["entity", "value"] },
+    "rewrite": {
+      "description": "A reference rewritten by a rename. `at` uses the names as they are after the forward rename.",
+      "type": "object",
+      "required": ["at", "from", "to"],
+      "properties": {
+        "at": {
+          "type": "object",
+          "required": ["domain", "model", "field", "path"],
+          "properties": {
+            "domain": { "type": "string" },
+            "model": { "type": "string" },
+            "field": { "type": "string" },
+            "path": {
+              "type": "array",
+              "items": { "type": ["string", "integer"] }
+            }
+          }
+        },
+        "from": { "type": "string" },
+        "to": { "type": "string" }
+      }
+    },
+    "rewrites": { "type": "array", "items": { "$ref": "#/$defs/rewrite" } },
+    "reversed": {
+      "description": "Present on the inverse of a rename: undo the rewrites first, then rename.",
+      "const": true
+    },
+    "dbTarget": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["level"],
+          "properties": { "level": { "const": "project" } }
+        },
+        {
+          "type": "object",
+          "required": ["level", "domain", "model", "field"],
+          "properties": {
+            "level": { "const": "field" },
+            "domain": { "$ref": "#/$defs/name" },
+            "model": { "$ref": "#/$defs/name" },
+            "field": { "$ref": "#/$defs/name" }
+          }
+        }
+      ]
+    },
+
+    "step": {
+      "description": "One change to the models file. `kind` picks the shape.",
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "add_domain",
+            "remove_domain",
+            "rename_domain",
+            "add_model",
+            "remove_model",
+            "rename_model",
+            "set_model_kind",
+            "add_field",
+            "remove_field",
+            "rename_field",
+            "change_field",
+            "reorder_fields",
+            "set_db"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": { "enum": ["add_domain", "remove_domain"] }
+            }
+          },
+          "then": {
+            "required": ["name", "contents"],
+            "properties": {
+              "name": { "$ref": "#/$defs/name" },
+              "contents": {
+                "type": "object",
+                "additionalProperties": { "$ref": "#/$defs/modelDef" }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "rename_domain" } } },
+          "then": {
+            "required": ["from", "to", "rewrites"],
+            "properties": {
+              "from": { "$ref": "#/$defs/name" },
+              "to": { "$ref": "#/$defs/name" },
+              "rewrites": { "$ref": "#/$defs/rewrites" },
+              "reversed": { "$ref": "#/$defs/reversed" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "kind": { "enum": ["add_model", "remove_model"] } }
+          },
+          "then": {
+            "required": ["domain", "name", "definition", "index"],
+            "properties": {
+              "domain": { "$ref": "#/$defs/name" },
+              "name": { "$ref": "#/$defs/name" },
+              "definition": { "$ref": "#/$defs/modelDef" },
+              "index": { "$ref": "#/$defs/index" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "rename_model" } } },
+          "then": {
+            "required": ["domain", "from", "to", "rewrites"],
+            "properties": {
+              "domain": { "$ref": "#/$defs/name" },
+              "from": { "$ref": "#/$defs/name" },
+              "to": { "$ref": "#/$defs/name" },
+              "rewrites": { "$ref": "#/$defs/rewrites" },
+              "reversed": { "$ref": "#/$defs/reversed" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "set_model_kind" } } },
+          "then": {
+            "required": ["domain", "model", "from", "to"],
+            "properties": {
+              "domain": { "$ref": "#/$defs/name" },
+              "model": { "$ref": "#/$defs/name" },
+              "from": { "$ref": "#/$defs/modelKind" },
+              "to": { "$ref": "#/$defs/modelKind" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "add_field" } } },
+          "then": {
+            "required": ["domain", "model", "name", "definition", "index"],
+            "properties": {
+              "domain": { "$ref": "#/$defs/name" },
+              "model": { "$ref": "#/$defs/name" },
+              "name": { "$ref": "#/$defs/name" },
+              "definition": { "$ref": "#/$defs/fieldDef" },
+              "index": { "$ref": "#/$defs/index" },
+              "backfill": {
+                "description": "The value for rows that already exist. Absent when none was given; any JSON value, already checked by scalars."
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "remove_field" } } },
+          "then": {
+            "required": ["domain", "model", "name", "definition", "index"],
+            "properties": {
+              "domain": { "$ref": "#/$defs/name" },
+              "model": { "$ref": "#/$defs/name" },
+              "name": { "$ref": "#/$defs/name" },
+              "definition": { "$ref": "#/$defs/fieldDef" },
+              "index": { "$ref": "#/$defs/index" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "rename_field" } } },
+          "then": {
+            "required": ["domain", "model", "from", "to", "rewrites"],
+            "properties": {
+              "domain": { "$ref": "#/$defs/name" },
+              "model": { "$ref": "#/$defs/name" },
+              "from": { "$ref": "#/$defs/name" },
+              "to": { "$ref": "#/$defs/name" },
+              "rewrites": { "$ref": "#/$defs/rewrites" },
+              "reversed": { "$ref": "#/$defs/reversed" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "change_field" } } },
+          "then": {
+            "required": ["domain", "model", "name", "from", "to"],
+            "properties": {
+              "domain": { "$ref": "#/$defs/name" },
+              "model": { "$ref": "#/$defs/name" },
+              "name": { "$ref": "#/$defs/name" },
+              "from": { "$ref": "#/$defs/fieldDef" },
+              "to": { "$ref": "#/$defs/fieldDef" },
+              "backfill": {
+                "description": "The value for rows that already exist. Absent when none was given; any JSON value, already checked by scalars."
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "reorder_fields" } } },
+          "then": {
+            "required": ["domain", "model", "from", "to"],
+            "properties": {
+              "domain": { "$ref": "#/$defs/name" },
+              "model": { "$ref": "#/$defs/name" },
+              "from": { "type": "array", "items": { "$ref": "#/$defs/name" } },
+              "to": { "type": "array", "items": { "$ref": "#/$defs/name" } }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "set_db" } } },
+          "then": {
+            "required": ["target", "key"],
+            "description": "`from` and `to` are absent when the setting is at its default.",
+            "properties": {
+              "target": { "$ref": "#/$defs/dbTarget" },
+              "key": { "$ref": "#/$defs/name" },
+              "from": { "type": "string" },
+              "to": { "type": "string" }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

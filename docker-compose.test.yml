@@ -1,0 +1,13 @@
+services:
+  pg16:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "54316:5432"
+  pg18:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "54318:5432"

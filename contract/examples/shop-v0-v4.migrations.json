@@ -1,0 +1,889 @@
+{
+  "format": "scalars-migrations/1",
+  "project": {
+    "id": "id-1",
+    "name": "Shop"
+  },
+  "from": null,
+  "to": {
+    "version": 4,
+    "checksum": "a85ba14d0d7f08af7797bba1a94eebc1f1419241c9419e2810cda13305539a2f"
+  },
+  "base": {},
+  "revisions": [
+    {
+      "revision": "001",
+      "version": 1,
+      "name": "create_shop",
+      "message": "Create shop",
+      "createdAt": "2026-01-01T00:00:16.000Z",
+      "scalarsVersion": "0.10.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "add_domain",
+          "name": "auth",
+          "contents": {}
+        },
+        {
+          "kind": "add_model",
+          "domain": "auth",
+          "name": "user",
+          "definition": {},
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "auth",
+          "model": "user",
+          "name": "email",
+          "definition": "email",
+          "index": 0
+        },
+        {
+          "kind": "add_domain",
+          "name": "shop",
+          "contents": {}
+        },
+        {
+          "kind": "add_model",
+          "domain": "shop",
+          "name": "address",
+          "definition": {
+            "$value": true
+          },
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "shop",
+          "model": "address",
+          "name": "street",
+          "definition": "string",
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "shop",
+          "model": "address",
+          "name": "city",
+          "definition": "string",
+          "index": 1
+        },
+        {
+          "kind": "add_model",
+          "domain": "shop",
+          "name": "order",
+          "definition": {},
+          "index": 1
+        },
+        {
+          "kind": "add_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "customer",
+          "definition": {
+            "type": "link",
+            "to": "auth:user"
+          },
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "ship_to",
+          "definition": "address",
+          "index": 1
+        },
+        {
+          "kind": "add_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "status",
+          "definition": {
+            "type": "enum",
+            "values": [
+              "new",
+              "paid"
+            ]
+          },
+          "index": 2
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "project"
+          },
+          "key": "tables",
+          "to": "schema"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "shop",
+            "model": "order",
+            "field": "ship_to"
+          },
+          "key": "store",
+          "to": "columns"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "shop",
+            "model": "order",
+            "field": "customer"
+          },
+          "key": "on_delete",
+          "to": "cascade"
+        }
+      ],
+      "down": [
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "shop",
+            "model": "order",
+            "field": "customer"
+          },
+          "key": "on_delete",
+          "from": "cascade"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "shop",
+            "model": "order",
+            "field": "ship_to"
+          },
+          "key": "store",
+          "from": "columns"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "project"
+          },
+          "key": "tables",
+          "from": "schema"
+        },
+        {
+          "kind": "remove_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "status",
+          "definition": {
+            "type": "enum",
+            "values": [
+              "new",
+              "paid"
+            ]
+          },
+          "index": 2
+        },
+        {
+          "kind": "remove_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "ship_to",
+          "definition": "address",
+          "index": 1
+        },
+        {
+          "kind": "remove_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "customer",
+          "definition": {
+            "type": "link",
+            "to": "auth:user"
+          },
+          "index": 0
+        },
+        {
+          "kind": "remove_model",
+          "domain": "shop",
+          "name": "order",
+          "definition": {},
+          "index": 1
+        },
+        {
+          "kind": "remove_field",
+          "domain": "shop",
+          "model": "address",
+          "name": "city",
+          "definition": "string",
+          "index": 1
+        },
+        {
+          "kind": "remove_field",
+          "domain": "shop",
+          "model": "address",
+          "name": "street",
+          "definition": "string",
+          "index": 0
+        },
+        {
+          "kind": "remove_model",
+          "domain": "shop",
+          "name": "address",
+          "definition": {
+            "$value": true
+          },
+          "index": 0
+        },
+        {
+          "kind": "remove_domain",
+          "name": "shop",
+          "contents": {}
+        },
+        {
+          "kind": "remove_field",
+          "domain": "auth",
+          "model": "user",
+          "name": "email",
+          "definition": "email",
+          "index": 0
+        },
+        {
+          "kind": "remove_model",
+          "domain": "auth",
+          "name": "user",
+          "definition": {},
+          "index": 0
+        },
+        {
+          "kind": "remove_domain",
+          "name": "auth",
+          "contents": {}
+        }
+      ],
+      "risk": {
+        "up": [
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [
+            "review"
+          ],
+          []
+        ],
+        "down": [
+          [],
+          [
+            "review"
+          ],
+          [],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [],
+          [],
+          [],
+          [],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          []
+        ]
+      },
+      "snapshot": {
+        "auth": {
+          "user": {
+            "email": "email"
+          }
+        },
+        "shop": {
+          "address": {
+            "$value": true,
+            "street": "string",
+            "city": "string"
+          },
+          "order": {
+            "customer": {
+              "type": "link",
+              "to": "auth:user",
+              "$db": {
+                "on_delete": "cascade"
+              }
+            },
+            "ship_to": {
+              "type": "address",
+              "$db": {
+                "store": "columns"
+              }
+            },
+            "status": {
+              "type": "enum",
+              "values": [
+                "new",
+                "paid"
+              ]
+            }
+          }
+        },
+        "$db": {
+          "tables": "schema"
+        }
+      },
+      "checksum": "e97deec1d403a7857bee8f0d5cc7b6279f3af8cf819fa0475726158e0432983e"
+    },
+    {
+      "revision": "002",
+      "version": 2,
+      "name": "rename_user_to_account_add_total",
+      "message": "Rename user to account, add total",
+      "createdAt": "2026-01-01T00:00:20.000Z",
+      "scalarsVersion": "0.10.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "rename_model",
+          "domain": "auth",
+          "from": "user",
+          "to": "account",
+          "rewrites": [
+            {
+              "at": {
+                "domain": "shop",
+                "model": "order",
+                "field": "customer",
+                "path": [
+                  "to"
+                ]
+              },
+              "from": "auth:user",
+              "to": "auth:account"
+            }
+          ]
+        },
+        {
+          "kind": "rename_field",
+          "domain": "shop",
+          "model": "order",
+          "from": "customer",
+          "to": "buyer",
+          "rewrites": []
+        },
+        {
+          "kind": "add_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "total",
+          "definition": {
+            "type": "decimal",
+            "precision": 12,
+            "scale": 2
+          },
+          "index": 3,
+          "backfill": "0.00"
+        }
+      ],
+      "down": [
+        {
+          "kind": "remove_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "total",
+          "definition": {
+            "type": "decimal",
+            "precision": 12,
+            "scale": 2
+          },
+          "index": 3
+        },
+        {
+          "kind": "rename_field",
+          "domain": "shop",
+          "model": "order",
+          "from": "buyer",
+          "to": "customer",
+          "rewrites": [],
+          "reversed": true
+        },
+        {
+          "kind": "rename_model",
+          "domain": "auth",
+          "from": "account",
+          "to": "user",
+          "rewrites": [
+            {
+              "at": {
+                "domain": "shop",
+                "model": "order",
+                "field": "customer",
+                "path": [
+                  "to"
+                ]
+              },
+              "from": "auth:user",
+              "to": "auth:account"
+            }
+          ],
+          "reversed": true
+        }
+      ],
+      "risk": {
+        "up": [
+          [],
+          [],
+          []
+        ],
+        "down": [
+          [
+            "destructive"
+          ],
+          [],
+          []
+        ]
+      },
+      "snapshot": {
+        "auth": {
+          "account": {
+            "email": "email"
+          }
+        },
+        "shop": {
+          "address": {
+            "$value": true,
+            "street": "string",
+            "city": "string"
+          },
+          "order": {
+            "buyer": {
+              "type": "link",
+              "to": "auth:account",
+              "$db": {
+                "on_delete": "cascade"
+              }
+            },
+            "ship_to": {
+              "type": "address",
+              "$db": {
+                "store": "columns"
+              }
+            },
+            "status": {
+              "type": "enum",
+              "values": [
+                "new",
+                "paid"
+              ]
+            },
+            "total": {
+              "type": "decimal",
+              "precision": 12,
+              "scale": 2
+            }
+          }
+        },
+        "$db": {
+          "tables": "schema"
+        }
+      },
+      "checksum": "5e1cd2d6a8aa2f08f33d7e2e2a9578b1a442ebf105d1bf9e7f2407a5271b23fa"
+    },
+    {
+      "revision": "003",
+      "version": 3,
+      "name": "drop_status_add_note",
+      "message": "Drop status, add note",
+      "createdAt": "2026-01-01T00:00:25.000Z",
+      "scalarsVersion": "0.10.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "remove_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "status",
+          "definition": {
+            "type": "enum",
+            "values": [
+              "new",
+              "paid"
+            ]
+          },
+          "index": 2
+        },
+        {
+          "kind": "add_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "note",
+          "definition": {
+            "type": "text",
+            "nullable": true
+          },
+          "index": 3
+        },
+        {
+          "kind": "change_field",
+          "domain": "shop",
+          "model": "address",
+          "name": "city",
+          "from": "string",
+          "to": {
+            "type": "string",
+            "length": 100
+          }
+        },
+        {
+          "kind": "reorder_fields",
+          "domain": "shop",
+          "model": "order",
+          "from": [
+            "buyer",
+            "ship_to",
+            "total",
+            "note"
+          ],
+          "to": [
+            "total",
+            "buyer",
+            "ship_to",
+            "note"
+          ]
+        }
+      ],
+      "down": [
+        {
+          "kind": "reorder_fields",
+          "domain": "shop",
+          "model": "order",
+          "from": [
+            "total",
+            "buyer",
+            "ship_to",
+            "note"
+          ],
+          "to": [
+            "buyer",
+            "ship_to",
+            "total",
+            "note"
+          ]
+        },
+        {
+          "kind": "change_field",
+          "domain": "shop",
+          "model": "address",
+          "name": "city",
+          "from": {
+            "type": "string",
+            "length": 100
+          },
+          "to": "string"
+        },
+        {
+          "kind": "remove_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "note",
+          "definition": {
+            "type": "text",
+            "nullable": true
+          },
+          "index": 3
+        },
+        {
+          "kind": "add_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "status",
+          "definition": {
+            "type": "enum",
+            "values": [
+              "new",
+              "paid"
+            ]
+          },
+          "index": 2
+        }
+      ],
+      "risk": {
+        "up": [
+          [
+            "destructive"
+          ],
+          [],
+          [
+            "review"
+          ],
+          []
+        ],
+        "down": [
+          [],
+          [
+            "review"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "needs_data"
+          ]
+        ]
+      },
+      "snapshot": {
+        "auth": {
+          "account": {
+            "email": "email"
+          }
+        },
+        "shop": {
+          "address": {
+            "$value": true,
+            "street": "string",
+            "city": {
+              "type": "string",
+              "length": 100
+            }
+          },
+          "order": {
+            "total": {
+              "type": "decimal",
+              "precision": 12,
+              "scale": 2
+            },
+            "buyer": {
+              "type": "link",
+              "to": "auth:account",
+              "$db": {
+                "on_delete": "cascade"
+              }
+            },
+            "ship_to": {
+              "type": "address",
+              "$db": {
+                "store": "columns"
+              }
+            },
+            "note": {
+              "type": "text",
+              "nullable": true
+            }
+          }
+        },
+        "$db": {
+          "tables": "schema"
+        }
+      },
+      "checksum": "842b7b5e5b14f0e372474b13584019f383536259ea75a333041c136987ca9017"
+    },
+    {
+      "revision": "004",
+      "version": 4,
+      "name": "restore_v2",
+      "message": "Restore v2",
+      "createdAt": "2026-01-01T00:00:27.000Z",
+      "scalarsVersion": "0.10.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "reorder_fields",
+          "domain": "shop",
+          "model": "order",
+          "from": [
+            "total",
+            "buyer",
+            "ship_to",
+            "note"
+          ],
+          "to": [
+            "buyer",
+            "ship_to",
+            "total",
+            "note"
+          ]
+        },
+        {
+          "kind": "change_field",
+          "domain": "shop",
+          "model": "address",
+          "name": "city",
+          "from": {
+            "type": "string",
+            "length": 100
+          },
+          "to": "string"
+        },
+        {
+          "kind": "remove_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "note",
+          "definition": {
+            "type": "text",
+            "nullable": true
+          },
+          "index": 3
+        },
+        {
+          "kind": "add_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "status",
+          "definition": {
+            "type": "enum",
+            "values": [
+              "new",
+              "paid"
+            ]
+          },
+          "index": 2
+        }
+      ],
+      "down": [
+        {
+          "kind": "remove_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "status",
+          "definition": {
+            "type": "enum",
+            "values": [
+              "new",
+              "paid"
+            ]
+          },
+          "index": 2
+        },
+        {
+          "kind": "add_field",
+          "domain": "shop",
+          "model": "order",
+          "name": "note",
+          "definition": {
+            "type": "text",
+            "nullable": true
+          },
+          "index": 3
+        },
+        {
+          "kind": "change_field",
+          "domain": "shop",
+          "model": "address",
+          "name": "city",
+          "from": "string",
+          "to": {
+            "type": "string",
+            "length": 100
+          }
+        },
+        {
+          "kind": "reorder_fields",
+          "domain": "shop",
+          "model": "order",
+          "from": [
+            "buyer",
+            "ship_to",
+            "total",
+            "note"
+          ],
+          "to": [
+            "total",
+            "buyer",
+            "ship_to",
+            "note"
+          ]
+        }
+      ],
+      "risk": {
+        "up": [
+          [],
+          [
+            "review"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "needs_data"
+          ]
+        ],
+        "down": [
+          [
+            "destructive"
+          ],
+          [],
+          [
+            "review"
+          ],
+          []
+        ]
+      },
+      "snapshot": {
+        "auth": {
+          "account": {
+            "email": "email"
+          }
+        },
+        "shop": {
+          "address": {
+            "$value": true,
+            "street": "string",
+            "city": "string"
+          },
+          "order": {
+            "buyer": {
+              "type": "link",
+              "to": "auth:account",
+              "$db": {
+                "on_delete": "cascade"
+              }
+            },
+            "ship_to": {
+              "type": "address",
+              "$db": {
+                "store": "columns"
+              }
+            },
+            "status": {
+              "type": "enum",
+              "values": [
+                "new",
+                "paid"
+              ]
+            },
+            "total": {
+              "type": "decimal",
+              "precision": 12,
+              "scale": 2
+            }
+          }
+        },
+        "$db": {
+          "tables": "schema"
+        }
+      },
+      "checksum": "a85ba14d0d7f08af7797bba1a94eebc1f1419241c9419e2810cda13305539a2f"
+    }
+  ]
+}
