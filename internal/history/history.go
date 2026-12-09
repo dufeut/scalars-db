@@ -1,0 +1,119 @@
+// Package history keeps what has been applied in the scalars_db schema.
+package history
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Querier is satisfied by *pgxpool.Pool and pgx.Tx.
+type Querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// Applied is one row of scalars_db.revisions.
+type Applied struct {
+	Version      int
+	SegmentsDone int
+	Revision     string
+	Name         string
+	Checksum     string
+	Partial      bool
+	Baseline     bool
+	AppliedAt    time.Time
+}
+
+// State is what the database says has been applied.
+type State struct {
+	ProjectID      string
+	ProjectName    string
+	ScalarsVersion string
+	Applied        []Applied // ordered by version
+}
+
+const ensureSQL = `
+CREATE SCHEMA IF NOT EXISTS scalars_db;
+CREATE TABLE IF NOT EXISTS scalars_db.project (
+  one boolean PRIMARY KEY DEFAULT true CHECK (one),
+  id text NOT NULL, name text NOT NULL, scalars_version text);
+CREATE TABLE IF NOT EXISTS scalars_db.revisions (
+  version integer PRIMARY KEY, revision text NOT NULL, name text NOT NULL,
+  checksum text NOT NULL, segments_done integer NOT NULL,
+  partial boolean NOT NULL, baseline boolean NOT NULL DEFAULT false,
+  applied_at timestamptz NOT NULL DEFAULT now(), duration_ms bigint NOT NULL DEFAULT 0);
+`
+
+// Ensure creates the scalars_db schema and tables if missing.
+func Ensure(ctx context.Context, pool *pgxpool.Pool) error {
+	_, err := pool.Exec(ctx, ensureSQL)
+	return err
+}
+
+// Load reads the project row and every applied revision.
+func Load(ctx context.Context, q Querier) (*State, error) {
+	st := &State{}
+	var sv *string
+	err := q.QueryRow(ctx, `SELECT id, name, scalars_version FROM scalars_db.project`).Scan(&st.ProjectID, &st.ProjectName, &sv)
+	if err != nil && err != pgx.ErrNoRows {
+		return nil, err
+	}
+	if sv != nil {
+		st.ScalarsVersion = *sv
+	}
+	rows, err := q.Query(ctx, `SELECT version, segments_done, revision, name, checksum, partial, baseline, applied_at
+		FROM scalars_db.revisions ORDER BY version`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a Applied
+		if err := rows.Scan(&a.Version, &a.SegmentsDone, &a.Revision, &a.Name, &a.Checksum, &a.Partial, &a.Baseline, &a.AppliedAt); err != nil {
+			return nil, err
+		}
+		st.Applied = append(st.Applied, a)
+	}
+	return st, rows.Err()
+}
+
+// SetProject records the project identity (insert or update the single row).
+func SetProject(ctx context.Context, tx pgx.Tx, id, name string) error {
+	return exec(ctx, tx, `INSERT INTO scalars_db.project (id, name) VALUES ($1, $2)
+		ON CONFLICT (one) DO UPDATE SET id = EXCLUDED.id, name = EXCLUDED.name`, id, name)
+}
+
+// SetScalarsVersion records the scalars version of the last applied revision.
+func SetScalarsVersion(ctx context.Context, tx pgx.Tx, v string) error {
+	return exec(ctx, tx, `UPDATE scalars_db.project SET scalars_version = $1`, v)
+}
+
+// Upsert inserts or updates a revision row; d is the time the work took.
+func Upsert(ctx context.Context, tx pgx.Tx, a Applied, d time.Duration) error {
+	return exec(ctx, tx, `INSERT INTO scalars_db.revisions
+		(version, revision, name, checksum, segments_done, partial, baseline, duration_ms)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		ON CONFLICT (version) DO UPDATE SET revision = EXCLUDED.revision, name = EXCLUDED.name,
+		  checksum = EXCLUDED.checksum, segments_done = EXCLUDED.segments_done,
+		  partial = EXCLUDED.partial, baseline = EXCLUDED.baseline,
+		  applied_at = now(), duration_ms = EXCLUDED.duration_ms`,
+		a.Version, a.Revision, a.Name, a.Checksum, a.SegmentsDone, a.Partial, a.Baseline, d.Milliseconds())
+}
+
+// Delete removes a revision row (used by rollback).
+func Delete(ctx context.Context, tx pgx.Tx, version int) error {
+	return exec(ctx, tx, `DELETE FROM scalars_db.revisions WHERE version = $1`, version)
+}
+
+func exec(ctx context.Context, e execer, sql string, args ...any) error {
+	_, err := e.Exec(ctx, sql, args...)
+	return err
+}
