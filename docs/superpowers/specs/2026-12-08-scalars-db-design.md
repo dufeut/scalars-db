@@ -17,6 +17,11 @@ ship.
 
 ## Goals
 
+- One core usable by every way a customer might run migrations: a worker in
+  the product's backend (hosted or connected databases), an agent in the
+  customer's network, or a CLI in their CI. A wider customer base is the
+  reason.
+
 - Apply a bundle to a Postgres database: every revision not yet applied, in
   order, each in its own transaction.
 - Verify the checksum chain before anything runs; refuse on a mismatch.
@@ -36,8 +41,10 @@ ship.
 - Diffing schemas or detecting renames. Studio does that; scalars-db replays
   the steps it is given.
 - Code generation of any kind (types, APIs, SDKs).
-- Authentication and user management. Studio uses Zitadel; scalars-db only
-  needs a database connection string.
+- Authentication and user management. The product uses Zitadel;
+  scalars-db only needs a database connection, and the agent only a token.
+- The product's backend: job queues, retries, approvals, storing database
+  credentials. scalars-db is what such a backend calls.
 - Databases other than Postgres, for now.
 
 ## Anti-goals (failure even if it works)
@@ -75,9 +82,59 @@ ship.
 
 ## The how, as decided
 
-### Commands
+### One core, three ways to run it
 
-A CLI, `scalars-db` (name open, see below):
+Customers differ in where their database lives, so scalars-db is a core
+library with thin shells around it. The industry has three shapes, and the
+core serves all of them:
+
+1. **Hosted** (as Supabase, Neon, PlanetScale): the product hosts the
+   database; a **worker** in the product's backend runs migration jobs.
+2. **Connected** (as Bytebase): the customer's database, reached by the
+   product's backend; the same **worker**, pointed at their database.
+3. **Customer-run** (as Atlas, Flyway, Terraform Cloud agents): the
+   customer's database, reached only from their network. An **agent** they
+   run pulls jobs from the product over outbound HTTPS, or the **CLI** runs
+   in their CI.
+
+**The core** (`pkg/`, importable Go):
+
+- A **job** is the unit of work: a bundle, a target connection, an action
+  (`apply`, `rollback`, `plan`, `status`, `check`) and options (`to`,
+  `confirmDestroy`, lock timeout). Every shell builds a job and hands it to
+  the core.
+- The core returns a structured **result** (revisions applied, SQL run,
+  durations, final state) and emits **events** while it works (revision
+  started, backfill progress, revision done, failed), through a callback.
+  Shells turn events into log lines (CLI), job status updates (worker) or
+  reports back to the product (agent).
+- Errors are typed values with a stable code (`checksum_mismatch`,
+  `unsupported_setting`, `destructive_not_confirmed`, `project_mismatch`,
+  `behind_baseline`, ...), so an API can show them and a product can
+  translate them.
+- No global state, no printing, no `os.Exit`, no flag parsing, no reading
+  environment variables. Context cancellation stops between statements and
+  between backfill batches. Logging is injected.
+- The connection is given to it (a pgx pool or a DSN); the core never
+  stores credentials.
+
+**The shells:**
+
+- **CLI** (first): flags → job → printed result. Also the main test
+  harness for the core.
+- **Worker** (later): a library entry point the product's backend calls
+  with a job; queueing, retries and storing secrets are the backend's job.
+- **Agent** (later): a long-running process that pulls jobs from the
+  product and reports events back. Needs the product's job API, which does
+  not exist yet (Studio has no backend). Its machine identity comes from
+  Zitadel; scalars-db only sends the token it is configured with.
+
+The order is my call: the CLI is thinnest and exercises the whole core;
+the worker and agent wait until the product has a backend to talk to.
+
+### CLI commands
+
+`scalars-db` (name open, see below):
 
 - `apply <bundle> --db <url>`: verify, then apply pending revisions up to
   `to`. `--to <version>` stops earlier. `--confirm-destroy` is required when
