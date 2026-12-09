@@ -89,19 +89,16 @@ func withColumn(expr, column string) string {
 	return valueWord.ReplaceAllLiteralString(expr, column)
 }
 
+var plainInt = regexp.MustCompile(`^[0-9]+$`)
+
+// format returns a setting value as SQL text. Only plain non-negative
+// integers are accepted, since the result is pasted into DDL.
 func format(v any) (string, error) {
-	switch x := v.(type) {
-	case json.Number:
-		return x.String(), nil
-	case string:
-		return x, nil
-	case bool:
-		if x {
-			return "true", nil
-		}
-		return "false", nil
+	n, ok := v.(json.Number)
+	if !ok || !plainInt.MatchString(n.String()) {
+		return "", fmt.Errorf("catalog: setting value %v must be a non-negative integer", v)
 	}
-	return "", fmt.Errorf("catalog: cannot format setting value of type %T", v)
+	return n.String(), nil
 }
 
 // Column returns the SQL type and column CHECKs for a field of type t with the

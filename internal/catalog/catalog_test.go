@@ -77,3 +77,20 @@ func TestLookupAliasAndVersion(t *testing.T) {
 		t.Fatal("empty SQL")
 	}
 }
+
+func TestColumnRejectsNonIntegers(t *testing.T) {
+	cases := []struct{ typ, settings string }{
+		{"decimal", `{"precision":"2); DROP TABLE x; --"}`},
+		{"string", `{"length":"1 OR 1=1"}`},
+		{"string", `{"length":true}`},
+		{"string", `{"length":-5}`},
+		{"string", `{"length":1.5}`},
+		{"decimal", `{"precision":1e2}`},
+	}
+	for _, c := range cases {
+		ty, _ := Default().Lookup(c.typ)
+		if _, _, err := Default().Column(ty, settings(t, c.settings), `"c"`, true); err == nil {
+			t.Errorf("%s %s: want error", c.typ, c.settings)
+		}
+	}
+}
