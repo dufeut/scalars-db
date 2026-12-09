@@ -24,8 +24,10 @@ import (
 //
 // pool may be nil for Check, and for Plan (the plan is then from the bundle's
 // start, as for an empty database or one at the bundle's from). Apply and
-// Rollback hold one pool connection for the project lock for the whole run,
-// so their pool needs at least 2 connections (MaxConns >= 2).
+// Rollback take a database-wide lock (one project per database) and hold one
+// pool connection for it for the whole run, also while waiting for it, so
+// the pool needs at least 2 connections per concurrent Run on it (MaxConns
+// >= 2 is checked; more concurrent runs need more).
 //
 // Every refusal is checked before anything changes. A failure part-way
 // through Apply or Rollback returns the result so far with the error; Apply
@@ -109,10 +111,10 @@ func (r *runner) lockTimeout() time.Duration {
 	return DefaultLockTimeout
 }
 
-// lockAndLoad takes the project lock, creates the history tables if
+// lockAndLoad takes the database lock, creates the history tables if
 // missing, loads the state and refuses another project's database.
 func (r *runner) lockAndLoad(ctx context.Context) (func(), *history.State, error) {
-	release, err := history.Lock(ctx, r.pool, r.b.Project.ID, r.lockTimeout())
+	release, err := history.Lock(ctx, r.pool, r.lockTimeout())
 	if err != nil {
 		return nil, nil, err
 	}

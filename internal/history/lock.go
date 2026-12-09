@@ -11,15 +11,20 @@ import (
 
 const lockPoll = 250 * time.Millisecond
 
-// Lock takes a session advisory lock for the project on a dedicated
-// connection, polling until timeout (lock_timeout). release is safe to call
-// more than once.
-func Lock(ctx context.Context, pool *pgxpool.Pool, projectID string, timeout time.Duration) (func(), error) {
+// lockKey is the advisory lock's key. It is fixed, so the lock is
+// database-wide: a database holds exactly one project, and two projects
+// racing on an empty database must not both pass the project check.
+const lockKey = "scalars-db"
+
+// Lock takes the database-wide session advisory lock on a dedicated
+// connection, polling until timeout (lock_timeout). The connection is held
+// while waiting and until release. release is safe to call more than once.
+func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (func(), error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return nil, err
 	}
-	key := "scalars-db:" + projectID
+	key := lockKey
 	deadline := time.Now().Add(timeout)
 	for {
 		var got bool
@@ -36,7 +41,7 @@ func Lock(ctx context.Context, pool *pgxpool.Pool, projectID string, timeout tim
 		}
 		if wait <= 0 {
 			conn.Release()
-			return nil, errs.New(errs.LockTimeout, "another run holds the lock for project %q (waited %s)", projectID, timeout)
+			return nil, errs.New(errs.LockTimeout, "another scalars-db run holds the lock on this database (waited %s)", timeout)
 		}
 		select {
 		case <-ctx.Done():

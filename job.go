@@ -24,7 +24,7 @@ const (
 )
 
 // DefaultLockTimeout is how long a run waits for another run on the same
-// project when Job.LockTimeout is 0.
+// database when Job.LockTimeout is 0.
 const DefaultLockTimeout = 30 * time.Second
 
 // Job is one unit of work.
@@ -41,7 +41,7 @@ type Job struct {
 	// SkipScalars leaves installing the scalars schema to the customer; the
 	// run then only checks that it exists.
 	SkipScalars bool
-	// LockTimeout bounds the wait for the project lock; 0 means
+	// LockTimeout bounds the wait for the database lock; 0 means
 	// DefaultLockTimeout.
 	LockTimeout time.Duration
 	// OnEvent receives progress events, from the goroutine that called Run.

@@ -709,3 +709,49 @@ func TestScalarsDowngradeRefused(t *testing.T) {
 		t.Errorf("recorded version changed to %q", st.ScalarsVersion)
 	}
 }
+
+// TestTwoProjectsRace: the lock is per database, so two projects applying
+// to one empty database never both pass the project check.
+func TestTwoProjectsRace(t *testing.T) {
+	pool := testdb.New(t, url16)
+	raws := [][]byte{
+		sample(t, "shop-v0-v4"),
+		edit(t, sample(t, "shop-v0-v4"), func(top *jsonx.Object) {
+			p, _ := top.Get("project")
+			p.(*jsonx.Object).Set("id", "id-other")
+		}),
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = scalarsdb.Run(context.Background(), apply(raws[i], nil), pool)
+		}()
+	}
+	wg.Wait()
+	winner := -1
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			if winner != -1 {
+				t.Fatal("both projects succeeded")
+			}
+			winner = i
+		case codeOf(err) != scalarsdb.ProjectMismatch:
+			t.Fatalf("run %d: want project_mismatch, got %v", i, err)
+		}
+	}
+	if winner == -1 {
+		t.Fatalf("no run succeeded: %v", errs)
+	}
+	st, err := history.Load(context.Background(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"id-1", "id-other"}[winner]
+	if st.ProjectID != want || len(st.Applied) != 4 {
+		t.Fatalf("want project %s with 4 rows, got %s with %v", want, st.ProjectID, versions(st.Applied))
+	}
+}
