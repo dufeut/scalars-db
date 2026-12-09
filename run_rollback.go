@@ -1,0 +1,123 @@
+package scalarsdb
+
+import (
+	"context"
+	"time"
+
+	"github.com/dufeut/scalars-db/internal/errs"
+	"github.com/dufeut/scalars-db/internal/history"
+	"github.com/dufeut/scalars-db/internal/sqlplan"
+	"github.com/jackc/pgx/v5"
+)
+
+// rollback runs the down steps of each applied revision in (To, current],
+// newest first, each in one transaction that ends by deleting its history
+// row.
+func (r *runner) rollback(ctx context.Context) (*Result, error) {
+	release, st, err := r.lockAndLoad(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	to, start := *r.job.To, r.b.Start()
+	if to < start.Version {
+		return nil, coded(errs.RollbackBeyondBundle, to, "this bundle starts at version %d; it cannot roll back to %d", start.Version, to)
+	}
+	var inRange []history.Applied
+	for _, a := range st.Applied {
+		if a.Baseline && to < a.Version {
+			return nil, coded(errs.RollbackBeyondBundle, a.Version, "version %d was built from a checkpoint's base; the database cannot be rolled back below it", a.Version)
+		}
+		if a.Version > to {
+			inRange = append(inRange, a)
+		}
+	}
+	res := &Result{Action: Rollback, Current: current(st)}
+	if len(inRange) == 0 {
+		return res, nil
+	}
+	if cur := inRange[len(inRange)-1].Version; cur > r.b.To.Version {
+		return nil, coded(errs.AheadOfBundle, cur, "the database is at version %d, past the bundle's last version %d", cur, r.b.To.Version)
+	}
+
+	units := make([]*unit, 0, len(inRange))
+	for i := len(inRange) - 1; i >= 0; i-- { // newest first
+		a := inRange[i]
+		if a.Partial {
+			return nil, coded(errs.PartialRevision, a.Version, "revision %d is partially applied; apply the bundle again to finish it before rolling back", a.Version)
+		}
+		rev := r.revision(a.Version)
+		if rev == nil {
+			return nil, coded(errs.RollbackBeyondBundle, a.Version, "the bundle has no revision %d", a.Version)
+		}
+		if a.Checksum != rev.Checksum {
+			return nil, coded(errs.ChecksumMismatch, a.Version, "version %d in the database has checksum %s, the bundle has %s", a.Version, a.Checksum, rev.Checksum)
+		}
+		units = append(units, &unit{version: rev.Version, revision: rev.Revision, name: rev.Name, checksum: rev.Checksum, rev: rev})
+	}
+	if !r.job.ConfirmDestroy {
+		for _, u := range units {
+			if u.rev.Destructive(true) {
+				return nil, coded(errs.DestructiveNotConfirmed, u.version, "rolling back revision %d has steps marked destructive; confirm to roll it back", u.version)
+			}
+		}
+	}
+	if err := r.planUnits(units, true); err != nil {
+		return nil, err
+	}
+	if err := r.checkServer(ctx, units); err != nil {
+		return nil, err
+	}
+	if err := r.prepare(ctx, st); err != nil {
+		return nil, err
+	}
+
+	for i, u := range units {
+		rr, err := r.rollbackUnit(ctx, u)
+		if err != nil {
+			r.log.Error("rollback failed", "version", u.version, "err", err)
+			r.emit(Event{Kind: Failed, Version: u.version, Revision: u.revision, Err: err})
+			return res, err
+		}
+		res.Revisions = append(res.Revisions, rr)
+		res.Current = to
+		if i+1 < len(units) {
+			res.Current = units[i+1].version
+		} else if j := len(st.Applied) - len(inRange) - 1; j >= 0 {
+			res.Current = st.Applied[j].Version
+		}
+	}
+	return res, nil
+}
+
+// rollbackUnit runs u's down plan and deletes its history row, all in one
+// transaction (batched statements repeat inside it).
+func (r *runner) rollbackUnit(ctx context.Context, u *unit) (RevisionResult, error) {
+	r.log.Info("rolling back revision", "version", u.version, "revision", u.revision)
+	r.emit(Event{Kind: RevisionStarted, Version: u.version, Revision: u.revision})
+	t0 := time.Now()
+	var stmtFail error
+	err := r.inTx(ctx, func(tx pgx.Tx) error {
+		for _, seg := range u.plan.Segments {
+			for _, st := range seg.Statements {
+				if err := r.statement(ctx, tx, u, st); err != nil {
+					stmtFail = err
+					return err
+				}
+			}
+		}
+		return history.Delete(ctx, tx, u.version)
+	})
+	if stmtFail != nil {
+		return RevisionResult{}, stmtFail
+	}
+	if err != nil {
+		return RevisionResult{}, recordErr(ctx, u.version, err)
+	}
+	d := time.Since(t0)
+	r.log.Info("revision rolled back", "version", u.version, "duration", d)
+	r.emit(Event{Kind: RevisionDone, Version: u.version, Revision: u.revision})
+	return RevisionResult{Version: u.version, Revision: u.revision, Name: u.name, State: StateRolledBack,
+		SQL: sqlplan.Text(u.plan.Segments), Duration: d}, nil
+}

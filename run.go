@@ -1,0 +1,371 @@
+package scalarsdb
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dufeut/scalars-db/internal/bundle"
+	"github.com/dufeut/scalars-db/internal/catalog"
+	"github.com/dufeut/scalars-db/internal/errs"
+	"github.com/dufeut/scalars-db/internal/history"
+	"github.com/dufeut/scalars-db/internal/sqlplan"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Run does job against the database behind pool and returns what it did.
+//
+// pool may be nil for Check, and for Plan (the plan is then from the bundle's
+// start, as for an empty database or one at the bundle's from). Apply and
+// Rollback hold one pool connection for the project lock for the whole run,
+// so their pool needs at least 2 connections (MaxConns >= 2).
+//
+// Every refusal is checked before anything changes. A failure part-way
+// through Apply or Rollback returns the result so far with the error; Apply
+// can then be run again and resumes. Cancelling ctx stops the run between
+// statements and between backfill batches; the error then wraps ctx.Err().
+// Failures with a stable code are *Error values.
+func Run(ctx context.Context, job Job, pool *pgxpool.Pool) (*Result, error) {
+	switch job.Action {
+	case Apply, Rollback, Status:
+		if pool == nil {
+			return nil, fmt.Errorf("scalarsdb: %s needs a database", job.Action)
+		}
+	case Plan, Check:
+	default:
+		return nil, fmt.Errorf("scalarsdb: unknown action %q", job.Action)
+	}
+	if job.Action == Apply || job.Action == Rollback {
+		if pool.Config().MaxConns < 2 {
+			return nil, fmt.Errorf("scalarsdb: %s needs a pool of at least 2 connections (one holds the lock), got %d", job.Action, pool.Config().MaxConns)
+		}
+	}
+	if job.Action == Rollback && job.To == nil {
+		return nil, fmt.Errorf("scalarsdb: rollback needs a target version (To)")
+	}
+
+	cat := catalog.Default()
+	b, err := bundle.Parse(job.Bundle)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.Check(cat); err != nil {
+		return nil, err
+	}
+
+	r := &runner{job: job, pool: pool, b: b, cat: cat, log: job.Logger}
+	if r.log == nil {
+		r.log = slog.New(slog.DiscardHandler)
+	}
+	switch job.Action {
+	case Apply:
+		return r.apply(ctx)
+	case Rollback:
+		return r.rollback(ctx)
+	case Status:
+		return r.status(ctx)
+	case Plan:
+		return r.plan(ctx)
+	}
+	return &Result{Action: Check}, nil
+}
+
+type runner struct {
+	job  Job
+	pool *pgxpool.Pool
+	b    *bundle.Bundle
+	cat  *catalog.Catalog
+	log  *slog.Logger
+}
+
+// unit is one revision to run, or the base of a checkpoint bundle.
+type unit struct {
+	version                  int
+	revision, name, checksum string
+	baseline                 bool
+	rev                      *bundle.Revision // nil for the baseline
+	done                     int              // segments already done (a partial row)
+	partial                  bool
+	plan                     *sqlplan.RevisionPlan
+}
+
+func (r *runner) emit(ev Event) {
+	if r.job.OnEvent != nil {
+		r.job.OnEvent(ev)
+	}
+}
+
+func (r *runner) lockTimeout() time.Duration {
+	if r.job.LockTimeout > 0 {
+		return r.job.LockTimeout
+	}
+	return DefaultLockTimeout
+}
+
+// lockAndLoad takes the project lock, creates the history tables if
+// missing, loads the state and refuses another project's database.
+func (r *runner) lockAndLoad(ctx context.Context) (func(), *history.State, error) {
+	release, err := history.Lock(ctx, r.pool, r.b.Project.ID, r.lockTimeout())
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := history.Ensure(ctx, r.pool); err != nil {
+		release()
+		return nil, nil, fmt.Errorf("scalarsdb: create the history tables: %w", err)
+	}
+	st, err := history.Load(ctx, r.pool)
+	if err != nil {
+		release()
+		return nil, nil, fmt.Errorf("scalarsdb: load the history: %w", err)
+	}
+	if err := r.checkProject(st); err != nil {
+		release()
+		return nil, nil, err
+	}
+	return release, st, nil
+}
+
+// peek loads the state without writing anything: no lock, and an empty
+// state when the history tables do not exist yet.
+func (r *runner) peek(ctx context.Context) (*history.State, error) {
+	var ok bool
+	err := r.pool.QueryRow(ctx, `SELECT to_regclass('scalars_db.project') IS NOT NULL
+		AND to_regclass('scalars_db.revisions') IS NOT NULL`).Scan(&ok)
+	if err != nil {
+		return nil, fmt.Errorf("scalarsdb: look for the history tables: %w", err)
+	}
+	if !ok {
+		return &history.State{}, nil
+	}
+	st, err := history.Load(ctx, r.pool)
+	if err != nil {
+		return nil, fmt.Errorf("scalarsdb: load the history: %w", err)
+	}
+	return st, r.checkProject(st)
+}
+
+func (r *runner) checkProject(st *history.State) error {
+	if st.ProjectID != "" && st.ProjectID != r.b.Project.ID {
+		return errs.New(errs.ProjectMismatch, "the database belongs to project %q (%s); the bundle is for project %q (%s)",
+			st.ProjectID, st.ProjectName, r.b.Project.ID, r.b.Project.Name)
+	}
+	return nil
+}
+
+// current is the latest version the database is fully at.
+func current(st *history.State) int {
+	n := len(st.Applied)
+	if n == 0 {
+		return 0
+	}
+	if !st.Applied[n-1].Partial {
+		return st.Applied[n-1].Version
+	}
+	if n > 1 {
+		return st.Applied[n-2].Version
+	}
+	return 0
+}
+
+func (r *runner) revision(version int) *bundle.Revision {
+	for _, rev := range r.b.Revisions {
+		if rev.Version == version {
+			return rev
+		}
+	}
+	return nil
+}
+
+func coded(code errs.Code, version int, format string, args ...any) *errs.Error {
+	e := errs.New(code, format, args...)
+	e.Version = version
+	return e
+}
+
+// planUnits plans every unit in direction down, before anything runs.
+func (r *runner) planUnits(units []*unit, down bool) error {
+	for _, u := range units {
+		p, err := sqlplan.PlanRevision(r.b, u.version, down, r.cat)
+		if err != nil {
+			return err
+		}
+		if u.done > len(p.Segments) {
+			return coded(errs.PartialRevision, u.version, "the history says revision %d has %d segments done, but its plan has %d", u.version, u.done, len(p.Segments))
+		}
+		u.plan = p
+	}
+	return nil
+}
+
+// checkServer refuses plans that need a newer Postgres than the server.
+func (r *runner) checkServer(ctx context.Context, units []*unit) error {
+	need, at := 0, 0
+	for _, u := range units {
+		if u.plan.NeedsServer > need {
+			need, at = u.plan.NeedsServer, u.version
+		}
+	}
+	if need == 0 {
+		return nil
+	}
+	var s string
+	if err := r.pool.QueryRow(ctx, `SHOW server_version_num`).Scan(&s); err != nil {
+		return fmt.Errorf("scalarsdb: read the server version: %w", err)
+	}
+	have, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
+		return fmt.Errorf("scalarsdb: server_version_num %q: %w", s, err)
+	}
+	if have < need {
+		return coded(errs.UnsupportedServer, at, "revision %d needs Postgres with server_version_num %d or newer (uuidv7()); this server has %d", at, need, have)
+	}
+	return nil
+}
+
+// prepare records the project and installs the scalars schema when needed,
+// in one transaction, before any revision runs. With SkipScalars it only
+// checks that the scalars schema exists.
+func (r *runner) prepare(ctx context.Context, st *history.State) error {
+	if r.job.SkipScalars {
+		var ok bool
+		if err := r.pool.QueryRow(ctx, `SELECT to_regnamespace('scalars') IS NOT NULL`).Scan(&ok); err != nil {
+			return fmt.Errorf("scalarsdb: look for the scalars schema: %w", err)
+		}
+		if !ok {
+			return errs.New(errs.ScalarsMissing, "the scalars schema is not installed and the run was told to skip installing it; install scalars %s first", r.cat.Version)
+		}
+	}
+	project := st.ProjectID != r.b.Project.ID || st.ProjectName != r.b.Project.Name
+	scalars := !r.job.SkipScalars && st.ScalarsVersion != r.cat.Version
+	if !project && !scalars {
+		return nil
+	}
+	err := r.inTx(ctx, func(tx pgx.Tx) error {
+		if project {
+			if err := history.SetProject(ctx, tx, r.b.Project.ID, r.b.Project.Name); err != nil {
+				return err
+			}
+		}
+		if scalars {
+			if _, err := tx.Exec(ctx, catalog.SQL()); err != nil {
+				return err
+			}
+			return history.SetScalarsVersion(ctx, tx, r.cat.Version)
+		}
+		return nil
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("scalarsdb: install scalars: %w", ctx.Err())
+		}
+		return &errs.Error{Code: errs.SQLFailed, Message: fmt.Sprintf("installing scalars %s: %v", r.cat.Version, err), Err: err}
+	}
+	if scalars {
+		r.log.Info("scalars installed", "version", r.cat.Version)
+		r.emit(Event{Kind: ScalarsInstalled})
+	}
+	return nil
+}
+
+// inTx runs f in a transaction and commits it; it rolls back on error.
+func (r *runner) inTx(ctx context.Context, f func(pgx.Tx) error) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		// Roll back on a fresh context so it works after cancellation.
+		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = tx.Rollback(rctx)
+	}()
+	if err := f(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+type execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
+// statement runs st once, or, when it is batched, until it changes no rows,
+// emitting BackfillProgress after each batch that changed rows.
+func (r *runner) statement(ctx context.Context, e execer, u *unit, st sqlplan.Statement) error {
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("revision %d: %w", u.version, err)
+		}
+		r.log.Debug("sql", "version", u.version, "sql", st.SQL)
+		tag, err := e.Exec(ctx, st.SQL, bindArgs(st.Args)...)
+		if err != nil {
+			return stmtErr(ctx, u.version, st, err)
+		}
+		if !st.Batched {
+			return nil
+		}
+		n := tag.RowsAffected()
+		if n == 0 {
+			return nil
+		}
+		total += n
+		r.emit(Event{Kind: BackfillProgress, Version: u.version, Revision: u.revision, Rows: total})
+	}
+}
+
+// bindArgs maps plan arguments to what pgx binds: the SQL casts each one
+// ($1::<type>), so a JSON number goes as its text.
+func bindArgs(args []any) []any {
+	out := make([]any, len(args))
+	for i, a := range args {
+		if n, ok := a.(json.Number); ok {
+			out[i] = n.String()
+			continue
+		}
+		out[i] = a
+	}
+	return out
+}
+
+// stmtErr turns a failed statement into backfill_required (a NOT NULL column
+// added to a table with rows) or sql_failed.
+func stmtErr(ctx context.Context, version int, st sqlplan.Statement, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("revision %d: %w", version, ctx.Err())
+	}
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23502" && strings.Contains(st.SQL, " ADD COLUMN ") && strings.Contains(st.SQL, " NOT NULL") {
+		return &errs.Error{Code: errs.BackfillRequired, Version: version, Err: err,
+			Message: fmt.Sprintf("revision %d adds a required column to a table that has rows, and the step gives no backfill value (%s): %s", version, pg.Message, st.SQL)}
+	}
+	return &errs.Error{Code: errs.SQLFailed, Version: version, Err: err,
+		Message: fmt.Sprintf("revision %d: %v; statement: %s", version, err, st.SQL)}
+}
+
+// recordErr wraps a failure outside a plan statement (begin, history, commit).
+func recordErr(ctx context.Context, version int, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("revision %d: %w", version, ctx.Err())
+	}
+	var e *errs.Error
+	if errors.As(err, &e) {
+		return err
+	}
+	return &errs.Error{Code: errs.SQLFailed, Version: version, Err: err,
+		Message: fmt.Sprintf("revision %d: %v", version, err)}
+}
+
+func unitName(u *unit) string {
+	if u.baseline {
+		return "baseline"
+	}
+	return u.name
+}

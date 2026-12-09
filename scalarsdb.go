@@ -1,0 +1,44 @@
+// Package scalarsdb applies Schema Studio migration bundles
+// (scalars-migrations/1) to Postgres.
+//
+// It is the core every shell calls: build a Job, hand it to Run with a pgx
+// pool, and read the Result, the events and the typed Error. The core keeps
+// no global state, never prints, never exits, parses no flags and reads no
+// environment variables; logging and events are injected through the Job.
+// Runs are safe to repeat: an apply that stopped part-way resumes where it
+// stopped, and one with nothing to do changes nothing.
+package scalarsdb
+
+import "github.com/dufeut/scalars-db/internal/errs"
+
+// Error is a failure with a stable Code, optionally tied to a version and a
+// step. Use errors.As to read it.
+type Error = errs.Error
+
+// Code names a class of failure; the values are stable.
+type Code = errs.Code
+
+// Every code Run can return in an Error.
+const (
+	InvalidBundle           = errs.InvalidBundle
+	ChecksumMismatch        = errs.ChecksumMismatch
+	SnapshotMismatch        = errs.SnapshotMismatch
+	HasProblems             = errs.HasProblems
+	UnsupportedSetting      = errs.UnsupportedSetting
+	UnsupportedChange       = errs.UnsupportedChange
+	UnsupportedBackfill     = errs.UnsupportedBackfill
+	ScalarsTooOld           = errs.ScalarsTooOld
+	ScalarsMissing          = errs.ScalarsMissing
+	ProjectMismatch         = errs.ProjectMismatch
+	BehindBundle            = errs.BehindBundle
+	AheadOfBundle           = errs.AheadOfBundle
+	AheadOfTarget           = errs.AheadOfTarget
+	RollbackBeyondBundle    = errs.RollbackBeyondBundle
+	PartialRevision         = errs.PartialRevision
+	DestructiveNotConfirmed = errs.DestructiveNotConfirmed
+	BackfillRequired        = errs.BackfillRequired
+	EnumValueRemoved        = errs.EnumValueRemoved
+	UnsupportedServer       = errs.UnsupportedServer
+	LockTimeout             = errs.LockTimeout
+	SQLFailed               = errs.SQLFailed
+)
