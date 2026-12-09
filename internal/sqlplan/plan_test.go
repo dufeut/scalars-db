@@ -135,7 +135,7 @@ func TestBackfillSegments(t *testing.T) {
 	if !b.Batched || !reflect.DeepEqual(b.Args, []any{"x"}) {
 		t.Errorf("batch: %+v", b)
 	}
-	if b.SQL != `UPDATE "auth_user" SET "nick" = $1 WHERE ctid IN (SELECT ctid FROM "auth_user" WHERE "nick" IS NULL LIMIT 5000)` {
+	if b.SQL != `UPDATE "auth_user" SET "nick" = $1::scalars.string WHERE ctid IN (SELECT ctid FROM "auth_user" WHERE "nick" IS NULL LIMIT 5000)` {
 		t.Errorf("batch SQL: %s", b.SQL)
 	}
 	if got := segs[2].Statements[0].SQL; got != `ALTER TABLE "auth_user" ALTER COLUMN "nick" SET NOT NULL` {
@@ -153,10 +153,10 @@ func TestBackfillLinkAndChangeField(t *testing.T) {
 		`ALTER TABLE "auth_user" ADD COLUMN "team_id" scalars.uuid_v7;`,
 		`ADD CONSTRAINT "auth_user_team_id_fkey" FOREIGN KEY ("team_id") REFERENCES "auth_team" ("id") ON DELETE NO ACTION`,
 		`-- $1 = "0190a0f0-0000-7000-8000-000000000000"`,
-		`UPDATE "auth_user" SET "team_id" = $1 WHERE ctid IN (SELECT ctid FROM "auth_user" WHERE "team_id" IS NULL LIMIT 5000)`,
+		`UPDATE "auth_user" SET "team_id" = $1::scalars.uuid_v7 WHERE ctid IN (SELECT ctid FROM "auth_user" WHERE "team_id" IS NULL LIMIT 5000)`,
 		`ALTER TABLE "auth_user" ALTER COLUMN "team_id" SET NOT NULL`,
 		`-- $1 = "anon"`,
-		`UPDATE "auth_user" SET "nick" = $1 WHERE ctid IN`,
+		`UPDATE "auth_user" SET "nick" = $1::scalars.string WHERE ctid IN`,
 		`ALTER TABLE "auth_user" ALTER COLUMN "nick" SET NOT NULL`)
 	if len(segs) != 5 {
 		t.Errorf("want 5 segments, got %d", len(segs))
@@ -306,5 +306,31 @@ func TestRenameDomainKeepsTablesAndEnums(t *testing.T) {
 		`ALTER TYPE "shop_order_status" RENAME TO "store_order_status"`)
 	if strings.Contains(sql, "DROP") || strings.Contains(sql, "CREATE") {
 		t.Errorf("a rename must not drop or create:\n%s", sql)
+	}
+}
+
+func TestRenameFieldInEmbeddedJsonb(t *testing.T) {
+	start := `{"shop": {"geo": {"$value": true, "lat": "string"}, "address": {"$value": true, "city": "string", "geo": "geo"}, "order": {"ship_to": "address", "stops": {"type": "list", "items": "address"}}}}`
+	sql := sqlplan.Text(plan(t, start, `[{"kind": "rename_field", "domain": "shop", "model": "address", "from": "city", "to": "town", "rewrites": []}]`))
+	want := `UPDATE "shop_order" SET "ship_to" = ("ship_to" - 'city') || jsonb_build_object('town', "ship_to" -> 'city') WHERE "ship_to" ? 'city';`
+	if sql != want {
+		t.Errorf("top level:\ngot  %s\nwant %s", sql, want)
+	}
+	sql = sqlplan.Text(plan(t, start, `[{"kind": "rename_field", "domain": "shop", "model": "geo", "from": "lat", "to": "latitude", "rewrites": []}]`))
+	want = `UPDATE "shop_order" SET "ship_to" = jsonb_set("ship_to" #- '{geo,lat}', '{geo,latitude}', "ship_to" #> '{geo,lat}') WHERE "ship_to" #> '{geo,lat}' IS NOT NULL;`
+	if sql != want {
+		t.Errorf("nested:\ngot  %s\nwant %s", sql, want)
+	}
+}
+
+func TestEnumValueAddedOwnSegment(t *testing.T) {
+	segs := plan(t, `{"shop": {"order": {"status": {"type": "enum", "values": ["new"]}}}}`, `[
+		{"kind": "change_field", "domain": "shop", "model": "order", "name": "status", "from": {"type": "enum", "values": ["new"]}, "to": {"type": "enum", "values": ["new", "paid"]}},
+		{"kind": "add_field", "domain": "shop", "model": "order", "name": "note", "definition": "string", "index": 1}]`)
+	if len(segs) != 2 || len(segs[0].Statements) != 1 || segs[0].Statements[0].SQL != `ALTER TYPE "shop_order_status" ADD VALUE 'paid'` {
+		t.Fatalf("want ADD VALUE alone in the first segment, got:\n%s", sqlplan.Text(segs))
+	}
+	if !strings.HasPrefix(segs[1].Statements[0].SQL, `ALTER TABLE "shop_order" ADD COLUMN "note"`) {
+		t.Errorf("second segment: %s", segs[1].Statements[0].SQL)
 	}
 }

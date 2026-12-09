@@ -18,6 +18,7 @@ type hint struct {
 	column func(table, key string) string // column key in the (new) table → new
 	cols   []colTarget                    // backfill of columns
 	jsons  []jsonTarget                   // backfill inside jsonb columns
+	keys   []jsonRename                   // rename_field: keys to move inside jsonb columns
 }
 
 // colTarget fills the columns of a field: key itself, or the leaves under
@@ -25,6 +26,14 @@ type hint struct {
 type colTarget struct {
 	table, key string
 	value      any
+}
+
+// jsonRename moves the key old to new at path (the value's place) inside the
+// jsonb column of table, in every row.
+type jsonRename struct {
+	table, column string
+	path          []string
+	old, new      string
 }
 
 // jsonTarget fills path inside the jsonb column of table.
@@ -74,9 +83,14 @@ func hintFor(s models.Step, before, after *jsonx.Object, cat *catalog.Catalog) (
 		}
 		prefixes := map[string][]string{}
 		for _, e := range embeddings(before, s.Domain, s.Model, cat) {
-			if e.mode == embedColumns {
+			switch e.mode {
+			case embedColumns:
 				prefixes[e.table] = append(prefixes[e.table], e.prefix)
+			case embedJSON:
+				h.keys = append(h.keys, jsonRename{table: e.table, column: e.column, path: e.path, old: old, new: nw})
 			}
+			// Inside a list (embedList) the value has no fixed path: existing
+			// rows keep the old key, the same limit as for backfills.
 		}
 		h.column = func(t, k string) string {
 			for _, p := range prefixes[t] {

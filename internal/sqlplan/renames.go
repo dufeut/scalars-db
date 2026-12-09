@@ -1,6 +1,10 @@
 package sqlplan
 
-import "github.com/dufeut/scalars-db/internal/physical"
+import (
+	"slices"
+
+	"github.com/dufeut/scalars-db/internal/physical"
+)
 
 // renames renames tables (schema, then name), columns, constraints and
 // indexes, then enum types, of objects whose key is on both sides.
@@ -80,5 +84,26 @@ func (d *differ) renameConstraints(bt, at *physical.Table) {
 		if bx := findIndex(bt, ax.Columns); bx != nil && bx.Name != ax.Name {
 			d.add("ALTER INDEX %s RENAME TO %s", physical.QName(at.Schema, bx.Name), physical.Quote(ax.Name))
 		}
+	}
+}
+
+// renameJSONKeys moves a renamed field's key in the rows of every jsonb
+// column that embeds its value model, so the data keeps matching the model.
+func (d *differ) renameJSONKeys() {
+	for _, k := range d.h.keys {
+		at := d.a.Table(k.table)
+		if at == nil || at.Column(d.h.column(k.table, k.column)) == nil {
+			continue
+		}
+		t, c := tq(at), physical.Quote(at.Column(d.h.column(k.table, k.column)).Name)
+		if len(k.path) == 0 {
+			d.add("UPDATE %s SET %s = (%s - %s) || jsonb_build_object(%s, %s -> %s) WHERE %s ? %s",
+				t, c, c, lit(k.old), lit(k.new), c, lit(k.old), c, lit(k.old))
+			continue
+		}
+		from := pathLit(append(slices.Clone(k.path), k.old))
+		to := pathLit(append(slices.Clone(k.path), k.new))
+		d.add("UPDATE %s SET %s = jsonb_set(%s #- %s, %s, %s #> %s) WHERE %s #> %s IS NOT NULL",
+			t, c, c, from, to, c, from, c, from)
 	}
 }

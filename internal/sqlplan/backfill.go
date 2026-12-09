@@ -56,8 +56,8 @@ func (d *differ) backfills() error {
 	return nil
 }
 
-// bind is the SQL for $1 in column c and the argument to bind: jsonb and
-// array columns take the value as JSON text.
+// bind is the SQL for $1 in column c, cast to the column's type, and the
+// argument to bind: jsonb and array columns take the value as JSON text.
 func bind(c *physical.Column, v any) (string, any, error) {
 	switch {
 	case c.Type == "jsonb":
@@ -72,7 +72,7 @@ func bind(c *physical.Column, v any) (string, any, error) {
 	}
 	switch v.(type) {
 	case string, json.Number, bool:
-		return "$1", v, nil
+		return "$1::" + c.Type, v, nil
 	}
 	return "", nil, errs.New(errs.UnsupportedBackfill, "column %s: the backfill %v is not a plain value", c.Name, v)
 }

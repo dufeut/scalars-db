@@ -7,6 +7,6 @@ ALTER TABLE "shop"."order" ADD COLUMN "total" numeric(12, 2) CONSTRAINT "order_t
 
 -- batched, repeats until no rows change
 -- $1 = "0.00"
-UPDATE "shop"."order" SET "total" = $1 WHERE ctid IN (SELECT ctid FROM "shop"."order" WHERE "total" IS NULL LIMIT 5000);
+UPDATE "shop"."order" SET "total" = $1::numeric(12, 2) WHERE ctid IN (SELECT ctid FROM "shop"."order" WHERE "total" IS NULL LIMIT 5000);
 
 ALTER TABLE "shop"."order" ALTER COLUMN "total" SET NOT NULL;

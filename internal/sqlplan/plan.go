@@ -35,6 +35,10 @@ type Statement struct {
 type Segment struct {
 	Statements []Statement
 	Batched    bool
+
+	// sealed: nothing may be merged after it (new enum values must commit
+	// before the statements that could use them).
+	sealed bool
 }
 
 // RevisionPlan is the SQL of one revision in one direction. NeedsServer is
@@ -118,17 +122,18 @@ func stepErr(i int, s models.Step, err error) error {
 }
 
 // appendSegments adds segs to out, dropping empty ones and merging a segment
-// into the previous one when both are batched or both are not.
+// into the previous one when both are batched or both are not. A sealed
+// segment (new enum values) is never merged with another.
 func appendSegments(out []Segment, segs ...Segment) []Segment {
 	for _, s := range segs {
 		if len(s.Statements) == 0 {
 			continue
 		}
-		if n := len(out); n > 0 && out[n-1].Batched == s.Batched {
+		if n := len(out); n > 0 && out[n-1].Batched == s.Batched && !out[n-1].sealed && !s.sealed {
 			out[n-1].Statements = append(out[n-1].Statements, s.Statements...)
 			continue
 		}
-		out = append(out, Segment{Statements: append([]Statement(nil), s.Statements...), Batched: s.Batched})
+		out = append(out, Segment{Statements: append([]Statement(nil), s.Statements...), Batched: s.Batched, sealed: s.sealed})
 	}
 	return out
 }

@@ -15,6 +15,7 @@ type differ struct {
 	p                *planner
 	b, a             *physical.Schema
 	h                *hint
+	enumAdds         []Statement // ALTER TYPE ... ADD VALUE, in a segment of their own
 	pre, batch, post []Statement
 	droppedFK        map[string]bool // table key + "\x00" + column key
 	fills            []fill
@@ -42,6 +43,7 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 	}
 	d.dropConstraints()
 	d.renames()
+	d.renameJSONKeys()
 	d.createTables()
 	if err := d.addColumns(); err != nil {
 		return nil, err
@@ -54,10 +56,13 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 	if err := d.backfills(); err != nil {
 		return nil, err
 	}
+	// A new enum value cannot be used in the transaction that adds it, so
+	// the ADD VALUEs commit first, in a segment nothing is merged into.
+	segs := appendSegments(nil, Segment{Statements: d.enumAdds, sealed: true})
 	if len(d.batch) == 0 {
-		return appendSegments(nil, Segment{Statements: d.pre}, Segment{Statements: d.post}), nil
+		return appendSegments(segs, Segment{Statements: d.pre}, Segment{Statements: d.post}), nil
 	}
-	return []Segment{{Statements: d.pre}, {Statements: d.batch, Batched: true}, {Statements: d.post}}, nil
+	return appendSegments(segs, Segment{Statements: d.pre}, Segment{Statements: d.batch, Batched: true}, Segment{Statements: d.post}), nil
 }
 
 func (d *differ) add(format string, args ...any) {
@@ -150,7 +155,7 @@ func (d *differ) enums() error {
 		}
 		for _, v := range ae.Values {
 			if !slices.Contains(be.Values, v) {
-				d.add("ALTER TYPE %s ADD VALUE %s", physical.QName(be.Schema, be.Name), lit(v))
+				d.enumAdds = append(d.enumAdds, Statement{SQL: fmt.Sprintf("ALTER TYPE %s ADD VALUE %s", physical.QName(be.Schema, be.Name), lit(v))})
 			}
 		}
 	}
