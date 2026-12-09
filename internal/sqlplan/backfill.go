@@ -1,0 +1,86 @@
+package sqlplan
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/dufeut/scalars-db/internal/errs"
+	"github.com/dufeut/scalars-db/internal/jsonx"
+	"github.com/dufeut/scalars-db/internal/physical"
+)
+
+// backfills turns the step's backfill into batches, each safe to repeat
+// (it only touches rows still missing the value), and the SET NOT NULL that
+// follows them. The value is always bound as $1, never spliced.
+func (d *differ) backfills() error {
+	for _, f := range d.fills {
+		expr, arg, err := bind(f.c, f.value)
+		if err != nil {
+			return err
+		}
+		t, c := tq(f.t), physical.Quote(f.c.Name)
+		d.batch = append(d.batch, Statement{
+			SQL:     fmt.Sprintf("UPDATE %s SET %s = %s WHERE ctid IN (SELECT ctid FROM %s WHERE %s IS NULL LIMIT %d)", t, c, expr, t, c, BatchSize),
+			Args:    []any{arg},
+			Batched: true,
+		})
+		d.post = append(d.post, Statement{SQL: fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s SET NOT NULL", t, c)})
+	}
+	for _, j := range d.h.jsons {
+		at, bt := d.a.Table(j.table), d.b.Table(j.table)
+		if at == nil || bt == nil || at.Column(j.column) == nil || bt.Column(j.column) == nil {
+			continue // a new table or column has no rows to fill
+		}
+		arg, err := jsonText(j.value)
+		if err != nil {
+			return err
+		}
+		t, c, p := tq(at), physical.Quote(at.Column(j.column).Name), pathLit(j.path)
+		missing := fmt.Sprintf("NOT (%s #> %s) IS NOT NULL", c, p)
+		if j.change {
+			missing = fmt.Sprintf("(%s OR jsonb_typeof(%s #> %s) = 'null')", missing, c, p)
+		}
+		where := c + " IS NOT NULL AND " + missing
+		if len(j.path) > 1 {
+			// jsonb_set does nothing when the parent is missing: skip those
+			// rows, or the batch would repeat forever.
+			where += fmt.Sprintf(" AND jsonb_typeof(%s #> %s) = 'object'", c, pathLit(j.path[:len(j.path)-1]))
+		}
+		d.batch = append(d.batch, Statement{
+			SQL:     fmt.Sprintf("UPDATE %s SET %s = jsonb_set(%s, %s, $1::jsonb) WHERE ctid IN (SELECT ctid FROM %s WHERE %s LIMIT %d)", t, c, c, p, t, where, BatchSize),
+			Args:    []any{arg},
+			Batched: true,
+		})
+	}
+	return nil
+}
+
+// bind is the SQL for $1 in column c and the argument to bind: jsonb and
+// array columns take the value as JSON text.
+func bind(c *physical.Column, v any) (string, any, error) {
+	switch {
+	case c.Type == "jsonb":
+		s, err := jsonText(v)
+		return "$1::jsonb", s, err
+	case strings.HasSuffix(c.Type, "[]"):
+		if _, ok := v.([]any); !ok {
+			return "", nil, errs.New(errs.UnsupportedBackfill, "column %s: the backfill of a list must be a list", c.Name)
+		}
+		s, err := jsonText(v)
+		return "ARRAY(SELECT jsonb_array_elements_text($1::jsonb))::" + c.Type, s, err
+	}
+	switch v.(type) {
+	case string, json.Number, bool:
+		return "$1", v, nil
+	}
+	return "", nil, errs.New(errs.UnsupportedBackfill, "column %s: the backfill %v is not a plain value", c.Name, v)
+}
+
+func jsonText(v any) (string, error) {
+	b, err := jsonx.Marshal(v)
+	if err != nil {
+		return "", errs.New(errs.UnsupportedBackfill, "the backfill cannot be written as JSON: %v", err)
+	}
+	return string(b), nil
+}

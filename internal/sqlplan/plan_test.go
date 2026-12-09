@@ -1,0 +1,310 @@
+package sqlplan_test
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/dufeut/scalars-db/contract"
+	"github.com/dufeut/scalars-db/internal/bundle"
+	"github.com/dufeut/scalars-db/internal/catalog"
+	"github.com/dufeut/scalars-db/internal/errs"
+	"github.com/dufeut/scalars-db/internal/jsonx"
+	"github.com/dufeut/scalars-db/internal/models"
+	"github.com/dufeut/scalars-db/internal/sqlplan"
+)
+
+func obj(t *testing.T, s string) *jsonx.Object {
+	t.Helper()
+	v, err := jsonx.Decode([]byte(s))
+	if err != nil {
+		t.Fatalf("decode: %v\n%s", err, s)
+	}
+	return v.(*jsonx.Object)
+}
+
+func parseSteps(t *testing.T, s string) []models.Step {
+	t.Helper()
+	v, err := jsonx.Decode([]byte(s))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	var out []models.Step
+	for _, e := range v.([]any) {
+		st, err := models.ParseStep(e.(*jsonx.Object))
+		if err != nil {
+			t.Fatalf("ParseStep: %v", err)
+		}
+		out = append(out, st)
+	}
+	return out
+}
+
+func plan(t *testing.T, start, steps string) []sqlplan.Segment {
+	t.Helper()
+	segs, err := sqlplan.PlanSteps(obj(t, start), parseSteps(t, steps), catalog.Default())
+	if err != nil {
+		t.Fatalf("PlanSteps: %v", err)
+	}
+	return segs
+}
+
+func planErr(t *testing.T, start, steps string, code errs.Code) {
+	t.Helper()
+	_, err := sqlplan.PlanSteps(obj(t, start), parseSteps(t, steps), catalog.Default())
+	var e *errs.Error
+	if !errors.As(err, &e) || e.Code != code {
+		t.Fatalf("want %s, got %v", code, err)
+	}
+}
+
+func sample(t *testing.T, name string) *bundle.Bundle {
+	t.Helper()
+	raw, err := contract.Examples.ReadFile("examples/" + name + ".migrations.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := bundle.Parse(raw)
+	if err != nil {
+		t.Fatalf("Parse %s: %v", name, err)
+	}
+	return b
+}
+
+// inOrder fails unless every part appears in sql, each after the previous.
+func inOrder(t *testing.T, sql string, parts ...string) {
+	t.Helper()
+	at := 0
+	for _, p := range parts {
+		i := strings.Index(sql[at:], p)
+		if i < 0 {
+			t.Fatalf("missing (or out of order) %q in:\n%s", p, sql)
+		}
+		at += i + len(p)
+	}
+}
+
+const v2 = `{"auth": {"account": {"email": "email"}}, "shop": {"address": {"$value": true, "street": "string", "city": "string"}, "order": {"buyer": {"type": "link", "to": "auth:account", "$db": {"on_delete": "cascade"}}, "ship_to": {"type": "address", "$db": {"store": "columns"}}, "status": {"type": "enum", "values": ["new", "paid"]}, "total": {"type": "decimal", "precision": 12, "scale": 2}}}, "$db": {"tables": "schema"}}`
+
+func TestRenameModelIsRename(t *testing.T) {
+	p, err := sqlplan.PlanRevision(sample(t, "shop-v0-v4"), 2, false, catalog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := sqlplan.Text(p.Segments)
+	inOrder(t, sql, `ALTER TABLE "auth"."user" RENAME TO "account"`)
+	inOrder(t, sql, `RENAME COLUMN "customer_id" TO "buyer_id"`)
+	if strings.Contains(sql, "DROP TABLE") || strings.Contains(sql, "DROP COLUMN") {
+		t.Errorf("a rename must not drop:\n%s", sql)
+	}
+}
+
+func TestRenameFieldInEmbeddedColumns(t *testing.T) {
+	sql := sqlplan.Text(plan(t, v2, `[{"kind": "rename_field", "domain": "shop", "model": "address", "from": "city", "to": "town", "rewrites": []}]`))
+	inOrder(t, sql, `ALTER TABLE "shop"."order" RENAME COLUMN "ship_to_city" TO "ship_to_town"`)
+	if strings.Contains(sql, "DROP") || strings.Contains(sql, "ADD COLUMN") {
+		t.Errorf("a rename must not drop or add:\n%s", sql)
+	}
+}
+
+func TestEnumValueRemoved(t *testing.T) {
+	planErr(t, v2, `[{"kind": "change_field", "domain": "shop", "model": "order", "name": "status", "from": {"type": "enum", "values": ["new", "paid"]}, "to": {"type": "enum", "values": ["new"]}}]`, errs.EnumValueRemoved)
+}
+
+func TestEnumValueAdded(t *testing.T) {
+	sql := sqlplan.Text(plan(t, v2, `[{"kind": "change_field", "domain": "shop", "model": "order", "name": "status", "from": {"type": "enum", "values": ["new", "paid"]}, "to": {"type": "enum", "values": ["new", "paid", "o'k"]}}]`))
+	if sql != `ALTER TYPE "shop"."order_status" ADD VALUE 'o''k';` {
+		t.Errorf("got:\n%s", sql)
+	}
+}
+
+func TestBackfillSegments(t *testing.T) {
+	segs := plan(t, `{"auth": {"user": {"email": "email"}}}`,
+		`[{"kind": "add_field", "domain": "auth", "model": "user", "name": "nick", "definition": "string", "index": 1, "backfill": "x"}]`)
+	if len(segs) != 3 {
+		t.Fatalf("want 3 segments, got %d:\n%s", len(segs), sqlplan.Text(segs))
+	}
+	if segs[0].Batched || !segs[1].Batched || segs[2].Batched {
+		t.Fatalf("only the middle segment is batched: %+v", segs)
+	}
+	if got := segs[0].Statements[0].SQL; got != `ALTER TABLE "auth_user" ADD COLUMN "nick" scalars.string` {
+		t.Errorf("segment 1: %s", got)
+	}
+	b := segs[1].Statements[0]
+	if !b.Batched || !reflect.DeepEqual(b.Args, []any{"x"}) {
+		t.Errorf("batch: %+v", b)
+	}
+	if b.SQL != `UPDATE "auth_user" SET "nick" = $1 WHERE ctid IN (SELECT ctid FROM "auth_user" WHERE "nick" IS NULL LIMIT 5000)` {
+		t.Errorf("batch SQL: %s", b.SQL)
+	}
+	if got := segs[2].Statements[0].SQL; got != `ALTER TABLE "auth_user" ALTER COLUMN "nick" SET NOT NULL` {
+		t.Errorf("segment 3: %s", got)
+	}
+}
+
+func TestBackfillLinkAndChangeField(t *testing.T) {
+	start := `{"auth": {"user": {"email": "email", "nick": {"type": "string", "nullable": true}}, "team": {}}}`
+	segs := plan(t, start, `[
+		{"kind": "add_field", "domain": "auth", "model": "user", "name": "team", "definition": {"type": "link", "to": "team"}, "index": 2, "backfill": "0190a0f0-0000-7000-8000-000000000000"},
+		{"kind": "change_field", "domain": "auth", "model": "user", "name": "nick", "from": {"type": "string", "nullable": true}, "to": "string", "backfill": "anon"}]`)
+	sql := sqlplan.Text(segs)
+	inOrder(t, sql,
+		`ALTER TABLE "auth_user" ADD COLUMN "team_id" scalars.uuid_v7;`,
+		`ADD CONSTRAINT "auth_user_team_id_fkey" FOREIGN KEY ("team_id") REFERENCES "auth_team" ("id") ON DELETE NO ACTION`,
+		`-- $1 = "0190a0f0-0000-7000-8000-000000000000"`,
+		`UPDATE "auth_user" SET "team_id" = $1 WHERE ctid IN (SELECT ctid FROM "auth_user" WHERE "team_id" IS NULL LIMIT 5000)`,
+		`ALTER TABLE "auth_user" ALTER COLUMN "team_id" SET NOT NULL`,
+		`-- $1 = "anon"`,
+		`UPDATE "auth_user" SET "nick" = $1 WHERE ctid IN`,
+		`ALTER TABLE "auth_user" ALTER COLUMN "nick" SET NOT NULL`)
+	if len(segs) != 5 {
+		t.Errorf("want 5 segments, got %d", len(segs))
+	}
+}
+
+func TestRequiredWithoutBackfill(t *testing.T) {
+	segs := plan(t, `{"auth": {"user": {"email": "email"}}}`,
+		`[{"kind": "add_field", "domain": "auth", "model": "user", "name": "nick", "definition": "string", "index": 1}]`)
+	if len(segs) != 1 || sqlplan.Text(segs) != `ALTER TABLE "auth_user" ADD COLUMN "nick" scalars.string NOT NULL;` {
+		t.Errorf("got:\n%s", sqlplan.Text(segs))
+	}
+}
+
+func TestJsonbBackfill(t *testing.T) {
+	start := `{"shop": {"address": {"$value": true, "street": "string"}, "order": {"ship_to": "address", "bill_to": {"type": "address", "nullable": true}}}}`
+	segs := plan(t, start, `[{"kind": "add_field", "domain": "shop", "model": "address", "name": "zip", "definition": "string", "index": 1, "backfill": "00000"}]`)
+	if len(segs) != 1 || !segs[0].Batched || len(segs[0].Statements) != 2 {
+		t.Fatalf("want one batched segment of two updates, got:\n%s", sqlplan.Text(segs))
+	}
+	st := segs[0].Statements[0]
+	want := `UPDATE "shop_order" SET "ship_to" = jsonb_set("ship_to", '{zip}', $1::jsonb) WHERE ctid IN (SELECT ctid FROM "shop_order" WHERE "ship_to" IS NOT NULL AND NOT ("ship_to" #> '{zip}') IS NOT NULL LIMIT 5000)`
+	if st.SQL != want || !reflect.DeepEqual(st.Args, []any{`"00000"`}) {
+		t.Errorf("got %s %v\nwant %s", st.SQL, st.Args, want)
+	}
+	if !strings.Contains(segs[0].Statements[1].SQL, `SET "bill_to" = jsonb_set("bill_to", '{zip}'`) {
+		t.Errorf("second embedding: %s", segs[0].Statements[1].SQL)
+	}
+}
+
+func TestBackfillThroughListRefused(t *testing.T) {
+	start := `{"shop": {"address": {"$value": true, "street": "string"}, "order": {"stops": {"type": "list", "items": "address"}}}}`
+	planErr(t, start, `[{"kind": "add_field", "domain": "shop", "model": "address", "name": "zip", "definition": "string", "index": 1, "backfill": "0"}]`, errs.UnsupportedBackfill)
+}
+
+func TestStoreJsonbToColumns(t *testing.T) {
+	start := `{"shop": {"address": {"$value": true, "street": "string", "city": {"type": "string", "nullable": true}}, "order": {"ship_to": "address"}}}`
+	to := `[{"kind": "set_db", "target": {"level": "field", "domain": "shop", "model": "order", "field": "ship_to"}, "key": "store", "to": "columns"}]`
+	sql := sqlplan.Text(plan(t, start, to))
+	inOrder(t, sql,
+		`ALTER TABLE "shop_order" ADD COLUMN "ship_to_street" scalars.string;`,
+		`ALTER TABLE "shop_order" ADD COLUMN "ship_to_city" scalars.string;`,
+		`UPDATE "shop_order" SET "ship_to_street" = ("ship_to" #>> '{street}')::scalars.string, "ship_to_city" = ("ship_to" #>> '{city}')::scalars.string;`,
+		`ALTER TABLE "shop_order" ALTER COLUMN "ship_to_street" SET NOT NULL;`,
+		`ALTER TABLE "shop_order" DROP COLUMN "ship_to";`)
+
+	back := `[{"kind": "set_db", "target": {"level": "field", "domain": "shop", "model": "order", "field": "ship_to"}, "key": "store", "from": "columns"}]`
+	startCols := strings.Replace(start, `"ship_to": "address"`, `"ship_to": {"type": "address", "$db": {"store": "columns"}}`, 1)
+	sql = sqlplan.Text(plan(t, startCols, back))
+	inOrder(t, sql,
+		`ALTER TABLE "shop_order" ADD COLUMN "ship_to" jsonb CONSTRAINT "shop_order_ship_to_check" CHECK (jsonb_typeof("ship_to") = 'object');`,
+		`UPDATE "shop_order" SET "ship_to" = jsonb_strip_nulls(jsonb_build_object('street', "ship_to_street", 'city', "ship_to_city"));`,
+		`ALTER TABLE "shop_order" ALTER COLUMN "ship_to" SET NOT NULL;`,
+		`ALTER TABLE "shop_order" DROP COLUMN "ship_to_street";`,
+		`ALTER TABLE "shop_order" DROP COLUMN "ship_to_city";`)
+}
+
+func TestListJsonbToArray(t *testing.T) {
+	start := `{"shop": {"order": {"tags": {"type": "list", "items": "string"}}}}`
+	sql := sqlplan.Text(plan(t, start, `[{"kind": "set_db", "target": {"level": "field", "domain": "shop", "model": "order", "field": "tags"}, "key": "store", "to": "array"}]`))
+	want := `ALTER TABLE "shop_order" ALTER COLUMN "tags" TYPE scalars.string[] USING ARRAY(SELECT jsonb_array_elements_text("tags"))::scalars.string[];`
+	if sql != want {
+		t.Errorf("got  %s\nwant %s", sql, want)
+	}
+	startArr := `{"shop": {"order": {"tags": {"type": "list", "items": "string", "$db": {"store": "array"}}}}}`
+	sql = sqlplan.Text(plan(t, startArr, `[{"kind": "set_db", "target": {"level": "field", "domain": "shop", "model": "order", "field": "tags"}, "key": "store", "from": "array"}]`))
+	if want := `ALTER TABLE "shop_order" ALTER COLUMN "tags" TYPE jsonb USING to_jsonb("tags");`; sql != want {
+		t.Errorf("got  %s\nwant %s", sql, want)
+	}
+}
+
+const links = `{"shop": {"tag": {}, "order": {"tag": {"type": "link", "to": "tag"}}}}`
+
+func TestManyToJoinTable(t *testing.T) {
+	sql := sqlplan.Text(plan(t, links, `[{"kind": "change_field", "domain": "shop", "model": "order", "name": "tag", "from": {"type": "link", "to": "tag"}, "to": {"type": "link", "to": "tag", "many": true}}]`))
+	inOrder(t, sql,
+		`ALTER TABLE "shop_order" DROP CONSTRAINT "shop_order_tag_id_fkey";`,
+		`DROP INDEX "shop_order_tag_id_idx";`,
+		`CREATE TABLE "shop_order_tag" (`,
+		`INSERT INTO "shop_order_tag" ("order_id", "tag_id") SELECT "id", "tag_id" FROM "shop_order" WHERE "tag_id" IS NOT NULL;`,
+		`ALTER TABLE "shop_order" DROP COLUMN "tag_id";`,
+		`ALTER TABLE "shop_order_tag" ADD CONSTRAINT "shop_order_tag_order_id_fkey" FOREIGN KEY ("order_id") REFERENCES "shop_order" ("id") ON DELETE CASCADE;`,
+		`CREATE INDEX "shop_order_tag_tag_id_idx" ON "shop_order_tag" ("tag_id");`)
+}
+
+func TestManyToOneRefused(t *testing.T) {
+	start := `{"shop": {"tag": {}, "order": {"tag": {"type": "link", "to": "tag", "many": true}}}}`
+	planErr(t, start, `[{"kind": "change_field", "domain": "shop", "model": "order", "name": "tag", "from": {"type": "link", "to": "tag", "many": true}, "to": {"type": "link", "to": "tag"}}]`, errs.UnsupportedChange)
+}
+
+func TestReorderNoSQL(t *testing.T) {
+	segs := plan(t, v2, `[{"kind": "reorder_fields", "domain": "shop", "model": "order", "from": ["buyer", "ship_to", "status", "total"], "to": ["total", "buyer", "ship_to", "status"]}]`)
+	if len(segs) != 0 {
+		t.Errorf("want no SQL, got:\n%s", sqlplan.Text(segs))
+	}
+}
+
+func TestUUIDv7NeedsServer(t *testing.T) {
+	segs := plan(t, `{"auth": {"user": {}}}`, `[{"kind": "set_db", "target": {"level": "project"}, "key": "id_default", "to": "uuidv7"}]`)
+	if got := sqlplan.Text(segs); got != `ALTER TABLE "auth_user" ALTER COLUMN "id" SET DEFAULT uuidv7();` {
+		t.Errorf("got %s", got)
+	}
+	b := sample(t, "shop-v0-v4")
+	for v := 1; v <= 4; v++ {
+		p, err := sqlplan.PlanRevision(b, v, false, catalog.Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.NeedsServer != 0 {
+			t.Errorf("revision %d needs %d", v, p.NeedsServer)
+		}
+	}
+}
+
+func TestDeterministic(t *testing.T) {
+	b := sample(t, "shop-v0-v4")
+	for v := 1; v <= 4; v++ {
+		p1, _ := sqlplan.PlanRevision(b, v, false, catalog.Default())
+		p2, _ := sqlplan.PlanRevision(b, v, false, catalog.Default())
+		if sqlplan.Text(p1.Segments) != sqlplan.Text(p2.Segments) {
+			t.Errorf("revision %d differs between runs", v)
+		}
+	}
+}
+
+func TestBaselinePlan(t *testing.T) {
+	b := sample(t, "shop-checkpoint-v2-v4")
+	p, err := sqlplan.PlanRevision(b, 2, false, catalog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Baseline || p.Version != 2 || p.Checksum != b.Baseline.Checksum {
+		t.Errorf("baseline plan: %+v", p)
+	}
+	if _, err := sqlplan.PlanRevision(b, 2, true, catalog.Default()); err == nil {
+		t.Error("rolling back the baseline must be refused")
+	}
+}
+
+func TestRenameDomainKeepsTablesAndEnums(t *testing.T) {
+	start := `{"shop": {"tag": {}, "order": {"tag": {"type": "link", "to": "tag", "many": true}, "status": {"type": "enum", "values": ["a"]}}}}`
+	sql := sqlplan.Text(plan(t, start, `[{"kind": "rename_domain", "from": "shop", "to": "store", "rewrites": []}]`))
+	inOrder(t, sql,
+		`ALTER TABLE "shop_tag" RENAME TO "store_tag"`,
+		`ALTER TABLE "shop_order" RENAME TO "store_order"`,
+		`ALTER TABLE "shop_order_tag" RENAME TO "store_order_tag"`,
+		`ALTER TYPE "shop_order_status" RENAME TO "store_order_status"`)
+	if strings.Contains(sql, "DROP") || strings.Contains(sql, "CREATE") {
+		t.Errorf("a rename must not drop or create:\n%s", sql)
+	}
+}

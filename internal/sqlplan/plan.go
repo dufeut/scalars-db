@@ -1,0 +1,210 @@
+// Package sqlplan turns Studio steps into ordered Postgres SQL. For each step
+// it builds the physical schema before and after, maps old keys to new ones
+// when the step is a rename (so renames stay renames), and emits the
+// difference in dependency order, with data moves and batched backfills.
+package sqlplan
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/dufeut/scalars-db/internal/bundle"
+	"github.com/dufeut/scalars-db/internal/catalog"
+	"github.com/dufeut/scalars-db/internal/errs"
+	"github.com/dufeut/scalars-db/internal/jsonx"
+	"github.com/dufeut/scalars-db/internal/models"
+	"github.com/dufeut/scalars-db/internal/physical"
+)
+
+// BatchSize is the number of rows one backfill batch changes at most.
+const BatchSize = 5000
+
+// uuidv7Server is the server_version_num from which uuidv7() exists.
+const uuidv7Server = 180000
+
+// Statement is one SQL statement. A batched statement is one batch: the runner
+// repeats it until it changes no rows. Args are bound as $1, $2, ...
+type Statement struct {
+	SQL     string
+	Args    []any
+	Batched bool
+}
+
+// Segment is a run of statements: one transaction, or, when Batched, batches
+// run outside any transaction.
+type Segment struct {
+	Statements []Statement
+	Batched    bool
+}
+
+// RevisionPlan is the SQL of one revision in one direction. NeedsServer is
+// the lowest server_version_num it runs on (180000 when it uses uuidv7()),
+// else 0.
+type RevisionPlan struct {
+	Version                  int
+	Revision, Name, Checksum string
+	Baseline                 bool
+	Segments                 []Segment
+	NeedsServer              int
+}
+
+type planner struct {
+	cat    *catalog.Catalog
+	uuidv7 bool
+}
+
+// PlanSteps is the SQL that takes a database from the models file start
+// through steps.
+func PlanSteps(start *jsonx.Object, steps []models.Step, cat *catalog.Catalog) ([]Segment, error) {
+	p := &planner{cat: cat}
+	return p.steps(start, steps)
+}
+
+// PlanBase is the SQL that builds the models file base on an empty database.
+func PlanBase(base *jsonx.Object, cat *catalog.Catalog) ([]Segment, error) {
+	p := &planner{cat: cat}
+	return p.base(base)
+}
+
+func (p *planner) base(base *jsonx.Object) ([]Segment, error) {
+	after, err := physical.Build(base, p.cat)
+	if err != nil {
+		return nil, err
+	}
+	return p.diff(&physical.Schema{}, after, identity())
+}
+
+func (p *planner) steps(start *jsonx.Object, steps []models.Step) ([]Segment, error) {
+	state := start
+	var out []Segment
+	for i, s := range steps {
+		next, err := models.ApplyStep(state, s)
+		if err != nil {
+			return nil, stepErr(i, s, err)
+		}
+		segs, err := p.step(state, next, s)
+		if err != nil {
+			return nil, stepErr(i, s, err)
+		}
+		out = appendSegments(out, segs...)
+		state = next
+	}
+	return out, nil
+}
+
+func (p *planner) step(before, after *jsonx.Object, s models.Step) ([]Segment, error) {
+	bs, err := physical.Build(before, p.cat)
+	if err != nil {
+		return nil, err
+	}
+	as, err := physical.Build(after, p.cat)
+	if err != nil {
+		return nil, err
+	}
+	h, err := hintFor(s, before, after, p.cat)
+	if err != nil {
+		return nil, err
+	}
+	return p.diff(bs, as, h)
+}
+
+func stepErr(i int, s models.Step, err error) error {
+	e := &errs.Error{Code: errs.InvalidBundle, Step: i + 1, Err: err, Message: err.Error()}
+	if ee, ok := err.(*errs.Error); ok {
+		e.Code, e.Message = ee.Code, ee.Message
+	}
+	e.Message = fmt.Sprintf("step %d (%s): %s", i+1, s.Kind, e.Message)
+	return e
+}
+
+// appendSegments adds segs to out, dropping empty ones and merging a segment
+// into the previous one when both are batched or both are not.
+func appendSegments(out []Segment, segs ...Segment) []Segment {
+	for _, s := range segs {
+		if len(s.Statements) == 0 {
+			continue
+		}
+		if n := len(out); n > 0 && out[n-1].Batched == s.Batched {
+			out[n-1].Statements = append(out[n-1].Statements, s.Statements...)
+			continue
+		}
+		out = append(out, Segment{Statements: append([]Statement(nil), s.Statements...), Batched: s.Batched})
+	}
+	return out
+}
+
+// PlanRevision is the SQL of revision version of b, up or down. Up starts
+// from the previous revision's snapshot (Base for the first); down starts
+// from the revision's own snapshot. The baseline version of a checkpoint
+// bundle plans Base from empty.
+func PlanRevision(b *bundle.Bundle, version int, down bool, cat *catalog.Catalog) (*RevisionPlan, error) {
+	p := &planner{cat: cat}
+	if b.Baseline != nil && version == b.Baseline.Version {
+		if down {
+			return nil, errs.New(errs.RollbackBeyondBundle, "version %d is the bundle's baseline; it cannot be rolled back", version)
+		}
+		segs, err := p.base(b.Base)
+		if err != nil {
+			return nil, err
+		}
+		return p.result(&RevisionPlan{Version: version, Checksum: b.Baseline.Checksum, Baseline: true, Segments: segs}), nil
+	}
+	for i, r := range b.Revisions {
+		if r.Version != version {
+			continue
+		}
+		start, steps := b.Base, r.Up
+		if i > 0 {
+			start = b.Revisions[i-1].Snapshot
+		}
+		if down {
+			start, steps = r.Snapshot, r.Down
+		}
+		if start == nil {
+			return nil, errs.New(errs.InvalidBundle, "revision %d: no models file to start from", version)
+		}
+		segs, err := p.steps(start, steps)
+		if err != nil {
+			if e, ok := err.(*errs.Error); ok {
+				e.Version = version
+			}
+			return nil, err
+		}
+		return p.result(&RevisionPlan{Version: version, Revision: r.Revision, Name: r.Name, Checksum: r.Checksum, Segments: segs}), nil
+	}
+	return nil, errs.New(errs.InvalidBundle, "the bundle has no revision %d", version)
+}
+
+func (p *planner) result(rp *RevisionPlan) *RevisionPlan {
+	if p.uuidv7 {
+		rp.NeedsServer = uuidv7Server
+	}
+	return rp
+}
+
+// Text is the plan as SQL text: statements end with ";", segments are
+// separated by a blank line, a batched statement is preceded by a comment,
+// and bound arguments are shown as comments ("-- $1 = <json>").
+func Text(segs []Segment) string {
+	parts := make([]string, 0, len(segs))
+	for _, seg := range segs {
+		stmts := make([]string, 0, len(seg.Statements))
+		for _, st := range seg.Statements {
+			var b strings.Builder
+			if st.Batched {
+				b.WriteString("-- batched, repeats until no rows change\n")
+			}
+			for i, a := range st.Args {
+				j, err := jsonx.Marshal(a)
+				if err != nil {
+					j = []byte(fmt.Sprintf("%q", fmt.Sprint(a)))
+				}
+				fmt.Fprintf(&b, "-- $%d = %s\n", i+1, j)
+			}
+			b.WriteString(st.SQL)
+			stmts = append(stmts, b.String())
+		}
+		parts = append(parts, strings.Join(stmts, ";\n")+";")
+	}
+	return strings.Join(parts, "\n\n")
+}
