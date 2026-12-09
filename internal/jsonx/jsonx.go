@@ -253,11 +253,25 @@ func writeString(buf *bytes.Buffer, s string) error {
 
 // Canonical returns the RFC 8785 (JCS) form of v.
 func Canonical(v any) ([]byte, error) {
-	b, err := Marshal(v)
+	switch v.(type) {
+	case *Object, []any:
+		b, err := Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		return jsoncanonicalizer.Transform(b)
+	}
+	// The canonicalizer wants an object or array at the top: wrap a bare
+	// value in an array and strip the brackets again.
+	b, err := Marshal([]any{v})
 	if err != nil {
 		return nil, err
 	}
-	return jsoncanonicalizer.Transform(b)
+	out, err := jsoncanonicalizer.Transform(b)
+	if err != nil {
+		return nil, err
+	}
+	return out[1 : len(out)-1], nil
 }
 
 // Equal reports whether a and b have the same canonical form.

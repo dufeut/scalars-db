@@ -41,10 +41,6 @@ func modelOf(f *jsonx.Object, d, m string) (*jsonx.Object, error) {
 	return nil, bad("No model \"%s:%s\"", d, m)
 }
 
-// same is jsonx.Equal for any value. jsonx.Equal refuses a bare scalar (the
-// canonicalizer wants an object or array at the top), so both sides are wrapped.
-func same(a, b any) bool { return jsonx.Equal([]any{a}, []any{b}) }
-
 func has(o *jsonx.Object, k string) bool {
 	_, ok := o.Get(k)
 	return ok
@@ -251,7 +247,7 @@ func applyInPlace(f *jsonx.Object, s Step) error {
 		if err != nil {
 			return err
 		}
-		if !same(d, s.Contents) {
+		if !jsonx.Equal(d, s.Contents) {
 			return bad("Domain %q differs from the step", s.Name)
 		}
 		f.Delete(s.Name)
@@ -278,7 +274,7 @@ func applyInPlace(f *jsonx.Object, s Step) error {
 		if err != nil {
 			return err
 		}
-		if !same(def, s.Definition) {
+		if !jsonx.Equal(def, s.Definition) {
 			return bad("Model \"%s:%s\" differs from the step", s.Domain, s.Name)
 		}
 		models, _ := domainOf(f, s.Domain)
@@ -334,7 +330,7 @@ func applyInPlace(f *jsonx.Object, s Step) error {
 		if isMeta(s.Name) || !ok {
 			return bad("No field \"%s.%s\"", s.Model, s.Name)
 		}
-		if !same(cur, s.Definition) {
+		if !jsonx.Equal(cur, s.Definition) {
 			return bad("Field \"%s.%s\" differs from the step", s.Model, s.Name)
 		}
 		def.Delete(s.Name)
@@ -362,7 +358,7 @@ func applyInPlace(f *jsonx.Object, s Step) error {
 		if isMeta(s.Name) || !ok {
 			return bad("No field \"%s.%s\"", s.Model, s.Name)
 		}
-		if !same(cur, s.From) {
+		if !jsonx.Equal(cur, s.From) {
 			return bad("Field \"%s.%s\" is not what the step expects", s.Model, s.Name)
 		}
 		def.Set(s.Name, jsonxClone(s.To))

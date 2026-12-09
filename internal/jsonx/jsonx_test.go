@@ -1,6 +1,7 @@
 package jsonx
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 )
@@ -113,5 +114,25 @@ func TestSetDeleteLenClone(t *testing.T) {
 	orig, _ := o.Get("b")
 	if orig.([]any)[0].(*Object).Len() != 0 {
 		t.Error("clone is not deep")
+	}
+}
+
+func TestCanonicalScalars(t *testing.T) {
+	for _, c := range []struct {
+		in   any
+		want string
+	}{
+		{"string", `"string"`},
+		{json.Number("1e1"), `10`},
+		{nil, `null`},
+		{true, `true`},
+	} {
+		got, err := Canonical(c.in)
+		if err != nil || string(got) != c.want {
+			t.Errorf("Canonical(%v) = %s, %v; want %s", c.in, got, err, c.want)
+		}
+	}
+	if !Equal("a", "a") || Equal("a", "b") {
+		t.Error("Equal on scalars is wrong")
 	}
 }
