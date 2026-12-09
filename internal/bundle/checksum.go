@@ -23,18 +23,34 @@ func (b *Bundle) VerifyChecksums() error {
 		}
 		prev = got
 	}
+	if prev != b.To.Checksum {
+		e := errs.New(errs.ChecksumMismatch, "to.checksum is %s, expected %s", b.To.Checksum, prev)
+		e.Version = b.To.Version
+		return e
+	}
 	return nil
 }
 
 func (r *Revision) compute(prev string) (string, error) {
+	got, err := ContentChecksum(r.raw, prev)
+	if err != nil {
+		return "", errs.New(errs.InvalidBundle, "revision %d: %v", r.Version, err)
+	}
+	return got, nil
+}
+
+// ContentChecksum is sha256_hex(JCS(content(rev)) + prev) for a raw revision
+// object, where content is version, message, createdAt, scalarsVersion, up
+// and snapshot.
+func ContentChecksum(rev *jsonx.Object, prev string) (string, error) {
 	c := jsonx.NewObject()
 	for _, k := range []string{"version", "message", "createdAt", "scalarsVersion", "up", "snapshot"} {
-		v, _ := r.raw.Get(k)
+		v, _ := rev.Get(k)
 		c.Set(k, v)
 	}
 	canon, err := jsonx.Canonical(c)
 	if err != nil {
-		return "", errs.New(errs.InvalidBundle, "revision %d: %v", r.Version, err)
+		return "", err
 	}
 	sum := sha256.Sum256(append(canon, prev...))
 	return hex.EncodeToString(sum[:]), nil
