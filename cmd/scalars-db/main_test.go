@@ -102,3 +102,19 @@ func TestMissingFile(t *testing.T) {
 		t.Fatalf("exit %d: %q", code, errs)
 	}
 }
+
+func TestHelpHidesDSN(t *testing.T) {
+	env := func(k string) string {
+		if k == "SCALARS_DB_URL" {
+			return "postgres://u:SECRET@h/db"
+		}
+		return ""
+	}
+	for _, args := range [][]string{{"apply", "--help"}, {"--help"}} {
+		var out, errb bytes.Buffer
+		run(args, &out, &errb, env)
+		if strings.Contains(out.String()+errb.String(), "SECRET") {
+			t.Errorf("%v echoes the DSN", args)
+		}
+	}
+}

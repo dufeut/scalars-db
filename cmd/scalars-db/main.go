@@ -67,7 +67,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 	root.SetErr(stderr)
 	root.SetArgs(args)
 	pf := root.PersistentFlags()
-	pf.StringVar(&o.db, "db", env("SCALARS_DB_URL"), "Postgres URL (default $SCALARS_DB_URL)")
+	pf.StringVar(&o.db, "db", "", "Postgres URL (default $SCALARS_DB_URL)")
 	pf.IntVar(&o.to, "to", 0, "target version (required for rollback)")
 	pf.BoolVar(&o.confirmDestroy, "confirm-destroy", false, "allow steps marked destructive")
 	pf.BoolVar(&o.skipScalars, "skip-scalars", false, "do not install the scalars schema; only check it exists")
@@ -92,6 +92,10 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 			Short: a.short,
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
+				if !cmd.Flags().Changed("db") {
+					// Read here, not as the flag default: --help prints defaults.
+					o.db = env("SCALARS_DB_URL")
+				}
 				useDB := a.needsDB || (a.dbOpt && o.db != "")
 				if a.needsDB && o.db == "" {
 					return errors.New("no database: pass --db or set SCALARS_DB_URL")
