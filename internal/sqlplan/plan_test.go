@@ -114,7 +114,7 @@ func TestEnumValueRemoved(t *testing.T) {
 
 func TestEnumValueAdded(t *testing.T) {
 	sql := sqlplan.Text(plan(t, v2, `[{"kind": "change_field", "domain": "shop", "model": "order", "name": "status", "from": {"type": "enum", "values": ["new", "paid"]}, "to": {"type": "enum", "values": ["new", "paid", "o'k"]}}]`))
-	if sql != `ALTER TYPE "shop"."order_status" ADD VALUE 'o''k';` {
+	if sql != `ALTER TYPE "shop"."order_status" ADD VALUE IF NOT EXISTS 'o''k';` {
 		t.Errorf("got:\n%s", sql)
 	}
 }
@@ -327,7 +327,7 @@ func TestEnumValueAddedOwnSegment(t *testing.T) {
 	segs := plan(t, `{"shop": {"order": {"status": {"type": "enum", "values": ["new"]}}}}`, `[
 		{"kind": "change_field", "domain": "shop", "model": "order", "name": "status", "from": {"type": "enum", "values": ["new"]}, "to": {"type": "enum", "values": ["new", "paid"]}},
 		{"kind": "add_field", "domain": "shop", "model": "order", "name": "note", "definition": "string", "index": 1}]`)
-	if len(segs) != 2 || len(segs[0].Statements) != 1 || segs[0].Statements[0].SQL != `ALTER TYPE "shop_order_status" ADD VALUE 'paid'` {
+	if len(segs) != 2 || len(segs[0].Statements) != 1 || segs[0].Statements[0].SQL != `ALTER TYPE "shop_order_status" ADD VALUE IF NOT EXISTS 'paid'` {
 		t.Fatalf("want ADD VALUE alone in the first segment, got:\n%s", sqlplan.Text(segs))
 	}
 	if !strings.HasPrefix(segs[1].Statements[0].SQL, `ALTER TABLE "shop_order" ADD COLUMN "note"`) {

@@ -155,7 +155,7 @@ func (d *differ) enums() error {
 		}
 		for _, v := range ae.Values {
 			if !slices.Contains(be.Values, v) {
-				d.enumAdds = append(d.enumAdds, Statement{SQL: fmt.Sprintf("ALTER TYPE %s ADD VALUE %s", physical.QName(be.Schema, be.Name), lit(v))})
+				d.enumAdds = append(d.enumAdds, Statement{SQL: fmt.Sprintf("ALTER TYPE %s ADD VALUE IF NOT EXISTS %s", physical.QName(be.Schema, be.Name), lit(v))})
 			}
 		}
 	}
