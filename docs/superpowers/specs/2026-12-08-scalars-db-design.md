@@ -1,6 +1,6 @@
 # scalars-db: design
 
-Date: 2026-12-08. Status: draft, for the owner's approval.
+Date: 2026-12-08. Status: approved by the owner.
 
 ## Intent
 
@@ -134,7 +134,7 @@ the worker and agent wait until the product has a backend to talk to.
 
 ### CLI commands
 
-`scalars-db` (name open, see below):
+`scalars-db`:
 
 - `apply <bundle> --db <url>`: verify, then apply pending revisions up to
   `to`. `--to <version>` stops earlier. `--confirm-destroy` is required when
@@ -262,8 +262,23 @@ bundle from the database's version.
 
 scalars-db embeds `scalars.sql` from the scalars version it is built against
 and installs it (idempotent; "run it again to upgrade") before the first
-revision. A bundle whose revisions name a newer `scalarsVersion` than the
-embedded one is refused. (My call; see open items.)
+revision, in the same run. The installed scalars version is recorded in the
+history table, and the install is skipped when it is already current. A
+bundle whose revisions name a newer `scalarsVersion` than the embedded one
+is refused. `--skip-scalars` (job option `skipScalars`) leaves it to the
+customer, for teams whose DBA controls what gets installed; the run then
+checks the `scalars` schema is present at a compatible version and refuses
+if not.
+
+Why automatic by default (my call, the owner left it open): the hosted
+shape has no one to install it by hand; `scalars.sql` is plain SQL in its
+own schema, no extension, so it is as safe to apply as a migration; and a
+database with tables built on `scalars.*` types needs exactly the version
+those types came from.
+
+Risk to test: an upgrade whose domain check is stricter than the old one
+fails on existing rows. The install runs in its own transaction before any
+revision, so it fails cleanly and nothing else runs.
 
 ### Bundle contract moves here
 
@@ -292,8 +307,8 @@ change there.
 - How much astroladb code is copied versus rewritten; take what fits.
 - SQL formatting.
 
-## Open items for the owner
+## Decided
 
-- **Name** of the binary and module (`scalars-db` assumed).
-- **Installing `scalars.sql`:** scalars-db installs it (assumed), or the user
-  does.
+- **Name:** `scalars-db` for the repo and binary; Go module
+  `github.com/dufeut/scalars-db` (the repo's remote).
+- **Installing `scalars.sql`:** automatic, with an opt-out (above).
