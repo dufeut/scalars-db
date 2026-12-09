@@ -101,3 +101,13 @@ func TestCheckTamperedChecksum(t *testing.T) {
 	raw := strings.Replace(sample(t, samples[1]), `"message": "Restore v2"`, `"message": "Restore v2!"`, 1)
 	wantCode(t, checkEdited(t, raw, false), errs.ChecksumMismatch)
 }
+
+func TestCheckPhysicalBuild(t *testing.T) {
+	// A list stored as a native array cannot keep a per-item length check.
+	field := `"email": "email", "codes": {"type": "array", "items": {"type": "string", "length": 3}, "$db": {"store": "array"}}`
+	raw := strings.ReplaceAll(sample(t, samples[1]), `"email": "email"`, field)
+	e := wantCode(t, checkEdited(t, raw, true), errs.UnsupportedSetting)
+	if e.Version != 2 || !strings.Contains(e.Message, "auth:account.codes") {
+		t.Errorf("version = %d, message = %q", e.Version, e.Message)
+	}
+}

@@ -8,13 +8,15 @@ import (
 	"github.com/dufeut/scalars-db/internal/errs"
 	"github.com/dufeut/scalars-db/internal/jsonx"
 	"github.com/dufeut/scalars-db/internal/models"
+	"github.com/dufeut/scalars-db/internal/physical"
 )
 
 // Check refuses any bundle scalars-db cannot apply safely. It verifies the
 // checksum chain, refuses revisions marked hasProblems, replays every
 // revision's up steps against its snapshot, checks the $db settings of the
 // base and of every snapshot, and refuses revisions written by a newer
-// scalars than cat.
+// scalars than cat. Last, it refuses any models file (base or snapshot)
+// physical.Build cannot describe.
 func (b *Bundle) Check(cat *catalog.Catalog) error {
 	if err := b.VerifyChecksums(); err != nil {
 		return err
@@ -71,6 +73,20 @@ func (b *Bundle) Check(cat *catalog.Catalog) error {
 			e := errs.New(errs.ScalarsTooOld, "revision %d needs scalars %s, this build has %s", r.Version, r.ScalarsVersion, cat.Version)
 			e.Version = r.Version
 			return e
+		}
+	}
+	files := []*jsonx.Object{b.Base}
+	versions := []int{b.Start().Version}
+	for _, r := range b.Revisions {
+		files = append(files, r.Snapshot)
+		versions = append(versions, r.Version)
+	}
+	for i, f := range files {
+		if _, err := physical.Build(f, cat); err != nil {
+			if e, ok := err.(*errs.Error); ok {
+				e.Version = versions[i]
+			}
+			return err
 		}
 	}
 	return nil
