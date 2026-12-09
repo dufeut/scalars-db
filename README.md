@@ -28,6 +28,9 @@ Flags:
 | `--lock-timeout <d>` | wait this long for another run on the database (default `30s`) |
 | `--json` | print the result as JSON on stdout |
 
+`--json` prints `{"action", "current", "revisions": [{"version", "revision",
+"name", "state", "sql", "duration_ms"}]}`; `duration_ms` is an integer.
+
 Progress goes to stderr, one line per event. Exit codes: 0 success, 1 a failed
 run, 2 bad usage.
 

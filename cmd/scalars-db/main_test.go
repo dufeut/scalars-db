@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	scalarsdb "github.com/dufeut/scalars-db"
 )
 
 const sample = "../../contract/examples/shop-v2-v4.migrations.json"
@@ -60,12 +58,24 @@ func TestPlanJSON(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
-	var res scalarsdb.Result
+	var res struct {
+		Revisions []map[string]any `json:"revisions"`
+	}
 	if err := json.Unmarshal([]byte(out), &res); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
 	if len(res.Revisions) != 4 {
 		t.Fatalf("%d revisions", len(res.Revisions))
+	}
+	for _, r := range res.Revisions {
+		if _, ok := r["duration_ms"].(float64); !ok {
+			t.Fatalf("duration_ms is not a number: %v", r)
+		}
+		for _, k := range []string{"version", "revision", "name", "state", "sql"} {
+			if _, ok := r[k]; !ok {
+				t.Fatalf("missing %q: %v", k, r)
+			}
+		}
 	}
 }
 

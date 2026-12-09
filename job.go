@@ -1,6 +1,7 @@
 package scalarsdb
 
 import (
+	"encoding/json"
 	"log/slog"
 	"time"
 )
@@ -87,26 +88,52 @@ const (
 
 // Result is what a run did or found.
 type Result struct {
-	Action Action
+	Action Action `json:"action"`
 	// Current is the version the database is fully at after the run (the
 	// latest complete revision; 0 when none). For Plan without a database it
 	// is the bundle's start; for Check it is 0.
-	Current int
+	Current int `json:"current"`
 	// Revisions: for Apply, those applied; for Rollback, those rolled back,
 	// newest first; for Plan, those Apply would run; for Status, every
 	// revision of the bundle (the baseline first, for a checkpoint bundle).
-	Revisions []RevisionResult
+	Revisions []RevisionResult `json:"revisions"`
 }
 
 // RevisionResult is one revision of a Result. The baseline of a checkpoint
 // bundle has an empty Revision and the Name "baseline".
 type RevisionResult struct {
-	Version        int
-	Revision, Name string
+	Version        int    `json:"version"`
+	Revision, Name string `json:"-"`
 	// State is applied, pending, partial or rolled_back.
-	State string
+	State string `json:"state"`
 	// SQL is what ran (Apply, Rollback) or would run (Plan), as sqlplan.Text
 	// writes it; empty for Status.
-	SQL      string
-	Duration time.Duration
+	SQL      string        `json:"sql"`
+	Duration time.Duration `json:"-"`
+}
+
+// revisionJSON is the stable JSON form of a RevisionResult: snake_case keys
+// and the duration as integer milliseconds.
+type revisionJSON struct {
+	Version    int    `json:"version"`
+	Revision   string `json:"revision"`
+	Name       string `json:"name"`
+	State      string `json:"state"`
+	SQL        string `json:"sql"`
+	DurationMS int64  `json:"duration_ms"`
+}
+
+// MarshalJSON writes the stable JSON form (duration_ms is whole milliseconds).
+func (r RevisionResult) MarshalJSON() ([]byte, error) {
+	return json.Marshal(revisionJSON{r.Version, r.Revision, r.Name, r.State, r.SQL, r.Duration.Milliseconds()})
+}
+
+// UnmarshalJSON reads the form MarshalJSON writes.
+func (r *RevisionResult) UnmarshalJSON(b []byte) error {
+	var j revisionJSON
+	if err := json.Unmarshal(b, &j); err != nil {
+		return err
+	}
+	*r = RevisionResult{j.Version, j.Revision, j.Name, j.State, j.SQL, time.Duration(j.DurationMS) * time.Millisecond}
+	return nil
 }
