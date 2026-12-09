@@ -248,7 +248,9 @@ Reuse astroladb's version manager, adapted:
   A rollback deletes the row: the table is what is applied now.
 - A database refuses a bundle whose `project.id` differs from what it has
   recorded.
-- Lock: Postgres advisory lock (`pg_advisory_lock` keyed on the project id),
+- Lock: Postgres advisory lock, one per database (a database holds one
+  project, so two different projects racing on an empty database can't
+  both pass the project check),
   with `--lock-timeout`. Released at exit; a crashed process's lock goes with
   its session.
 - Each revision and its history row commit in one transaction (except the
