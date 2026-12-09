@@ -48,6 +48,9 @@ func Build(f *jsonx.Object, cat *catalog.Catalog) (*Schema, error) {
 		if strings.HasPrefix(d, "$") || !ok {
 			continue
 		}
+		if b.schemaMode && reservedSchema(Ident(d)) {
+			return nil, errs.New(errs.InvalidBundle, "domain %q: schema %q is reserved", d, Ident(d))
+		}
 		hasTables := false
 		for _, m := range dom.Keys() {
 			model, ok := object(dom, m)
@@ -68,6 +71,9 @@ func Build(f *jsonx.Object, cat *catalog.Catalog) (*Schema, error) {
 		if hasTables && b.schemaMode {
 			b.out.Schemas = append(b.out.Schemas, Ident(d))
 		}
+	}
+	if err := checkNames(b.out); err != nil {
+		return nil, err
 	}
 	return b.out, nil
 }

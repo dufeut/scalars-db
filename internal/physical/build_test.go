@@ -386,3 +386,25 @@ func TestRefusals(t *testing.T) {
 	buildErr(t, `{"a": {"m": {"x": {"type": "p", "$db": {"store": "rows"}}}, "p": {"$value": true}}}`, errs.UnsupportedSetting, "a:m.x")
 	buildErr(t, `{"a": {"m": {"x": {"type": "link", "to": "m", "$db": {"on_delete": "explode"}}}}}`, errs.UnsupportedSetting, "a:m.x")
 }
+
+func TestNameCollisions(t *testing.T) {
+	buildErr(t, `{"shop": {"order": {"buyer": {"type": "link", "to": "order"}, "buyer_id": "text"}}}`,
+		errs.InvalidBundle, "column buyer of shop:order and column buyer_id")
+	buildErr(t, `{"shop": {"address": {"$value": true, "city": "string"}, "order": {"ship_to": {"type": "address", "$db": {"store": "columns"}}, "ship_to_city": "text"}}}`,
+		errs.InvalidBundle, "ship_to.city")
+	buildErr(t, `{"shop": {"order": {"status": {"type": "enum", "values": ["a"]}}, "order_status": {}}}`,
+		errs.InvalidBundle, "shop:order#status")
+	buildErr(t, `{"shop": {"order": {"tags": {"type": "link", "to": "order", "many": true}}, "order_tags": {}}}`,
+		errs.InvalidBundle, "shop:order.tags")
+	buildErr(t, `{"a_b": {"c": {}}, "a": {"b_c": {}}}`, errs.InvalidBundle, "a:b_c")
+	buildErr(t, `{"shop": {"order": {}, "order_pkey": {}}}`, errs.InvalidBundle, "shop_order_pkey")
+	// Schema mode keeps domains apart.
+	build(t, `{"$db": {"tables": "schema"}, "a_b": {"c": {}}, "a": {"b_c": {}}}`)
+}
+
+func TestReservedSchemas(t *testing.T) {
+	for _, d := range []string{"scalars", "scalars_db", "public", "information_schema", "pg_x"} {
+		buildErr(t, `{"$db": {"tables": "schema"}, "`+d+`": {"m": {}}}`, errs.InvalidBundle, d)
+	}
+	build(t, `{"scalars": {"m": {}}}`)
+}
