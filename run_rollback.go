@@ -98,6 +98,7 @@ func (r *runner) rollbackUnit(ctx context.Context, u *unit) (RevisionResult, err
 	r.emit(Event{Kind: RevisionStarted, Version: u.version, Revision: u.revision})
 	t0 := time.Now()
 	var stmtFail error
+	// One transaction is safe: a down-direction ADD VALUE only arises when the up step removed an enum value, which is refused.
 	err := r.inTx(ctx, func(tx pgx.Tx) error {
 		for _, seg := range u.plan.Segments {
 			for _, st := range seg.Statements {

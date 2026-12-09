@@ -668,3 +668,44 @@ func TestBackfillValueTypes(t *testing.T) {
 		t.Fatalf("want 3 rows filled, got %d", n)
 	}
 }
+
+// TestScalarsDowngradeRefused: a database with a newer scalars than this
+// build is refused before anything runs, even with SkipScalars.
+func TestScalarsDowngradeRefused(t *testing.T) {
+	pool := testdb.New(t, url16)
+	raw := sample(t, "shop-v0-v4")
+	mustRun(t, pool, apply(raw, intp(1)))
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := history.SetScalarsVersion(ctx, tx, "0.99.0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	skip := apply(raw, nil)
+	skip.SkipScalars = true
+	jobs := map[string]scalarsdb.Job{
+		"apply":    apply(raw, nil),
+		"skip":     skip,
+		"rollback": {Action: scalarsdb.Rollback, Bundle: raw, To: intp(0), ConfirmDestroy: true},
+	}
+	for name, job := range jobs {
+		if _, err := run(t, pool, job); codeOf(err) != scalarsdb.ScalarsTooOld {
+			t.Errorf("%s: want scalars_too_old, got %v", name, err)
+		}
+	}
+	if got := versions(rows(t, pool)); len(got) != 1 {
+		t.Errorf("want history at v1 only, got %v", got)
+	}
+	st, err := history.Load(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.ScalarsVersion != "0.99.0" {
+		t.Errorf("recorded version changed to %q", st.ScalarsVersion)
+	}
+}

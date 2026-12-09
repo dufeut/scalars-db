@@ -60,16 +60,16 @@ func (b *Bundle) Check(cat *catalog.Catalog) error {
 			return err
 		}
 	}
-	have, err := parseSemver(cat.Version)
+	have, err := ParseSemver(cat.Version)
 	if err != nil {
 		return invalid("catalogue version: %v", err)
 	}
 	for _, r := range b.Revisions {
-		need, err := parseSemver(r.ScalarsVersion)
+		need, err := ParseSemver(r.ScalarsVersion)
 		if err != nil {
 			return invalid("revision %d: scalarsVersion: %v", r.Version, err)
 		}
-		if newer(need, have) {
+		if Newer(need, have) {
 			e := errs.New(errs.ScalarsTooOld, "revision %d needs scalars %s, this build has %s", r.Version, r.ScalarsVersion, cat.Version)
 			e.Version = r.Version
 			return e
@@ -92,7 +92,8 @@ func (b *Bundle) Check(cat *catalog.Catalog) error {
 	return nil
 }
 
-func parseSemver(s string) ([3]int, error) {
+// ParseSemver parses MAJOR.MINOR.PATCH (no leading zeros, no suffix).
+func ParseSemver(s string) ([3]int, error) {
 	var v [3]int
 	parts := strings.Split(s, ".")
 	if len(parts) != 3 {
@@ -108,7 +109,8 @@ func parseSemver(s string) ([3]int, error) {
 	return v, nil
 }
 
-func newer(a, b [3]int) bool {
+// Newer reports whether version a is newer than version b.
+func Newer(a, b [3]int) bool {
 	for i := range a {
 		if a[i] != b[i] {
 			return a[i] > b[i]

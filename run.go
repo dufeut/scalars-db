@@ -129,7 +129,32 @@ func (r *runner) lockAndLoad(ctx context.Context) (func(), *history.State, error
 		release()
 		return nil, nil, err
 	}
+	if err := r.checkScalarsVersion(st); err != nil {
+		release()
+		return nil, nil, err
+	}
 	return release, st, nil
+}
+
+// checkScalarsVersion refuses a database whose recorded scalars version is
+// newer than this build's (or unreadable): an older scalars.sql would replace
+// newer functions with weaker checks. It applies with SkipScalars too.
+func (r *runner) checkScalarsVersion(st *history.State) error {
+	if st.ScalarsVersion == "" {
+		return nil
+	}
+	have, err := bundle.ParseSemver(r.cat.Version)
+	if err != nil {
+		return fmt.Errorf("scalarsdb: catalogue version: %w", err)
+	}
+	rec, err := bundle.ParseSemver(st.ScalarsVersion)
+	if err != nil {
+		return errs.New(errs.ScalarsTooOld, "the database records scalars version %q, which this build (scalars %s) cannot compare; refusing to replace it", st.ScalarsVersion, r.cat.Version)
+	}
+	if bundle.Newer(rec, have) {
+		return errs.New(errs.ScalarsTooOld, "the database has scalars %s installed, newer than this build's %s; use a newer scalars-db", st.ScalarsVersion, r.cat.Version)
+	}
+	return nil
 }
 
 // peek loads the state without writing anything: no lock, and an empty
