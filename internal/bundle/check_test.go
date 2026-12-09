@@ -10,6 +10,7 @@ import (
 	"github.com/dufeut/scalars-db/internal/bundletest"
 	"github.com/dufeut/scalars-db/internal/catalog"
 	"github.com/dufeut/scalars-db/internal/errs"
+	"github.com/dufeut/scalars-db/internal/jsonx"
 )
 
 var samples = []string{
@@ -108,6 +109,54 @@ func TestCheckPhysicalBuild(t *testing.T) {
 	raw := strings.ReplaceAll(sample(t, samples[1]), `"email": "email"`, field)
 	e := wantCode(t, checkEdited(t, raw, true), errs.UnsupportedSetting)
 	if e.Version != 2 || !strings.Contains(e.Message, "auth:account.codes") {
+		t.Errorf("version = %d, message = %q", e.Version, e.Message)
+	}
+}
+
+// editRevision decodes raw, lets f change its last revision, and rechains.
+func editRevision(t *testing.T, raw string, f func(rev *jsonx.Object)) string {
+	t.Helper()
+	v, err := jsonx.Decode([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	revs, _ := v.(*jsonx.Object).Get("revisions")
+	list := revs.([]any)
+	f(list[len(list)-1].(*jsonx.Object))
+	out, err := jsonx.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+func TestCheckRiskLengths(t *testing.T) {
+	for _, dir := range []string{"up", "down"} {
+		raw := editRevision(t, sample(t, samples[1]), func(rev *jsonx.Object) {
+			rv, _ := rev.Get("risk")
+			rv.(*jsonx.Object).Set(dir, []any{})
+		})
+		e := wantCode(t, checkEdited(t, raw, true), errs.InvalidBundle)
+		if e.Version != 4 || !strings.Contains(e.Message, "risk."+dir) {
+			t.Errorf("%s: version = %d, message = %q", dir, e.Version, e.Message)
+		}
+	}
+}
+
+func TestCheckDownMismatch(t *testing.T) {
+	// Drop the down step that restores address.city's length: replaying down
+	// no longer gives the previous snapshot.
+	raw := editRevision(t, sample(t, samples[1]), func(rev *jsonx.Object) {
+		dv, _ := rev.Get("down")
+		d := dv.([]any)
+		rev.Set("down", append(d[:2:2], d[3:]...))
+		rv, _ := rev.Get("risk")
+		r, _ := rv.(*jsonx.Object).Get("down")
+		rd := r.([]any)
+		rv.(*jsonx.Object).Set("down", append(rd[:2:2], rd[3:]...))
+	})
+	e := wantCode(t, checkEdited(t, raw, true), errs.SnapshotMismatch)
+	if e.Version != 4 || !strings.Contains(e.Message, "down") {
 		t.Errorf("version = %d, message = %q", e.Version, e.Message)
 	}
 }

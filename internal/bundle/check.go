@@ -12,8 +12,9 @@ import (
 )
 
 // Check refuses any bundle scalars-db cannot apply safely. It verifies the
-// checksum chain, refuses revisions marked hasProblems, replays every
-// revision's up steps against its snapshot, checks the $db settings of the
+// checksum chain, refuses revisions marked hasProblems or whose risk lists do
+// not have one entry per step, replays every revision's up steps against its
+// snapshot and its down steps back to the previous one, checks the $db settings of the
 // base and of every snapshot, and refuses revisions written by a newer
 // scalars than cat. Last, it refuses any models file (base or snapshot)
 // physical.Build cannot describe.
@@ -24,6 +25,12 @@ func (b *Bundle) Check(cat *catalog.Catalog) error {
 	for _, r := range b.Revisions {
 		if r.HasProblems {
 			e := errs.New(errs.HasProblems, "revision %d is marked hasProblems", r.Version)
+			e.Version = r.Version
+			return e
+		}
+		if len(r.RiskUp) != len(r.Up) || len(r.RiskDown) != len(r.Down) {
+			e := errs.New(errs.InvalidBundle, "revision %d: risk.up has %d lists for %d up steps and risk.down %d for %d down steps; want one per step",
+				r.Version, len(r.RiskUp), len(r.Up), len(r.RiskDown), len(r.Down))
 			e.Version = r.Version
 			return e
 		}
@@ -47,6 +54,18 @@ func (b *Bundle) Check(cat *catalog.Catalog) error {
 		}
 		if r.Snapshot == nil || !jsonx.Equal(next, r.Snapshot) {
 			e := errs.New(errs.SnapshotMismatch, "revision %d: replaying up on the previous state does not give its snapshot", r.Version)
+			e.Version = r.Version
+			return e
+		}
+		back, err := models.ApplySteps(r.Snapshot, r.Down)
+		if err != nil {
+			if e, ok := err.(*errs.Error); ok {
+				e.Version = r.Version
+			}
+			return err
+		}
+		if !jsonx.Equal(back, cur) {
+			e := errs.New(errs.SnapshotMismatch, "revision %d: replaying down on its snapshot does not give the previous state", r.Version)
 			e.Version = r.Version
 			return e
 		}
