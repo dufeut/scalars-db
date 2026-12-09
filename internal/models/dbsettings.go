@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"sync"
 
@@ -212,6 +213,9 @@ func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 		}
 		for _, m := range o.Keys() {
 			mv, _ := o.Get(m)
+			if m == dbKey {
+				return unsupported(d, dbKey, mustMarshalValue(mv))
+			}
 			model, isModel := mv.(*jsonx.Object)
 			if !isModel {
 				continue
@@ -227,6 +231,9 @@ func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 				if err != nil {
 					return errs.New(errs.UnsupportedSetting, "%s:%s.%s: %v", d, m, name, err)
 				}
+				if err := nestedDB(def, d+":"+m+"."+name); err != nil {
+					return err
+				}
 				if db == nil {
 					continue
 				}
@@ -234,6 +241,47 @@ func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 				if err := checkSettings(db, place, func(k string) []string { return fieldValues(f, d, def, k, cat) }); err != nil {
 					return err
 				}
+			}
+		}
+	}
+	return nil
+}
+
+// nestedDB refuses a $db anywhere below the top level of a field definition
+// (inside items or any other nested object): settings belong to the field.
+func nestedDB(def any, place string) error {
+	o, ok := def.(*jsonx.Object)
+	if !ok {
+		return nil
+	}
+	for _, k := range o.Keys() {
+		if k == dbKey {
+			continue
+		}
+		v, _ := o.Get(k)
+		if err := noDB(v, place+"."+k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func noDB(v any, place string) error {
+	switch x := v.(type) {
+	case *jsonx.Object:
+		for _, k := range x.Keys() {
+			c, _ := x.Get(k)
+			if k == dbKey {
+				return unsupported(place, dbKey, mustMarshalValue(c))
+			}
+			if err := noDB(c, place+"."+k); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for i, c := range x {
+			if err := noDB(c, fmt.Sprintf("%s[%d]", place, i)); err != nil {
+				return err
 			}
 		}
 	}

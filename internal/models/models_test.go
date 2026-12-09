@@ -431,6 +431,9 @@ func TestCheckDB(t *testing.T) {
 		"project bad value":    `{"$db":{"tables":"nope"},"d":{}}`,
 		"project bad key":      `{"$db":{"nope":"x"},"d":{}}`,
 		"model level":          `{"d":{"m":{"$db":{"store":"jsonb"}}}}`,
+		"domain level":         `{"d":{"$db":{"tables":"bogus"},"m":{"a":"int"}}}`,
+		"nested in items":      `{"d":{"m":{"l":{"type":"list","items":{"type":"string","$db":{"anything":"x"}}}}}}`,
+		"nested deeper":        `{"d":{"m":{"l":{"type":"list","items":{"type":"list","items":{"type":"string","$db":{}}}}}}}`,
 		"non-string value":     `{"$db":{"tables":1},"d":{}}`,
 	}
 	for name, s := range bad {
