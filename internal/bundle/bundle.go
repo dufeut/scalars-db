@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
 	"sync"
 
 	"github.com/dufeut/scalars-db/contract"
@@ -96,9 +98,17 @@ func Parse(b []byte) (*Bundle, error) {
 	out := &Bundle{}
 	proj, _ := object(top, "project")
 	out.Project = Project{ID: str(proj, "id"), Name: str(proj, "name")}
-	out.From = versionRef(top, "from")
-	out.Baseline = versionRef(top, "baseline")
-	if to := versionRef(top, "to"); to != nil {
+	if out.From, err = versionRef(top, "from"); err != nil {
+		return nil, err
+	}
+	if out.Baseline, err = versionRef(top, "baseline"); err != nil {
+		return nil, err
+	}
+	to, err := versionRef(top, "to")
+	if err != nil {
+		return nil, err
+	}
+	if to != nil {
 		out.To = *to
 	}
 	out.Base, _ = object(top, "base")
@@ -123,8 +133,12 @@ func Parse(b []byte) (*Bundle, error) {
 			return nil, invalid("revision %d has version %d, want %d", i, r.Version, start+1+i)
 		}
 	}
-	if n := len(out.Revisions); n == 0 || out.Revisions[n-1].Version != out.To.Version {
-		return nil, invalid("the last revision must be version %d (to.version)", out.To.Version)
+	n := len(out.Revisions)
+	if n == 0 {
+		return nil, invalid("the bundle has no revisions; to.version %d must be the last one", out.To.Version)
+	}
+	if last := out.Revisions[n-1].Version; last != out.To.Version {
+		return nil, invalid("the last revision is version %d, but to.version is %d", last, out.To.Version)
 	}
 	return out, nil
 }
@@ -137,9 +151,13 @@ func parseRevision(o *jsonx.Object) (*Revision, error) {
 		CreatedAt:      str(o, "createdAt"),
 		ScalarsVersion: str(o, "scalarsVersion"),
 		Checksum:       str(o, "checksum"),
-		Version:        integer(o, "version"),
 		raw:            o,
 	}
+	v, ok := integer(o, "version")
+	if !ok {
+		return nil, invalid("revision %q: version must be an integer", r.Revision)
+	}
+	r.Version = v
 	if hp, _ := o.Get("hasProblems"); hp == true {
 		r.HasProblems = true
 	}
@@ -208,19 +226,31 @@ func str(o *jsonx.Object, key string) string {
 	return s
 }
 
-func integer(o *jsonx.Object, key string) int {
+// integer reads an integer value, written as JSON Schema allows (1, 1.0, 1e0);
+// ok is false for anything else or a value beyond int32.
+func integer(o *jsonx.Object, key string) (int, bool) {
 	v, _ := o.Get(key)
-	n, _ := v.(json.Number)
-	i, _ := n.Int64()
-	return int(i)
+	n, isNum := v.(json.Number)
+	if !isNum {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(n.String(), 64)
+	if err != nil || f != math.Trunc(f) || f < math.MinInt32 || f > math.MaxInt32 {
+		return 0, false
+	}
+	return int(f), true
 }
 
-func versionRef(o *jsonx.Object, key string) *VersionRef {
+func versionRef(o *jsonx.Object, key string) (*VersionRef, error) {
 	ref, ok := object(o, key)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	return &VersionRef{Version: integer(ref, "version"), Checksum: str(ref, "checksum")}
+	v, ok := integer(ref, "version")
+	if !ok {
+		return nil, invalid("%s.version must be an integer", key)
+	}
+	return &VersionRef{Version: v, Checksum: str(ref, "checksum")}, nil
 }
 
 // Start is where the chain begins: from, else baseline, else genesis.

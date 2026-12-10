@@ -112,6 +112,54 @@ func TestNotABundle(t *testing.T) {
 	}
 }
 
+func replaceOnce(t *testing.T, s, old, new string) string {
+	t.Helper()
+	if !strings.Contains(s, old) {
+		t.Fatalf("sample has no %q", old)
+	}
+	return strings.Replace(s, old, new, 1)
+}
+
+func TestParseRefuses(t *testing.T) {
+	v24 := string(sample(t, "shop-v2-v4.migrations.json"))
+	cp := string(sample(t, "shop-checkpoint-v2-v4.migrations.json"))
+	cases := map[string]struct{ raw, part string }{
+		"baseline and from": {replaceOnce(t, cp, `"from": null`, `"from": {"version": 2, "checksum": "x"}`), ""},
+		"last is not to":    {replaceOnce(t, v24, `"version": 4,`, `"version": 5,`), "to.version is 5"},
+		"no revisions":      {replaceOnce(t, v24, `"revisions": [`, `"revisions": [], "x": [`), ""},
+		"fractional to":     {replaceOnce(t, v24, `"version": 4,`, `"version": 4.5,`), ""},
+	}
+	for name, c := range cases {
+		_, err := Parse([]byte(c.raw))
+		e := wantCode(t, err, errs.InvalidBundle)
+		if !strings.Contains(e.Message, c.part) {
+			t.Errorf("%s: message %q lacks %q", name, e.Message, c.part)
+		}
+	}
+}
+
+// JSON Schema's integer includes 4.0; it is read as 4, not as 0.
+func TestParseIntegerForms(t *testing.T) {
+	raw := replaceOnce(t, string(sample(t, "shop-v2-v4.migrations.json")), `"version": 4,`, `"version": 4.0,`)
+	b, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.To.Version != 4 {
+		t.Fatalf("to.version = %d", b.To.Version)
+	}
+}
+
+func TestDestructive(t *testing.T) {
+	r := &Revision{RiskUp: [][]string{{}, {"lossy"}}, RiskDown: [][]string{{"destructive"}}}
+	if r.Destructive(false) {
+		t.Error("up has no destructive mark")
+	}
+	if !r.Destructive(true) {
+		t.Error("down has a destructive mark")
+	}
+}
+
 func TestBrokenSequence(t *testing.T) {
 	raw := strings.Replace(string(sample(t, "shop-v2-v4.migrations.json")), `"version": 3,`, `"version": 5,`, 1)
 	_, err := Parse([]byte(raw))

@@ -53,8 +53,14 @@ func wantCode(t *testing.T, err error, code errs.Code) *errs.Error {
 	return e
 }
 
-func replaceLast(s, old, new string) string {
+// replaceLast replaces the last occurrence of old, failing the test when
+// there is none (so an edited sample cannot make a test pass vacuously).
+func replaceLast(t *testing.T, s, old, new string) string {
+	t.Helper()
 	i := strings.LastIndex(s, old)
+	if i < 0 {
+		t.Fatalf("sample has no %q", old)
+	}
 	return s[:i] + new + s[i+len(old):]
 }
 
@@ -67,15 +73,24 @@ func TestCheckSamples(t *testing.T) {
 }
 
 func TestCheckHasProblems(t *testing.T) {
-	raw := replaceLast(sample(t, samples[1]), `"hasProblems": false`, `"hasProblems": true`)
-	e := wantCode(t, checkEdited(t, raw, true), errs.HasProblems)
-	if e.Version != 4 {
-		t.Errorf("version = %d", e.Version)
+	// Each revision is checked, not only the last: flip the first (v3) and
+	// the last (v4).
+	raw := sample(t, samples[1])
+	if !strings.Contains(raw, `"hasProblems": false`) {
+		t.Fatal("sample has no hasProblems")
+	}
+	first := strings.Replace(raw, `"hasProblems": false`, `"hasProblems": true`, 1)
+	if e := wantCode(t, checkEdited(t, first, true), errs.HasProblems); e.Version != 3 {
+		t.Errorf("first: version = %d", e.Version)
+	}
+	last := replaceLast(t, raw, `"hasProblems": false`, `"hasProblems": true`)
+	if e := wantCode(t, checkEdited(t, last, true), errs.HasProblems); e.Version != 4 {
+		t.Errorf("last: version = %d", e.Version)
 	}
 }
 
 func TestCheckSnapshotMismatch(t *testing.T) {
-	raw := replaceLast(sample(t, samples[1]), `"scale": 2`, `"scale": 3`)
+	raw := replaceLast(t, sample(t, samples[1]), `"scale": 2`, `"scale": 3`)
 	e := wantCode(t, checkEdited(t, raw, true), errs.SnapshotMismatch)
 	if e.Version != 4 {
 		t.Errorf("version = %d", e.Version)
@@ -96,6 +111,45 @@ func TestCheckScalarsTooOld(t *testing.T) {
 func TestCheckUnsupportedDB(t *testing.T) {
 	raw := strings.Replace(sample(t, samples[1]), `"tables": "schema"`, `"tables": "x"`, 1)
 	wantCode(t, checkEdited(t, raw, false), errs.UnsupportedSetting)
+}
+
+// An unsupported $db reached only in a later snapshot is refused and tied to
+// that revision.
+func TestCheckUnsupportedDBInSnapshot(t *testing.T) {
+	raw := editRevision(t, sample(t, samples[1]), func(rev *jsonx.Object) {
+		add := func(key string, step any) {
+			v, _ := rev.Get(key)
+			rev.Set(key, append(v.([]any), step))
+			rv, _ := rev.Get("risk")
+			r, _ := rv.(*jsonx.Object).Get(key)
+			rv.(*jsonx.Object).Set(key, append(r.([]any), []any{}))
+		}
+		up, down := jsonx.NewObject(), jsonx.NewObject()
+		for _, kv := range [][2]string{{"kind", "set_db"}, {"key", "tables"}, {"from", "schema"}, {"to", "x"}} {
+			up.Set(kv[0], kv[1])
+		}
+		for _, kv := range [][2]string{{"kind", "set_db"}, {"key", "tables"}, {"from", "x"}, {"to", "schema"}} {
+			down.Set(kv[0], kv[1])
+		}
+		target := jsonx.NewObject()
+		target.Set("level", "project")
+		up.Set("target", target)
+		down.Set("target", target.Clone())
+		add("up", up)
+		// down undoes up in reverse order, so the inverse goes first.
+		dv, _ := rev.Get("down")
+		rev.Set("down", append([]any{down}, dv.([]any)...))
+		rv, _ := rev.Get("risk")
+		rd, _ := rv.(*jsonx.Object).Get("down")
+		rv.(*jsonx.Object).Set("down", append([]any{[]any{}}, rd.([]any)...))
+		sv, _ := rev.Get("snapshot")
+		db, _ := sv.(*jsonx.Object).Get("$db")
+		db.(*jsonx.Object).Set("tables", "x")
+	})
+	e := wantCode(t, checkEdited(t, raw, true), errs.UnsupportedSetting)
+	if e.Version != 4 {
+		t.Errorf("version = %d, message = %q", e.Version, e.Message)
+	}
 }
 
 func TestCheckTamperedChecksum(t *testing.T) {

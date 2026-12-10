@@ -22,11 +22,12 @@ func Rechain(raw []byte) ([]byte, error) {
 	prev := "genesis"
 	for _, k := range []string{"baseline", "from"} {
 		if ref, ok := get(top, k); ok {
-			if cs, ok := ref.Get("checksum"); ok {
-				if s, ok := cs.(string); ok {
-					prev = s
-				}
+			cs, _ := ref.Get("checksum")
+			s, isStr := cs.(string)
+			if !isStr {
+				return nil, fmt.Errorf("bundletest: %s.checksum is not a string", k)
 			}
+			prev = s
 		}
 	}
 	revs, _ := top.Get("revisions")
