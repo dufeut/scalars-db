@@ -354,15 +354,18 @@ func (r *runner) statement(ctx context.Context, e execer, u *unit, st sqlplan.St
 }
 
 // bindArgs maps plan arguments to what pgx binds: the SQL casts each one
-// ($1::<type>), so a JSON number goes as its text.
+// ($1::<type>), so a JSON number and JSON text go as their text.
 func bindArgs(args []any) []any {
 	out := make([]any, len(args))
 	for i, a := range args {
-		if n, ok := a.(json.Number); ok {
-			out[i] = n.String()
-			continue
+		switch x := a.(type) {
+		case json.Number:
+			out[i] = x.String()
+		case sqlplan.JSONArg:
+			out[i] = string(x)
+		default:
+			out[i] = a
 		}
-		out[i] = a
 	}
 	return out
 }

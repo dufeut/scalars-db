@@ -48,9 +48,6 @@ func Build(f *jsonx.Object, cat *catalog.Catalog) (*Schema, error) {
 		if strings.HasPrefix(d, "$") || !ok {
 			continue
 		}
-		if b.schemaMode && reservedSchema(Ident(d)) {
-			return nil, errs.New(errs.InvalidBundle, "domain %q: schema %q is reserved", d, Ident(d))
-		}
 		hasTables := false
 		for _, m := range dom.Keys() {
 			model, ok := object(dom, m)
@@ -68,7 +65,12 @@ func Build(f *jsonx.Object, cat *catalog.Catalog) (*Schema, error) {
 			}
 			hasTables = true
 		}
+		// Only a domain with tables gets a schema, so only then can its name
+		// clash with a reserved one.
 		if hasTables && b.schemaMode {
+			if reservedSchema(Ident(d)) {
+				return nil, errs.New(errs.InvalidBundle, "domain %q: schema %q is reserved", d, Ident(d))
+			}
 			b.out.Schemas = append(b.out.Schemas, Ident(d))
 		}
 	}
@@ -117,7 +119,7 @@ func (b *builder) project() error {
 	return nil
 }
 
-// fieldSetting is a field's own $db value for key, or def when unset.
+// fieldSetting is a field's own $db value for key, or fallback when unset.
 func fieldSetting(def any, key, fallback string) any {
 	o, ok := def.(*jsonx.Object)
 	if !ok {
@@ -249,201 +251,3 @@ func (tb *tableBuilder) fields(d, m string, model *jsonx.Object, keyPre, namePre
 func (tb *tableBuilder) add(c *Column) { tb.t.Columns = append(tb.t.Columns, c) }
 
 // target checks a link's target is an entity and returns its table key.
-func (tb *tableBuilder) target(place string, r models.Resolved) (string, error) {
-	dom, ok := object(tb.f, r.Domain)
-	if r.Model == "" || !ok {
-		return "", invalid(place, "links to a model that does not exist")
-	}
-	model, ok := object(dom, r.Model)
-	if !ok {
-		return "", invalid(place, "links to a model that does not exist")
-	}
-	if !models.IsEntity(model) {
-		return "", invalid(place, "links to a value model")
-	}
-	return r.Domain + ":" + r.Model, nil
-}
-
-func (tb *tableBuilder) link(place, field string, def any, r models.Resolved, key, rawName string, null, inValue bool) error {
-	ref, err := tb.target(place, r)
-	if err != nil {
-		return err
-	}
-	if r.Many {
-		if inValue {
-			return errs.New(errs.UnsupportedChange, "%s: a many link inside a value model is not supported", place)
-		}
-		return tb.join(field, ref, r.Model)
-	}
-	od := fieldSetting(def, "on_delete", "no_action")
-	s, _ := od.(string)
-	onDelete, ok := onDeleteSQL[s]
-	if !ok {
-		return unsupportedSetting(place, "on_delete", od)
-	}
-	c, err := tb.idColumn(key, Ident(rawName+"_id"), !null)
-	if err != nil {
-		return err
-	}
-	tb.add(c)
-	t := tb.t
-	t.ForeignKeys = append(t.ForeignKeys, &ForeignKey{Name: constraintName(t.Name, c.Name, "fkey"), Column: key, RefTable: ref, OnDelete: onDelete})
-	t.Indexes = append(t.Indexes, &Index{Name: constraintName(t.Name, c.Name, "idx"), Columns: []string{key}})
-	if r.One {
-		t.Uniques = append(t.Uniques, &Unique{Name: constraintName(t.Name, c.Name, "key"), Columns: []string{key}})
-	}
-	return nil
-}
-
-// join adds the join table of a many link. The target column is
-// <target model>_id, or <field>_id when that would clash with the owner's.
-func (tb *tableBuilder) join(field, ref, targetModel string) error {
-	var schema, name string
-	if tb.schemaMode {
-		schema, name = Ident(tb.domain), Ident(tb.model+"_"+field)
-	} else {
-		name = Ident(tb.domain + "_" + tb.model + "_" + field)
-	}
-	j := &Table{Key: tb.t.Key + "." + field, Schema: schema, Name: name, PrimaryKey: []string{"owner", "target"}}
-	targetCol := targetModel + "_id"
-	if targetModel == tb.model {
-		targetCol = field + "_id"
-	}
-	owner, err := tb.idColumn("owner", Ident(tb.model+"_id"), true)
-	if err != nil {
-		return err
-	}
-	target, err := tb.idColumn("target", Ident(targetCol), true)
-	if err != nil {
-		return err
-	}
-	j.Columns = []*Column{owner, target}
-	j.ForeignKeys = []*ForeignKey{
-		{Name: constraintName(name, owner.Name, "fkey"), Column: "owner", RefTable: tb.t.Key, OnDelete: "CASCADE"},
-		{Name: constraintName(name, target.Name, "fkey"), Column: "target", RefTable: ref, OnDelete: "CASCADE"},
-	}
-	j.Indexes = []*Index{{Name: constraintName(name, target.Name, "idx"), Columns: []string{"target"}}}
-	tb.joins = append(tb.joins, j)
-	return nil
-}
-
-func (tb *tableBuilder) value(place string, def any, r models.Resolved, key, name, rawName string, null bool, values []string) error {
-	store := fieldSetting(def, "store", "jsonb")
-	switch store {
-	case "jsonb":
-		tb.add(&Column{Key: key, Name: name, Type: "jsonb", Check: "jsonb_typeof(" + Quote(name) + ") = 'object'", NotNull: !null})
-		return nil
-	case "columns":
-		vkey := r.Domain + ":" + r.Model
-		if slices.Contains(values, vkey) {
-			return invalid(place, "value model %s contains itself as columns", vkey)
-		}
-		dom, _ := object(tb.f, r.Domain)
-		model, _ := object(dom, r.Model)
-		return tb.fields(r.Domain, r.Model, model, key+".", rawName+"_", null, append(slices.Clone(values), vkey))
-	}
-	return unsupportedSetting(place, "store", store)
-}
-
-func (tb *tableBuilder) list(place string, def any, r models.Resolved, key, name string, null bool) error {
-	if r.Items == nil || r.Items.Kind == models.Unknown {
-		return invalid(place, "cannot resolve its item type")
-	}
-	store := fieldSetting(def, "store", "jsonb")
-	switch store {
-	case "jsonb":
-		tb.add(&Column{Key: key, Name: name, Type: "jsonb", NotNull: !null})
-		return nil
-	case "array":
-		it := r.Items
-		if it.Kind != models.Plain || it.Type.Name == "enum" {
-			return unsupportedSetting(place, "store", store)
-		}
-		settings, _ := it.Def.(*jsonx.Object)
-		if settings != nil {
-			for _, k := range settings.Keys() {
-				_, isCheck := it.Type.PG.Checks[k]
-				if isCheck || slices.Contains(it.Type.PG.Typmods, k) {
-					return unsupportedSetting(place, "store", store)
-				}
-			}
-		}
-		typ, checks, err := tb.cat.Column(it.Type, settings, Quote(name), tb.domains)
-		if err != nil {
-			return invalid(place, "%v", err)
-		}
-		if len(checks) > 0 {
-			return unsupportedSetting(place, "store", store)
-		}
-		tb.add(&Column{Key: key, Name: name, Type: typ + "[]", NotNull: !null})
-		return nil
-	}
-	return unsupportedSetting(place, "store", store)
-}
-
-func (tb *tableBuilder) plain(place string, r models.Resolved, key, name string, null bool) error {
-	if r.Type.Name == "enum" {
-		return tb.enum(place, r, key, name, null)
-	}
-	settings, _ := r.Def.(*jsonx.Object)
-	typ, checks, err := tb.cat.Column(r.Type, settings, Quote(name), tb.domains)
-	if err != nil {
-		return invalid(place, "%v", err)
-	}
-	tb.add(&Column{Key: key, Name: name, Type: typ, Check: and(checks), NotNull: !null})
-	return nil
-}
-
-// enum adds an enum column. A copy of an entity's enum field reuses that
-// field's type; anything else gets its own <table>_<column> type.
-func (tb *tableBuilder) enum(place string, r models.Resolved, key, name string, null bool) error {
-	if sd, sm, sf, ok := tb.entityField(r.Source); ok {
-		schema, ename := tb.enumName(sd, sm, Ident(sf))
-		tb.add(&Column{Key: key, Name: name, Type: QName(schema, ename), NotNull: !null, Enum: sd + ":" + sm + "#" + sf})
-		return nil
-	}
-	o, _ := r.Def.(*jsonx.Object)
-	var raw any
-	if o != nil {
-		raw, _ = o.Get("values")
-	}
-	list, ok := raw.([]any)
-	if !ok || len(list) == 0 {
-		return invalid(place, "an enum needs a list of values")
-	}
-	values := make([]string, 0, len(list))
-	for _, v := range list {
-		s, isStr := v.(string)
-		if !isStr {
-			return invalid(place, "enum values must be strings")
-		}
-		values = append(values, s)
-	}
-	schema, ename := tb.enumName(tb.domain, tb.model, name)
-	ekey := tb.t.Key + "#" + key
-	tb.out.Enums = append(tb.out.Enums, &Enum{Key: ekey, Schema: schema, Name: ename, Values: values})
-	tb.add(&Column{Key: key, Name: name, Type: QName(schema, ename), NotNull: !null, Enum: ekey})
-	return nil
-}
-
-// entityField splits a copy source "domain:model.field" whose model is an
-// entity (so the field is a column with its own enum).
-func (tb *tableBuilder) entityField(source string) (string, string, string, bool) {
-	d, rest, ok := strings.Cut(source, ":")
-	if !ok {
-		return "", "", "", false
-	}
-	m, f, ok := strings.Cut(rest, ".")
-	if !ok {
-		return "", "", "", false
-	}
-	dom, ok := object(tb.f, d)
-	if !ok {
-		return "", "", "", false
-	}
-	model, ok := object(dom, m)
-	if !ok || !models.IsEntity(model) {
-		return "", "", "", false
-	}
-	return d, m, f, true
-}

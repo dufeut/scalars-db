@@ -44,7 +44,8 @@ func (d *differ) backfills() error {
 		if at == nil || bt == nil || at.Column(j.column) == nil || bt.Column(j.column) == nil {
 			continue // a new table or column has no rows to fill
 		}
-		arg, err := jsonText(j.value)
+		text, err := jsonText(j.value)
+		arg := JSONArg(text)
 		if err != nil {
 			return err
 		}
@@ -74,13 +75,13 @@ func bind(c *physical.Column, v any) (string, any, error) {
 	switch {
 	case c.Type == "jsonb":
 		s, err := jsonText(v)
-		return "$1::jsonb", s, err
+		return "$1::jsonb", JSONArg(s), err
 	case strings.HasSuffix(c.Type, "[]"):
 		if _, ok := v.([]any); !ok {
 			return "", nil, errs.New(errs.UnsupportedBackfill, "column %s: the backfill of a list must be a list", c.Name)
 		}
 		s, err := jsonText(v)
-		return "ARRAY(SELECT jsonb_array_elements_text($1::jsonb))::" + c.Type, s, err
+		return "ARRAY(SELECT jsonb_array_elements_text($1::jsonb))::" + c.Type, JSONArg(s), err
 	}
 	switch v.(type) {
 	case string, json.Number, bool:
@@ -88,6 +89,10 @@ func bind(c *physical.Column, v any) (string, any, error) {
 	}
 	return "", nil, errs.New(errs.UnsupportedBackfill, "column %s: the backfill %v is not a plain value", c.Name, v)
 }
+
+// JSONArg is an argument that is already JSON text (bound as $1::jsonb). It
+// is bound as a plain string and shown as it is.
+type JSONArg string
 
 func jsonText(v any) (string, error) {
 	b, err := jsonx.Marshal(v)

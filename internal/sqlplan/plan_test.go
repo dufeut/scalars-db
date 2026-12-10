@@ -188,8 +188,12 @@ func TestJsonbBackfill(t *testing.T) {
 	}
 	st := segs[0].Statements[0]
 	want := `UPDATE "shop_order" SET "ship_to" = jsonb_set("ship_to", '{zip}', $1::jsonb) WHERE ctid IN (SELECT ctid FROM "shop_order" WHERE "ship_to" IS NOT NULL AND NOT ("ship_to" #> '{zip}') IS NOT NULL LIMIT 5000)`
-	if st.SQL != want || !reflect.DeepEqual(st.Args, []any{`"00000"`}) {
+	if st.SQL != want || !reflect.DeepEqual(st.Args, []any{sqlplan.JSONArg(`"00000"`)}) {
 		t.Errorf("got %s %v\nwant %s", st.SQL, st.Args, want)
+	}
+	// Text shows JSON text as it is, not encoded a second time.
+	if text := sqlplan.Text(segs); !strings.Contains(text, "-- $1 = \"00000\"\n") {
+		t.Errorf("args shown wrong:\n%s", text)
 	}
 	if !strings.Contains(segs[0].Statements[1].SQL, `SET "bill_to" = jsonb_set("bill_to", '{zip}'`) {
 		t.Errorf("second embedding: %s", segs[0].Statements[1].SQL)
@@ -277,6 +281,15 @@ func TestUUIDv7NeedsServer(t *testing.T) {
 		if p.NeedsServer != 0 {
 			t.Errorf("revision %d needs %d", v, p.NeedsServer)
 		}
+	}
+	// A revision that turns on uuidv7 needs Postgres 18.
+	rb := revisionBundle(t, `{"auth": {"user": {}}}`, `[{"kind": "set_db", "target": {"level": "project"}, "key": "id_default", "to": "uuidv7"}]`)
+	p, err := sqlplan.PlanRevision(rb, 1, false, catalog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.NeedsServer != 180000 {
+		t.Errorf("NeedsServer = %d, want 180000", p.NeedsServer)
 	}
 }
 
@@ -392,4 +405,25 @@ func TestBackfillValueColumnsFillsNullableLeaves(t *testing.T) {
 	if strings.Contains(sql, `"ship_to_city" SET NOT NULL`) {
 		t.Errorf("a nullable leaf stays nullable:\n%s", sql)
 	}
+}
+
+// A rename whose new name another column still holds waits for that one:
+// a_c becomes a_b_c only after a_b_c has become a_b_b_c. Same for the checks.
+func TestChainedRenamesInOneStep(t *testing.T) {
+	start := `{"a": {
+		"v": {"$value": true, "c": {"type": "string", "length": 5}},
+		"m": {"a": {"type": "v", "$db": {"store": "columns"}}, "a_b": {"type": "v", "$db": {"store": "columns"}}}
+	}}`
+	sql := sqlplan.Text(plan(t, start, `[{"kind": "rename_field", "domain": "a", "model": "v", "from": "c", "to": "b_c", "rewrites": []}]`))
+	inOrder(t, sql,
+		`RENAME COLUMN "a_b_c" TO "a_b_b_c"`,
+		`RENAME COLUMN "a_c" TO "a_b_c"`,
+		`RENAME CONSTRAINT "a_m_a_b_c_check" TO "a_m_a_b_b_c_check"`,
+		`RENAME CONSTRAINT "a_m_a_c_check" TO "a_m_a_b_c_check"`)
+}
+
+// revisionBundle is a one-revision bundle from start with the given up steps.
+func revisionBundle(t *testing.T, start, steps string) *bundle.Bundle {
+	t.Helper()
+	return &bundle.Bundle{Base: obj(t, start), Revisions: []*bundle.Revision{{Version: 1, Up: parseSteps(t, steps)}}}
 }

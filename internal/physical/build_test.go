@@ -408,3 +408,52 @@ func TestReservedSchemas(t *testing.T) {
 	}
 	build(t, `{"scalars": {"m": {}}}`)
 }
+
+// Enum labels Postgres would refuse are refused before any SQL runs.
+func TestEnumLabels(t *testing.T) {
+	long := strings.Repeat("x", 64)
+	buildErr(t, `{"a": {"m": {"s": {"type": "enum", "values": ["`+long+`"]}}}}`, errs.InvalidBundle, "64 bytes")
+	buildErr(t, `{"a": {"m": {"s": {"type": "enum", "values": ["x", "y", "x"]}}}}`, errs.InvalidBundle, "listed twice")
+	// 63 bytes of multi-byte UTF-8 is still within the limit.
+	ok := strings.Repeat("é", 31) + "x"
+	if _, err := physical.Build(file(t, `{"a": {"m": {"s": {"type": "enum", "values": ["`+ok+`"]}}}}`), catalog.Default()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A copy that goes through a value model to an entity's enum field reuses the
+// entity's type, both as a field copy and as a value stored as columns.
+func TestCopiedEnumThroughValueModel(t *testing.T) {
+	sc := build(t, `{"shop": {
+		"order": {"status": {"type": "enum", "values": ["new", "paid"]}},
+		"kind": {"$value": true, "s": "order.status"},
+		"invoice": {"s": "kind.s", "k": {"type": "kind", "$db": {"store": "columns"}}}
+	}}`)
+	eq(t, "enums", sc.Enums, []*physical.Enum{{Key: "shop:order#status", Name: "shop_order_status", Values: []string{"new", "paid"}}})
+	inv := table(t, sc, "shop:invoice")
+	for _, k := range []string{"s", "k.s"} {
+		c := column(t, inv, k)
+		eq(t, k+" enum", c.Enum, "shop:order#status")
+		eq(t, k+" type", c.Type, `"shop_order_status"`)
+	}
+}
+
+// Build refuses set_null on a required link itself, not only through CheckDB.
+func TestSetNullNeedsNullable(t *testing.T) {
+	buildErr(t, `{"a": {"u": {}, "m": {"k": {"type": "link", "to": "u", "$db": {"on_delete": "set_null"}}}}}`,
+		errs.UnsupportedSetting, "on_delete")
+	build(t, `{"a": {"u": {}, "m": {"k": {"type": "link", "to": "u", "nullable": true, "$db": {"on_delete": "set_null"}}}}}`)
+}
+
+// A domain of only value models creates no schema, so its name may be reserved.
+func TestReservedNameValueOnlyDomain(t *testing.T) {
+	sc := build(t, `{"$db": {"tables": "schema"}, "public": {"v": {"$value": true, "x": "string"}}, "a": {"m": {"v": {"type": "public:v"}}}}`)
+	eq(t, "schemas", sc.Schemas, []string{"a"})
+}
+
+// A self many-link named after its model would give the join table two
+// user_id columns; it is refused.
+func TestSelfLinkNamedAfterModel(t *testing.T) {
+	buildErr(t, `{"auth": {"user": {"user": {"type": "link", "to": "user", "many": true}}}}`, errs.InvalidBundle, "user_id")
+	build(t, `{"auth": {"user": {"friends": {"type": "link", "to": "user", "many": true}}}}`)
+}

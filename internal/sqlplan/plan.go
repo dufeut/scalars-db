@@ -204,8 +204,12 @@ func Text(segs []Segment) string {
 				b.WriteString("-- batched, repeats until no rows change\n")
 			}
 			for i, a := range st.Args {
-				j, err := jsonx.Marshal(a)
-				if err != nil {
+				var j []byte
+				if s, ok := a.(JSONArg); ok {
+					j = []byte(s)
+				} else if m, err := jsonx.Marshal(a); err == nil {
+					j = m
+				} else {
 					j = []byte(fmt.Sprintf("%q", fmt.Sprint(a)))
 				}
 				fmt.Fprintf(&b, "-- $%d = %s\n", i+1, j)

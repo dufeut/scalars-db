@@ -2,89 +2,166 @@ package sqlplan
 
 import (
 	"slices"
+	"strconv"
 
 	"github.com/dufeut/scalars-db/internal/physical"
 )
 
+// rename is one object rename within a namespace; emit writes the statement.
+type rename struct {
+	from, to string
+	emit     func(from, to string)
+}
+
+// ordered emits renames that share a namespace so that none targets a name
+// another pending rename still holds (a_c to a_b_c while a_b_c becomes
+// a_b_b_c): such a rename waits for the other. Renames that wait on each other
+// in a cycle break it through a temporary name. Without such clashes the
+// order is unchanged.
+func ordered(rs []rename) {
+	held := map[string]int{}
+	var pending []rename
+	for _, r := range rs {
+		if r.from != r.to {
+			pending = append(pending, r)
+			held[r.from]++
+		}
+	}
+	for n := 1; len(pending) > 0; {
+		var next []rename
+		for _, r := range pending {
+			if held[r.to] > 0 {
+				next = append(next, r)
+				continue
+			}
+			r.emit(r.from, r.to)
+			held[r.from]--
+		}
+		if len(next) == len(pending) {
+			tmp := physical.Ident("scalars_tmp" + strconv.Itoa(n) + "_" + next[0].to)
+			n++
+			next[0].emit(next[0].from, tmp)
+			held[next[0].from]--
+			next[0].from = tmp
+		}
+		pending = next
+	}
+}
+
 // renames renames tables (schema, then name), columns, constraints and
 // indexes, then enum types, of objects whose key is on both sides.
 func (d *differ) renames() {
+	tables := map[string][]rename{} // by schema
 	for _, at := range d.a.Tables {
 		bt := d.b.Table(at.Key)
 		if bt == nil {
 			continue
 		}
-		cur := tq(bt)
+		qual := bt.Schema
 		if bt.Schema != at.Schema {
-			d.add("ALTER TABLE %s SET SCHEMA %s", cur, physical.Quote(schemaOf(at.Schema)))
-			cur = physical.QName(schemaOf(at.Schema), bt.Name)
+			d.add("ALTER TABLE %s SET SCHEMA %s", tq(bt), physical.Quote(schemaOf(at.Schema)))
+			qual = schemaOf(at.Schema)
 		}
-		if bt.Name != at.Name {
-			d.add("ALTER TABLE %s RENAME TO %s", cur, physical.Quote(at.Name))
-		}
+		schema := schemaOf(at.Schema)
+		tables[schema] = append(tables[schema], rename{bt.Name, at.Name, func(from, to string) {
+			d.add("ALTER TABLE %s RENAME TO %s", physical.QName(qual, from), physical.Quote(to))
+		}})
 	}
+	d.inSchemaOrder(tables)
 	for _, at := range d.a.Tables {
 		bt := d.b.Table(at.Key)
 		if bt == nil {
 			continue
 		}
+		var cols []rename
 		for _, ac := range at.Columns {
-			if bc := bt.Column(ac.Key); bc != nil && bc.Name != ac.Name {
-				d.add("ALTER TABLE %s RENAME COLUMN %s TO %s", tq(at), physical.Quote(bc.Name), physical.Quote(ac.Name))
+			if bc := bt.Column(ac.Key); bc != nil {
+				cols = append(cols, rename{bc.Name, ac.Name, func(from, to string) {
+					d.add("ALTER TABLE %s RENAME COLUMN %s TO %s", tq(at), physical.Quote(from), physical.Quote(to))
+				}})
 			}
 		}
+		ordered(cols)
 	}
+	constraints := map[string][]rename{} // by schema: index names are schema-wide
 	for _, at := range d.a.Tables {
 		if bt := d.b.Table(at.Key); bt != nil {
-			d.renameConstraints(bt, at)
+			schema := schemaOf(at.Schema)
+			constraints[schema] = append(constraints[schema], d.constraintRenames(bt, at)...)
 		}
 	}
+	d.inSchemaOrder(constraints)
+	enums := map[string][]rename{}
 	for _, ae := range d.a.Enums {
 		be := d.b.Enum(ae.Key)
 		if be == nil {
 			continue
 		}
-		cur := physical.QName(be.Schema, be.Name)
+		qual := be.Schema
 		if be.Schema != ae.Schema {
-			d.add("ALTER TYPE %s SET SCHEMA %s", cur, physical.Quote(schemaOf(ae.Schema)))
-			cur = physical.QName(schemaOf(ae.Schema), be.Name)
+			d.add("ALTER TYPE %s SET SCHEMA %s", physical.QName(be.Schema, be.Name), physical.Quote(schemaOf(ae.Schema)))
+			qual = schemaOf(ae.Schema)
 		}
-		if be.Name != ae.Name {
-			d.add("ALTER TYPE %s RENAME TO %s", cur, physical.Quote(ae.Name))
+		schema := schemaOf(ae.Schema)
+		enums[schema] = append(enums[schema], rename{be.Name, ae.Name, func(from, to string) {
+			d.add("ALTER TYPE %s RENAME TO %s", physical.QName(qual, from), physical.Quote(to))
+		}})
+	}
+	d.inSchemaOrder(enums)
+}
+
+// inSchemaOrder runs ordered on each schema's renames, schemas in the order
+// they first appear in the after schema's tables and enums.
+func (d *differ) inSchemaOrder(by map[string][]rename) {
+	done := map[string]bool{}
+	run := func(schema string) {
+		if !done[schema] {
+			done[schema] = true
+			ordered(by[schema])
 		}
+	}
+	for _, t := range d.a.Tables {
+		run(schemaOf(t.Schema))
+	}
+	for _, e := range d.a.Enums {
+		run(schemaOf(e.Schema))
 	}
 }
 
-// renameConstraints renames the primary key, checks, foreign keys and
+// constraintRenames renames the primary key, checks, foreign keys and
 // uniques, then the indexes, of a table that stays, whose names follow the
 // table and column names.
-func (d *differ) renameConstraints(bt, at *physical.Table) {
-	rename := func(from, to string) {
-		if from != to {
+func (d *differ) constraintRenames(bt, at *physical.Table) []rename {
+	var out []rename
+	add := func(from, to string) {
+		out = append(out, rename{from, to, func(from, to string) {
 			d.add("ALTER TABLE %s RENAME CONSTRAINT %s TO %s", tq(at), physical.Quote(from), physical.Quote(to))
-		}
+		}})
 	}
-	rename(physical.PrimaryKeyName(bt.Name), physical.PrimaryKeyName(at.Name))
+	add(physical.PrimaryKeyName(bt.Name), physical.PrimaryKeyName(at.Name))
 	for _, ac := range at.Columns {
 		if bc := bt.Column(ac.Key); bc != nil && bc.Check != "" && ac.Check != "" {
-			rename(physical.CheckName(bt.Name, bc.Name), physical.CheckName(at.Name, ac.Name))
+			add(physical.CheckName(bt.Name, bc.Name), physical.CheckName(at.Name, ac.Name))
 		}
 	}
 	for _, afk := range at.ForeignKeys {
 		if bfk := findFK(bt, afk.Column); bfk != nil && !d.droppedFK[fkKey(bt.Key, afk.Column)] {
-			rename(bfk.Name, afk.Name)
+			add(bfk.Name, afk.Name)
 		}
 	}
 	for _, au := range at.Uniques {
 		if bu := findUnique(bt, au.Columns); bu != nil {
-			rename(bu.Name, au.Name)
+			add(bu.Name, au.Name)
 		}
 	}
 	for _, ax := range at.Indexes {
-		if bx := findIndex(bt, ax.Columns); bx != nil && bx.Name != ax.Name {
-			d.add("ALTER INDEX %s RENAME TO %s", physical.QName(at.Schema, bx.Name), physical.Quote(ax.Name))
+		if bx := findIndex(bt, ax.Columns); bx != nil {
+			out = append(out, rename{bx.Name, ax.Name, func(from, to string) {
+				d.add("ALTER INDEX %s RENAME TO %s", physical.QName(at.Schema, from), physical.Quote(to))
+			}})
 		}
 	}
+	return out
 }
 
 // renameJSONKeys moves a renamed field's key in the rows of every jsonb

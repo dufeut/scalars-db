@@ -163,35 +163,6 @@ func (d *differ) enums() error {
 	return nil
 }
 
-// dropConstraints drops, with the names from before any rename, the foreign
-// keys that change or whose column goes, and the uniques and indexes that go,
-// of tables that stay.
-func (d *differ) dropConstraints() {
-	for _, bt := range d.b.Tables {
-		at := d.a.Table(bt.Key)
-		if at == nil {
-			continue
-		}
-		for _, fk := range bt.ForeignKeys {
-			afk := findFK(at, fk.Column)
-			if afk == nil || afk.RefTable != fk.RefTable || afk.OnDelete != fk.OnDelete {
-				d.add("ALTER TABLE %s DROP CONSTRAINT %s", tq(bt), physical.Quote(fk.Name))
-				d.droppedFK[fkKey(bt.Key, fk.Column)] = true
-			}
-		}
-		for _, u := range bt.Uniques {
-			if findUnique(at, u.Columns) == nil {
-				d.add("ALTER TABLE %s DROP CONSTRAINT %s", tq(bt), physical.Quote(u.Name))
-			}
-		}
-		for _, x := range bt.Indexes {
-			if findIndex(at, x.Columns) == nil {
-				d.add("DROP INDEX %s", physical.QName(bt.Schema, x.Name))
-			}
-		}
-	}
-}
-
 // columnDef is a column as in CREATE TABLE and ADD COLUMN.
 func (d *differ) columnDef(t *physical.Table, c *physical.Column, notNull bool) string {
 	s := physical.Quote(c.Name) + " " + c.Type
@@ -318,78 +289,6 @@ func (d *differ) deferNotNull(t *physical.Table, c *physical.Column) bool {
 func (d *differ) fillNullable(t *physical.Table, c *physical.Column) {
 	if v, ok := d.h.fill(t.Key, c.Key); ok {
 		d.fills = append(d.fills, fill{t: t, c: c, value: v})
-	}
-}
-
-func (d *differ) dropColumns() {
-	for _, bt := range d.b.Tables {
-		at := d.a.Table(bt.Key)
-		if at == nil {
-			continue
-		}
-		for _, bc := range bt.Columns {
-			if at.Column(bc.Key) == nil {
-				if !d.moved(bt, at, bc) {
-					d.p.destructive = true
-				}
-				d.add("ALTER TABLE %s DROP COLUMN %s", tq(at), physical.Quote(bc.Name))
-			}
-		}
-	}
-}
-
-// dropTables drops the tables that go, a table referencing another one that
-// goes first; tables that reference each other go in one statement.
-func (d *differ) dropTables() {
-	var gone []*physical.Table
-	for _, bt := range d.b.Tables {
-		if d.a.Table(bt.Key) == nil {
-			gone = append(gone, bt)
-		}
-	}
-	referenced := func(t *physical.Table) bool {
-		for _, o := range gone {
-			if o == t {
-				continue
-			}
-			for _, fk := range o.ForeignKeys {
-				if fk.RefTable == t.Key {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	if len(gone) > 0 {
-		d.p.destructive = true
-	}
-	for len(gone) > 0 {
-		pick := -1
-		for i := len(gone) - 1; i >= 0; i-- {
-			if !referenced(gone[i]) {
-				pick = i
-				break
-			}
-		}
-		if pick < 0 {
-			names := make([]string, len(gone))
-			for i, t := range gone {
-				names[i] = tq(t)
-			}
-			d.add("DROP TABLE %s", strings.Join(names, ", "))
-			return
-		}
-		d.add("DROP TABLE %s", tq(gone[pick]))
-		gone = slices.Delete(gone, pick, pick+1)
-	}
-}
-
-func (d *differ) dropEnums() {
-	for _, be := range d.b.Enums {
-		if d.a.Enum(be.Key) == nil {
-			d.p.destructive = true
-			d.add("DROP TYPE %s", physical.QName(be.Schema, be.Name))
-		}
 	}
 }
 
