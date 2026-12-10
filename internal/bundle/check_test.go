@@ -152,6 +152,49 @@ func TestCheckUnsupportedDBInSnapshot(t *testing.T) {
 	}
 }
 
+// base is unhashed; a base that differs in meaning fails the replay.
+func TestCheckTamperedBase(t *testing.T) {
+	for _, n := range samples {
+		// Each edit reports false when the sample's base has nothing to edit.
+		cases := map[string]func(base *jsonx.Object) bool{
+			"extra domain": func(base *jsonx.Object) bool { base.Set("extra", jsonx.NewObject()); return true },
+			"changed field": func(base *jsonx.Object) bool {
+				d, ok := base.Get("auth")
+				if !ok {
+					return false
+				}
+				m, _ := d.(*jsonx.Object).Get("account")
+				m.(*jsonx.Object).Set("email", "string")
+				return true
+			},
+			"dropped $db": func(base *jsonx.Object) bool {
+				_, ok := base.Get("$db")
+				base.Delete("$db")
+				return ok
+			},
+		}
+		for name, f := range cases {
+			v, err := jsonx.Decode([]byte(sample(t, n)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			bv, _ := v.(*jsonx.Object).Get("base")
+			if !f(bv.(*jsonx.Object)) {
+				continue
+			}
+			out, err := jsonx.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = checkEdited(t, string(out), false)
+			var e *errs.Error
+			if !errors.As(err, &e) || (e.Code != errs.SnapshotMismatch && e.Code != errs.InvalidBundle) {
+				t.Errorf("%s, %s: want the replay to refuse, got %v", n, name, err)
+			}
+		}
+	}
+}
+
 func TestCheckTamperedChecksum(t *testing.T) {
 	raw := strings.Replace(sample(t, samples[1]), `"message": "Restore v2"`, `"message": "Restore v2!"`, 1)
 	wantCode(t, checkEdited(t, raw, false), errs.ChecksumMismatch)

@@ -18,6 +18,11 @@ import (
 // base and of every snapshot, and refuses revisions written by a newer
 // scalars than cat. Last, it refuses any models file (base or snapshot)
 // physical.Build cannot describe.
+//
+// base is in no checksum, but the replay ties it to the chain: up and every
+// snapshot are hashed, and each step refuses a state it does not expect, so a
+// base that passes differs from the true one at most in spelling (key order,
+// "t" for {"type":"t"}, an empty $db), never in meaning.
 func (b *Bundle) Check(cat *catalog.Catalog) error {
 	if err := b.VerifyChecksums(); err != nil {
 		return err
