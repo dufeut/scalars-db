@@ -3,15 +3,29 @@
 package main
 
 import (
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/dufeut/scalars-db/internal/testdb"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// dbURL is the URL of pool's own database: ConnString is the URL the pool
+// was parsed from, which names the server's admin database.
+func dbURL(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	u, err := url.Parse(pool.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + pool.Config().ConnConfig.Database
+	return u.String()
+}
 
 func TestApplyThroughCLI(t *testing.T) {
 	pool := testdb.New(t, "SCALARS_DB_TEST_URL")
-	url := pool.Config().ConnString()
+	url := dbURL(t, pool)
 	bundle := "../../contract/examples/shop-v0-v4.migrations.json"
 
 	code, out, errs := exec(t, "apply", "--db", url, "--confirm-destroy", bundle)
@@ -33,7 +47,7 @@ func TestApplyThroughCLI(t *testing.T) {
 
 func TestPlanRollbackThroughCLI(t *testing.T) {
 	pool := testdb.New(t, "SCALARS_DB_TEST_URL")
-	url := pool.Config().ConnString()
+	url := dbURL(t, pool)
 	bundle := "../../contract/examples/shop-v0-v4.migrations.json"
 
 	if code, _, errs := exec(t, "apply", "--db", url, "--confirm-destroy", bundle); code != 0 {
