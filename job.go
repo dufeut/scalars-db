@@ -119,24 +119,28 @@ type RevisionResult struct {
 	State string `json:"state"`
 	// SQL is what ran (Apply, Rollback) or would run (Plan), as sqlplan.Text
 	// writes it; empty for Status.
-	SQL      string        `json:"sql"`
-	Duration time.Duration `json:"-"`
+	SQL string `json:"sql"`
+	// Destructive: running this revision in this direction needs
+	// ConfirmDestroy; set by Plan, PlanRollback, Apply and Rollback.
+	Destructive bool          `json:"destructive"`
+	Duration    time.Duration `json:"-"`
 }
 
 // revisionJSON is the stable JSON form of a RevisionResult: snake_case keys
 // and the duration as integer milliseconds.
 type revisionJSON struct {
-	Version    int    `json:"version"`
-	Revision   string `json:"revision"`
-	Name       string `json:"name"`
-	State      string `json:"state"`
-	SQL        string `json:"sql"`
-	DurationMS int64  `json:"duration_ms"`
+	Version     int    `json:"version"`
+	Revision    string `json:"revision"`
+	Name        string `json:"name"`
+	State       string `json:"state"`
+	SQL         string `json:"sql"`
+	Destructive bool   `json:"destructive"`
+	DurationMS  int64  `json:"duration_ms"`
 }
 
 // MarshalJSON writes the stable JSON form (duration_ms is whole milliseconds).
 func (r RevisionResult) MarshalJSON() ([]byte, error) {
-	return json.Marshal(revisionJSON{r.Version, r.Revision, r.Name, r.State, r.SQL, r.Duration.Milliseconds()})
+	return json.Marshal(revisionJSON{r.Version, r.Revision, r.Name, r.State, r.SQL, r.Destructive, r.Duration.Milliseconds()})
 }
 
 // UnmarshalJSON reads the form MarshalJSON writes.
@@ -145,6 +149,6 @@ func (r *RevisionResult) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &j); err != nil {
 		return err
 	}
-	*r = RevisionResult{j.Version, j.Revision, j.Name, j.State, j.SQL, time.Duration(j.DurationMS) * time.Millisecond}
+	*r = RevisionResult{j.Version, j.Revision, j.Name, j.State, j.SQL, j.Destructive, time.Duration(j.DurationMS) * time.Millisecond}
 	return nil
 }

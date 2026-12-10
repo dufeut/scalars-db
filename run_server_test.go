@@ -3,6 +3,7 @@ package scalarsdb
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/dufeut/scalars-db/internal/errs"
@@ -40,5 +41,19 @@ func TestResultJSONRevisionsNeverNull(t *testing.T) {
 	var back Result
 	if err := json.Unmarshal(b, &back); err != nil || len(back.Revisions) != 1 || back.Revisions[0].Version != 1 {
 		t.Errorf("round trip: %s %+v %v", b, back, err)
+	}
+}
+
+func TestRevisionJSONHasDestructive(t *testing.T) {
+	b, err := json.Marshal(RevisionResult{Version: 3, Destructive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"destructive":true`) {
+		t.Fatalf("got %s", b)
+	}
+	var back RevisionResult
+	if err := json.Unmarshal(b, &back); err != nil || !back.Destructive {
+		t.Fatalf("round trip: %+v %v", back, err)
 	}
 }

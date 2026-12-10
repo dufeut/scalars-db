@@ -61,7 +61,7 @@ func (r *runner) rollback(ctx context.Context) (*Result, error) {
 	}
 	if !r.job.ConfirmDestroy {
 		for _, u := range units {
-			if u.rev.Destructive(true) || u.plan.Destructive {
+			if needsConfirm(u, true) {
 				return nil, coded(errs.DestructiveNotConfirmed, u.version, "rolling back revision %d is destructive (it drops a table, column or type, changes a column's type, or has steps marked destructive); confirm to roll it back", u.version)
 			}
 		}
@@ -120,5 +120,5 @@ func (r *runner) rollbackUnit(ctx context.Context, u *unit) (RevisionResult, err
 	r.log.Info("revision rolled back", "version", u.version, "duration", d)
 	r.emit(Event{Kind: RevisionDone, Version: u.version, Revision: u.revision})
 	return RevisionResult{Version: u.version, Revision: u.revision, Name: u.name, State: StateRolledBack,
-		SQL: sqlplan.Text(u.plan.Segments), Duration: d}, nil
+		SQL: sqlplan.Text(u.plan.Segments), Destructive: needsConfirm(u, true), Duration: d}, nil
 }

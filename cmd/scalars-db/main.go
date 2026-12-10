@@ -190,7 +190,11 @@ func printResult(w io.Writer, res *scalarsdb.Result) {
 	switch res.Action {
 	case scalarsdb.Plan:
 		for _, r := range res.Revisions {
-			fmt.Fprintf(w, "-- revision %d %s\n%s", r.Version, r.Name, r.SQL)
+			mark := ""
+			if r.Destructive {
+				mark = " (destructive)"
+			}
+			fmt.Fprintf(w, "-- revision %d %s%s\n%s", r.Version, r.Name, mark, r.SQL)
 			if !strings.HasSuffix(r.SQL, "\n") {
 				fmt.Fprintln(w)
 			}

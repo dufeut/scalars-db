@@ -892,3 +892,13 @@ func TestNullsAfterBatches(t *testing.T) {
 		t.Error("want nick NOT NULL")
 	}
 }
+
+func TestPlanReportsUnmarkedDrop(t *testing.T) {
+	res, err := scalarsdb.Run(context.Background(), scalarsdb.Job{Action: scalarsdb.Plan, Bundle: dropName(t)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Revisions) != 2 || res.Revisions[0].Destructive || !res.Revisions[1].Destructive {
+		t.Fatalf("want v1 safe, v2 destructive, got %+v", res.Revisions)
+	}
+}

@@ -118,3 +118,16 @@ func TestHelpHidesDSN(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanMarksDestructive(t *testing.T) {
+	code, out, errs := exec(t, "plan", "../../contract/examples/shop-v0-v4.migrations.json")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	if !strings.Contains(out, "-- revision 3 drop_status_add_note (destructive)\n") {
+		t.Errorf("revision 3 not marked:\n%s", out)
+	}
+	if !strings.Contains(out, "-- revision 1 create_shop\n") {
+		t.Errorf("revision 1 marked or missing:\n%s", out)
+	}
+}

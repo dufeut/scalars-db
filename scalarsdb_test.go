@@ -113,3 +113,19 @@ func TestRunRefusesWithoutPool(t *testing.T) {
 		t.Error("unknown action: want an error")
 	}
 }
+
+func TestPlanReportsDestructive(t *testing.T) {
+	res, err := scalarsdb.Run(context.Background(), scalarsdb.Job{Action: scalarsdb.Plan, Bundle: sample(t, "shop-v0-v4")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []bool{false, false, true, true} // v3 drops status, v4 restores v2
+	if len(res.Revisions) != len(want) {
+		t.Fatalf("%d revisions", len(res.Revisions))
+	}
+	for i, r := range res.Revisions {
+		if r.Destructive != want[i] {
+			t.Errorf("v%d: destructive %v, want %v", r.Version, r.Destructive, want[i])
+		}
+	}
+}

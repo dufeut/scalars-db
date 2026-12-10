@@ -223,6 +223,13 @@ func (r *runner) planUnits(units []*unit, down bool) error {
 	return nil
 }
 
+// needsConfirm reports whether running u in direction down needs
+// ConfirmDestroy: its risk mark in that direction, or the planner's own
+// Destructive flag (marks are not hashed). Refusals and reports share it.
+func needsConfirm(u *unit, down bool) bool {
+	return (u.rev != nil && u.rev.Destructive(down)) || u.plan.Destructive
+}
+
 // minServer is the oldest server_version_num scalars-db supports.
 const minServer = 160000
 

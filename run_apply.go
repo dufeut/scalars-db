@@ -99,7 +99,7 @@ func (r *runner) apply(ctx context.Context) (*Result, error) {
 	}
 	if !r.job.ConfirmDestroy {
 		for _, u := range units {
-			if (u.rev != nil && u.rev.Destructive(false)) || u.plan.Destructive {
+			if needsConfirm(u, false) {
 				return nil, coded(errs.DestructiveNotConfirmed, u.version, "revision %d is destructive (it drops a table, column or type, changes a column's type, or has steps marked destructive); confirm to apply it", u.version)
 			}
 		}
@@ -179,7 +179,7 @@ func (r *runner) applyUnit(ctx context.Context, u *unit) (RevisionResult, error)
 	r.log.Info("revision applied", "version", u.version, "duration", d)
 	r.emit(Event{Kind: RevisionDone, Version: u.version, Revision: u.revision})
 	return RevisionResult{Version: u.version, Revision: u.revision, Name: unitName(u), State: StateApplied,
-		SQL: sqlplan.Text(segs[u.done:]), Duration: d}, nil
+		SQL: sqlplan.Text(segs[u.done:]), Destructive: needsConfirm(u, false), Duration: d}, nil
 }
 
 // plan returns the SQL Apply would run. Without a database it plans from
@@ -208,7 +208,7 @@ func (r *runner) plan(ctx context.Context) (*Result, error) {
 			state = StatePartial
 		}
 		res.Revisions = append(res.Revisions, RevisionResult{Version: u.version, Revision: u.revision, Name: unitName(u),
-			State: state, SQL: sqlplan.Text(u.plan.Segments[u.done:])})
+			State: state, SQL: sqlplan.Text(u.plan.Segments[u.done:]), Destructive: needsConfirm(u, false)})
 	}
 	return res, nil
 }
