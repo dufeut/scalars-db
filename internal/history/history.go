@@ -3,6 +3,8 @@ package history
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -29,6 +31,7 @@ type Applied struct {
 	Partial      bool
 	Baseline     bool
 	AppliedAt    time.Time
+	Duration     time.Duration // time spent so far, over every run that worked on it
 }
 
 // State is what the database says has been applied.
@@ -54,7 +57,7 @@ CREATE TABLE IF NOT EXISTS scalars_db.revisions (
 // Ensure creates the scalars_db schema and tables if missing; e is a pool or
 // a transaction.
 func Ensure(ctx context.Context, e execer) error {
-	return exec(ctx, e, ensureSQL)
+	return wrap("create the history tables", exec(ctx, e, ensureSQL))
 }
 
 // Exists reports whether the history tables exist.
@@ -62,7 +65,7 @@ func Exists(ctx context.Context, q Querier) (bool, error) {
 	var ok bool
 	err := q.QueryRow(ctx, `SELECT to_regclass('scalars_db.project') IS NOT NULL
 		AND to_regclass('scalars_db.revisions') IS NOT NULL`).Scan(&ok)
-	return ok, err
+	return ok, wrap("look for the history tables", err)
 }
 
 // Load reads the project row and every applied revision.
@@ -70,42 +73,48 @@ func Load(ctx context.Context, q Querier) (*State, error) {
 	st := &State{}
 	var sv *string
 	err := q.QueryRow(ctx, `SELECT id, name, scalars_version FROM scalars_db.project`).Scan(&st.ProjectID, &st.ProjectName, &sv)
-	if err != nil && err != pgx.ErrNoRows {
-		return nil, err
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, wrap("read the project", err)
 	}
 	if sv != nil {
 		st.ScalarsVersion = *sv
 	}
-	rows, err := q.Query(ctx, `SELECT version, segments_done, revision, name, checksum, partial, baseline, applied_at
+	rows, err := q.Query(ctx, `SELECT version, segments_done, revision, name, checksum, partial, baseline, applied_at, duration_ms
 		FROM scalars_db.revisions ORDER BY version`)
 	if err != nil {
-		return nil, err
+		return nil, wrap("read the revisions", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var a Applied
-		if err := rows.Scan(&a.Version, &a.SegmentsDone, &a.Revision, &a.Name, &a.Checksum, &a.Partial, &a.Baseline, &a.AppliedAt); err != nil {
-			return nil, err
+		var ms int64
+		if err := rows.Scan(&a.Version, &a.SegmentsDone, &a.Revision, &a.Name, &a.Checksum, &a.Partial, &a.Baseline, &a.AppliedAt, &ms); err != nil {
+			return nil, wrap("read the revisions", err)
 		}
+		a.Duration = time.Duration(ms) * time.Millisecond
 		st.Applied = append(st.Applied, a)
 	}
-	return st, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, wrap("read the revisions", err)
+	}
+	return st, nil
 }
 
 // SetProject records the project identity (insert or update the single row).
 func SetProject(ctx context.Context, tx pgx.Tx, id, name string) error {
-	return exec(ctx, tx, `INSERT INTO scalars_db.project (id, name) VALUES ($1, $2)
+	return wrapExec(ctx, tx, "record the project", `INSERT INTO scalars_db.project (id, name) VALUES ($1, $2)
 		ON CONFLICT (one) DO UPDATE SET id = EXCLUDED.id, name = EXCLUDED.name`, id, name)
 }
 
 // SetScalarsVersion records the scalars version of the last applied revision.
 func SetScalarsVersion(ctx context.Context, tx pgx.Tx, v string) error {
-	return exec(ctx, tx, `UPDATE scalars_db.project SET scalars_version = $1`, v)
+	return wrapExec(ctx, tx, "record the scalars version", `UPDATE scalars_db.project SET scalars_version = $1`, v)
 }
 
-// Upsert inserts or updates a revision row; d is the time the work took.
+// Upsert inserts or updates a revision row; d is the time the work took in
+// total, earlier runs of a resumed revision included.
 func Upsert(ctx context.Context, tx pgx.Tx, a Applied, d time.Duration) error {
-	return exec(ctx, tx, `INSERT INTO scalars_db.revisions
+	return wrapExec(ctx, tx, fmt.Sprintf("record revision %d", a.Version), `INSERT INTO scalars_db.revisions
 		(version, revision, name, checksum, segments_done, partial, baseline, duration_ms)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (version) DO UPDATE SET revision = EXCLUDED.revision, name = EXCLUDED.name,
@@ -117,7 +126,19 @@ func Upsert(ctx context.Context, tx pgx.Tx, a Applied, d time.Duration) error {
 
 // Delete removes a revision row (used by rollback).
 func Delete(ctx context.Context, tx pgx.Tx, version int) error {
-	return exec(ctx, tx, `DELETE FROM scalars_db.revisions WHERE version = $1`, version)
+	return wrapExec(ctx, tx, fmt.Sprintf("remove revision %d", version), `DELETE FROM scalars_db.revisions WHERE version = $1`, version)
+}
+
+// wrap names what failed; nil stays nil.
+func wrap(what string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("history: %s: %w", what, err)
+}
+
+func wrapExec(ctx context.Context, e execer, what, sql string, args ...any) error {
+	return wrap(what, exec(ctx, e, sql, args...))
 }
 
 func exec(ctx context.Context, e execer, sql string, args ...any) error {

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -45,9 +46,20 @@ func New(t *testing.T, envVar string) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		pool.Close()
-		_, _ = admin.Exec(ctx, `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`)
+		// Drop first: FORCE ends every session on the database, including a
+		// transaction or lock a failed test left open. pool.Close waits for
+		// connections still acquired, so it gets a bounded wait.
+		if _, err := admin.Exec(ctx, `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`); err != nil {
+			t.Errorf("testdb: drop %s: %v", name, err)
+		}
 		admin.Close()
+		closed := make(chan struct{})
+		go func() { pool.Close(); close(closed) }()
+		select {
+		case <-closed:
+		case <-time.After(5 * time.Second):
+			t.Logf("testdb: pool of %s still has connections acquired; not waiting", name)
+		}
 	})
 	return pool
 }

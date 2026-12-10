@@ -95,6 +95,7 @@ type unit struct {
 	rev                      *bundle.Revision // nil for the baseline
 	done                     int              // segments already done (a partial row)
 	partial                  bool
+	spent                    time.Duration // time earlier runs spent on a partial row
 	plan                     *sqlplan.RevisionPlan
 }
 
@@ -157,14 +158,14 @@ func (r *runner) checkScalarsVersion(st *history.State) error {
 func (r *runner) peek(ctx context.Context) (*history.State, error) {
 	ok, err := history.Exists(ctx, r.pool)
 	if err != nil {
-		return nil, fmt.Errorf("scalarsdb: look for the history tables: %w", err)
+		return nil, fmt.Errorf("scalarsdb: %w", err)
 	}
 	if !ok {
 		return &history.State{}, nil
 	}
 	st, err := history.Load(ctx, r.pool)
 	if err != nil {
-		return nil, fmt.Errorf("scalarsdb: load the history: %w", err)
+		return nil, fmt.Errorf("scalarsdb: %w", err)
 	}
 	return st, r.checkProject(st)
 }
@@ -287,7 +288,7 @@ func (r *runner) prepare(ctx context.Context, st *history.State) error {
 		}
 		if scalars {
 			if _, err := tx.Exec(ctx, catalog.SQL()); err != nil {
-				return err
+				return fmt.Errorf("install scalars %s: %w", r.cat.Version, err)
 			}
 			return history.SetScalarsVersion(ctx, tx, r.cat.Version)
 		}
@@ -295,9 +296,11 @@ func (r *runner) prepare(ctx context.Context, st *history.State) error {
 	})
 	if err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("scalarsdb: install scalars: %w", ctx.Err())
+			return fmt.Errorf("scalarsdb: prepare the database: %w", ctx.Err())
 		}
-		return &errs.Error{Code: errs.SQLFailed, Message: fmt.Sprintf("installing scalars %s: %v", r.cat.Version, err), Err: err}
+		// Each step names itself: the history tables, the project, or the
+		// scalars install.
+		return &errs.Error{Code: errs.SQLFailed, Message: fmt.Sprintf("preparing the database, before any revision: %v", err), Err: err}
 	}
 	if scalars {
 		r.log.Info("scalars installed", "version", r.cat.Version)

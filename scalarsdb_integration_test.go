@@ -8,6 +8,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	scalarsdb "github.com/dufeut/scalars-db"
 	"github.com/dufeut/scalars-db/internal/bundle"
@@ -466,6 +467,8 @@ func TestBackfillResume(t *testing.T) {
 		t.Fatalf("plan: want the partial revision, got %+v", plan)
 	}
 
+	// The time earlier runs spent is kept: pretend the first took an hour.
+	exec(t, pool, `UPDATE scalars_db.revisions SET duration_ms = 3600000 WHERE version = 2`)
 	res := mustRun(t, pool, apply(raw, nil))
 	if res.Current != 2 || len(res.Revisions) != 1 {
 		t.Fatalf("resume: want v2 done, got %+v", res)
@@ -478,6 +481,8 @@ func TestBackfillResume(t *testing.T) {
 	}
 	if got := rows(t, pool); len(got) != 2 || got[1].Partial {
 		t.Errorf("want v2 complete, got %+v", got)
+	} else if got[1].Duration < time.Hour {
+		t.Errorf("duration %s lost the earlier run's hour", got[1].Duration)
 	}
 }
 

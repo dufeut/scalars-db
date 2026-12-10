@@ -2,6 +2,7 @@ package history
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -22,7 +23,10 @@ const lockKey = "scalars-db"
 func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (func(), error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("history: acquire a connection for the lock: %w", err)
 	}
 	key := lockKey
 	deadline := time.Now().Add(timeout)
@@ -30,7 +34,12 @@ func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (func(
 		var got bool
 		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, key).Scan(&got); err != nil {
 			conn.Release()
-			return nil, err
+			// Cancelled while asking: say so as the wait does, not as
+			// pgx's wrapped error.
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, fmt.Errorf("history: take the lock: %w", err)
 		}
 		if got {
 			break
