@@ -24,6 +24,24 @@ Integration tests need Postgres 16 and 18 (start Docker Desktop first):
 A test whose URL is unset is skipped. Each test makes its own database and
 drops it. CI runs the same against `postgres:16` and `postgres:18`.
 
+## End-to-end check with Studio
+
+Passed on 2026-12-10 (Studio v0.10.0, Postgres 16). To repeat it:
+
+1. `npm run dev -w web` in `../scalars-gui`, open `http://localhost:3000/studio`.
+2. New project; add domain, model and fields; commit in the Changes tab (v1).
+   Rename a field and add a required one (Studio asks for a backfill); commit (v2).
+3. History → Migrations, From "empty (full history)" To v2, then Export
+   bundle (or copy the JSON tab).
+4. Against a fresh database: `check`, `plan`, `apply --to 1`, insert a row,
+   `apply`, `rollback --to 1 --confirm-destroy`, `apply`, `rollback --to 0
+   --confirm-destroy`. Expect: the row survives the rename both ways, the
+   backfill fills it, a second `apply` is a no-op, and rollback without
+   `--confirm-destroy` is refused.
+
+Postgres 16 has no UUIDv7 generator: insert test rows with a literal v7 id
+such as `01890a5d-ac96-774b-bcce-b302099a8057`.
+
 ## Rules that are easy to break
 
 - Golden SQL files: after changing SQL output run
