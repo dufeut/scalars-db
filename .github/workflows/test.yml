@@ -32,7 +32,7 @@ jobs:
         env:
           POSTGRES_PASSWORD: postgres
         ports:
-          - 54316:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -43,18 +43,18 @@ jobs:
         env:
           POSTGRES_PASSWORD: postgres
         ports:
-          - 54318:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    env:
-      SCALARS_DB_TEST_URL: postgres://postgres:postgres@localhost:54316/postgres
-      SCALARS_DB_TEST_URL_18: postgres://postgres:postgres@localhost:54318/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: stable
       - run: go test -tags=integration ./...
+        env:
+          SCALARS_DB_TEST_URL: postgres://postgres:postgres@localhost:${{ job.services.pg16.ports['5432'] }}/postgres
+          SCALARS_DB_TEST_URL_18: postgres://postgres:postgres@localhost:${{ job.services.pg18.ports['5432'] }}/postgres
