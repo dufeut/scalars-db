@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 
@@ -104,7 +105,8 @@ func format(v any) (string, error) {
 // Column returns the SQL type and column CHECKs for a field of type t with the
 // given settings. column is already quoted. With domains, a field with no
 // typmods is typed by its domain; otherwise by the native type plus the
-// domain's rule as a CHECK. enum is not handled here.
+// domain's rule as a CHECK. Setting CHECKs follow in sorted key order. enum is
+// not handled here.
 func (c *Catalog) Column(t *Type, settings *jsonx.Object, column string, domains bool) (string, []string, error) {
 	if t.Name == "enum" {
 		return "", nil, errors.New("catalog: enum has no domain; it is handled by the physical layer")
@@ -143,19 +145,24 @@ func (c *Catalog) Column(t *Type, settings *jsonx.Object, column string, domains
 			checks = append(checks, withColumn(t.PG.DomainCheck, column))
 		}
 	}
-	if settings != nil {
-		for _, k := range settings.Keys() {
-			expr, ok := t.PG.Checks[k]
-			if !ok {
-				continue
-			}
-			v, _ := settings.Get(k)
-			s, err := format(v)
-			if err != nil {
-				return "", nil, err
-			}
-			checks = append(checks, strings.ReplaceAll(withColumn(expr, column), "{"+k+"}", s))
+	keys := make([]string, 0, len(t.PG.Checks))
+	for k := range t.PG.Checks {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v, ok := has(k)
+		if !ok {
+			continue
 		}
+		s, err := format(v)
+		if err != nil {
+			return "", nil, err
+		}
+		// The setting goes in before the column, so a column named like a
+		// placeholder ("{length}") is left alone.
+		expr := strings.ReplaceAll(t.PG.Checks[k], "{"+k+"}", s)
+		checks = append(checks, withColumn(expr, column))
 	}
 	return sqlType, checks, nil
 }
