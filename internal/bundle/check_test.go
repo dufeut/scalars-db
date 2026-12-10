@@ -1,7 +1,9 @@
 package bundle_test
 
 import (
+	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -206,6 +208,41 @@ func TestCheckPhysicalBuild(t *testing.T) {
 	raw := strings.ReplaceAll(sample(t, samples[1]), `"email": "email"`, field)
 	e := wantCode(t, checkEdited(t, raw, true), errs.UnsupportedSetting)
 	if e.Version != 2 || !strings.Contains(e.Message, "auth:account.codes") {
+		t.Errorf("version = %d, message = %q", e.Version, e.Message)
+	}
+}
+
+// A models file only the last snapshot has, which physical.Build refuses
+// (table auth.account_pkey against the primary key auth.account_pkey), is
+// tied to that revision.
+func TestCheckPhysicalBuildLaterSnapshot(t *testing.T) {
+	raw := editRevision(t, sample(t, samples[1]), func(rev *jsonx.Object) {
+		sv, _ := rev.Get("snapshot")
+		auth, _ := sv.(*jsonx.Object).Get("auth")
+		index := auth.(*jsonx.Object).Len()
+		auth.(*jsonx.Object).Set("account_pkey", jsonx.NewObject())
+		step := func(kind string) *jsonx.Object {
+			s := jsonx.NewObject()
+			s.Set("kind", kind)
+			s.Set("domain", "auth")
+			s.Set("name", "account_pkey")
+			s.Set("definition", jsonx.NewObject())
+			s.Set("index", json.Number(strconv.Itoa(index)))
+			return s
+		}
+		up, _ := rev.Get("up")
+		rev.Set("up", append(up.([]any), step("add_model")))
+		down, _ := rev.Get("down")
+		rev.Set("down", append([]any{step("remove_model")}, down.([]any)...))
+		rv, _ := rev.Get("risk")
+		risk := rv.(*jsonx.Object)
+		ru, _ := risk.Get("up")
+		risk.Set("up", append(ru.([]any), []any{}))
+		rd, _ := risk.Get("down")
+		risk.Set("down", append([]any{[]any{}}, rd.([]any)...))
+	})
+	e := wantCode(t, checkEdited(t, raw, true), errs.InvalidBundle)
+	if e.Version != 4 || !strings.Contains(e.Message, "account_pkey") {
 		t.Errorf("version = %d, message = %q", e.Version, e.Message)
 	}
 }
