@@ -118,10 +118,13 @@ func (h *hint) backfill(s models.Step, after *jsonx.Object, cat *catalog.Catalog
 		return nil
 	}
 	def, _ := model.Get(s.Name)
+	place := s.Domain + ":" + s.Model + "." + s.Name
+	if r := models.Resolve(after, s.Domain, def, cat); r.Kind == models.Link && r.Many {
+		return errs.New(errs.UnsupportedBackfill, "%s: a many link has no column to backfill (its rows live in a join table)", place)
+	}
 	if models.IsNullable(after, s.Domain, def, cat) {
 		return nil
 	}
-	place := s.Domain + ":" + s.Model + "." + s.Name
 	if s.Backfill == nil {
 		return errs.New(errs.UnsupportedBackfill, "%s: a required field cannot be backfilled with null", place)
 	}

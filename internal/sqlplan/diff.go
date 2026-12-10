@@ -24,9 +24,10 @@ type differ struct {
 // fill is a column added or changed nullable, to be backfilled then set NOT
 // NULL.
 type fill struct {
-	t     *physical.Table
-	c     *physical.Column
-	value any
+	t       *physical.Table
+	c       *physical.Column
+	value   any
+	notNull bool // set NOT NULL once filled
 }
 
 // diff is the SQL from before to after, in the order of the design: schemas,
@@ -262,6 +263,7 @@ func (d *differ) changeColumn(bt, at *physical.Table, bc, ac *physical.Column) {
 	}
 	sameType := bc.Type == ac.Type || (bc.Enum != "" && bc.Enum == ac.Enum)
 	if !sameType {
+		d.p.destructive = true
 		d.add("ALTER TABLE %s ALTER COLUMN %s TYPE %s USING %s", t, c, ac.Type, using(bc, ac))
 	}
 	if bc.NotNull != ac.NotNull {
@@ -306,8 +308,17 @@ func (d *differ) deferNotNull(t *physical.Table, c *physical.Column) bool {
 	if !ok {
 		return false
 	}
-	d.fills = append(d.fills, fill{t: t, c: c, value: v})
+	d.fills = append(d.fills, fill{t: t, c: c, value: v, notNull: true})
 	return true
+}
+
+// fillNullable records a backfill, with no SET NOT NULL after it, for a new
+// nullable column the step's backfill gives a value for: a nullable leaf of
+// a value object stored as columns.
+func (d *differ) fillNullable(t *physical.Table, c *physical.Column) {
+	if v, ok := d.h.fill(t.Key, c.Key); ok {
+		d.fills = append(d.fills, fill{t: t, c: c, value: v})
+	}
 }
 
 func (d *differ) dropColumns() {
@@ -318,6 +329,9 @@ func (d *differ) dropColumns() {
 		}
 		for _, bc := range bt.Columns {
 			if at.Column(bc.Key) == nil {
+				if !d.moved(bt, at, bc) {
+					d.p.destructive = true
+				}
 				d.add("ALTER TABLE %s DROP COLUMN %s", tq(at), physical.Quote(bc.Name))
 			}
 		}
@@ -346,6 +360,9 @@ func (d *differ) dropTables() {
 		}
 		return false
 	}
+	if len(gone) > 0 {
+		d.p.destructive = true
+	}
 	for len(gone) > 0 {
 		pick := -1
 		for i := len(gone) - 1; i >= 0; i-- {
@@ -370,6 +387,7 @@ func (d *differ) dropTables() {
 func (d *differ) dropEnums() {
 	for _, be := range d.b.Enums {
 		if d.a.Enum(be.Key) == nil {
+			d.p.destructive = true
 			d.add("DROP TYPE %s", physical.QName(be.Schema, be.Name))
 		}
 	}

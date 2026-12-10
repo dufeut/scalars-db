@@ -35,6 +35,8 @@ func (d *differ) addColumns() error {
 				}
 			} else if nn && d.deferNotNull(at, ac) {
 				nn = false
+			} else if !nn {
+				d.fillNullable(at, ac)
 			}
 			d.add("ALTER TABLE %s ADD COLUMN %s", tq(at), d.columnDef(at, ac, nn))
 		}
@@ -79,6 +81,29 @@ func moveInto(bt, at *physical.Table, ac *physical.Column) string {
 		expr = "NULLIF(" + expr + ", '{}'::jsonb)"
 	}
 	return expr
+}
+
+// moved reports whether the data of column bc, which goes, was moved into
+// new columns of at first (by moveInto or linksToJoinTables): dropping it
+// then loses nothing.
+func (d *differ) moved(bt, at *physical.Table, bc *physical.Column) bool {
+	if bc.Type == "jsonb" {
+		for _, ac := range at.Columns {
+			if strings.HasPrefix(ac.Key, bc.Key+".") && bt.Column(ac.Key) == nil {
+				return true
+			}
+		}
+	}
+	for i := len(bc.Key) - 1; i > 0; i-- {
+		if bc.Key[i] != '.' {
+			continue
+		}
+		if ac := at.Column(bc.Key[:i]); ac != nil && ac.Type == "jsonb" && bt.Column(ac.Key) == nil {
+			return true
+		}
+	}
+	join := at.Key + "." + bc.Key
+	return findFK(bt, bc.Key) != nil && d.a.Table(join) != nil && d.b.Table(join) == nil
 }
 
 // fromJSON reads path of a jsonb column as a column of type typ.

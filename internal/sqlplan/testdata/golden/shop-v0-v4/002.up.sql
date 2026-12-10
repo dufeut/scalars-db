@@ -9,4 +9,7 @@ ALTER TABLE "shop"."order" ADD COLUMN "total" numeric(12, 2) CONSTRAINT "order_t
 -- $1 = "0.00"
 UPDATE "shop"."order" SET "total" = $1::numeric(12, 2) WHERE ctid IN (SELECT ctid FROM "shop"."order" WHERE "total" IS NULL LIMIT 5000);
 
+LOCK TABLE "shop"."order" IN SHARE ROW EXCLUSIVE MODE;
+-- $1 = "0.00"
+UPDATE "shop"."order" SET "total" = $1::numeric(12, 2) WHERE "total" IS NULL;
 ALTER TABLE "shop"."order" ALTER COLUMN "total" SET NOT NULL;

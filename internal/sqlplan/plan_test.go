@@ -138,8 +138,17 @@ func TestBackfillSegments(t *testing.T) {
 	if b.SQL != `UPDATE "auth_user" SET "nick" = $1::scalars.string WHERE ctid IN (SELECT ctid FROM "auth_user" WHERE "nick" IS NULL LIMIT 5000)` {
 		t.Errorf("batch SQL: %s", b.SQL)
 	}
-	if got := segs[2].Statements[0].SQL; got != `ALTER TABLE "auth_user" ALTER COLUMN "nick" SET NOT NULL` {
-		t.Errorf("segment 3: %s", got)
+	var post []string
+	for _, st := range segs[2].Statements {
+		post = append(post, st.SQL)
+	}
+	want := []string{
+		`LOCK TABLE "auth_user" IN SHARE ROW EXCLUSIVE MODE`,
+		`UPDATE "auth_user" SET "nick" = $1::scalars.string WHERE "nick" IS NULL`,
+		`ALTER TABLE "auth_user" ALTER COLUMN "nick" SET NOT NULL`,
+	}
+	if !reflect.DeepEqual(post, want) || !reflect.DeepEqual(segs[2].Statements[1].Args, []any{"x"}) {
+		t.Errorf("segment 3: %q %v", post, segs[2].Statements[1].Args)
 	}
 }
 
@@ -332,5 +341,55 @@ func TestEnumValueAddedOwnSegment(t *testing.T) {
 	}
 	if !strings.HasPrefix(segs[1].Statements[0].SQL, `ALTER TABLE "shop_order" ADD COLUMN "note"`) {
 		t.Errorf("second segment: %s", segs[1].Statements[0].SQL)
+	}
+}
+
+// The planner's own destructive flag agrees with Studio's risk marks on
+// every sample revision, both ways; a store move (jsonb to columns) drops a
+// column but loses nothing.
+func TestDestructiveMatchesMarks(t *testing.T) {
+	for _, name := range []string{"shop-v0-v4", "shop-v2-v4", "shop-checkpoint-v2-v4"} {
+		b := sample(t, name)
+		for _, r := range b.Revisions {
+			for _, down := range []bool{false, true} {
+				p, err := sqlplan.PlanRevision(b, r.Version, down, catalog.Default())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if p.Destructive != r.Destructive(down) {
+					t.Errorf("%s revision %d down=%v: plan says %v, marks say %v", name, r.Version, down, p.Destructive, r.Destructive(down))
+				}
+			}
+		}
+	}
+}
+
+func TestDestructivePlans(t *testing.T) {
+	b := sample(t, "shop-v0-v4")
+	p, err := sqlplan.PlanRevision(b, 1, false, catalog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(sqlplan.Text(p.Segments), `DROP COLUMN "ship_to"`) || p.Destructive {
+		t.Errorf("a store move is not destructive: %v\n%s", p.Destructive, sqlplan.Text(p.Segments))
+	}
+}
+
+func TestBackfillManyLinkRefused(t *testing.T) {
+	planErr(t, `{"shop": {"tag": {}, "order": {}}}`,
+		`[{"kind": "add_field", "domain": "shop", "model": "order", "name": "tags", "definition": {"type": "link", "to": "tag", "many": true}, "index": 0, "backfill": ["0190a0f0-0000-7000-8000-000000000000"]}]`, errs.UnsupportedBackfill)
+}
+
+func TestBackfillValueColumnsFillsNullableLeaves(t *testing.T) {
+	start := `{"shop": {"address": {"$value": true, "street": "string", "city": {"type": "string", "nullable": true}}, "order": {"total": "int"}}}`
+	sql := sqlplan.Text(plan(t, start, `[{"kind": "add_field", "domain": "shop", "model": "order", "name": "ship_to", "definition": {"type": "address", "$db": {"store": "columns"}}, "index": 1, "backfill": {"street": "Main", "city": "Lyon"}}]`))
+	inOrder(t, sql,
+		`ADD COLUMN "ship_to_street" scalars.string;`,
+		`ADD COLUMN "ship_to_city" scalars.string;`,
+		`-- $1 = "Main"`, `UPDATE "shop_order" SET "ship_to_street" = $1::scalars.string WHERE ctid IN`,
+		`-- $1 = "Lyon"`, `UPDATE "shop_order" SET "ship_to_city" = $1::scalars.string WHERE ctid IN`,
+		`ALTER TABLE "shop_order" ALTER COLUMN "ship_to_street" SET NOT NULL`)
+	if strings.Contains(sql, `"ship_to_city" SET NOT NULL`) {
+		t.Errorf("a nullable leaf stays nullable:\n%s", sql)
 	}
 }

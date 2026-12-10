@@ -43,18 +43,21 @@ type Segment struct {
 
 // RevisionPlan is the SQL of one revision in one direction. NeedsServer is
 // the lowest server_version_num it runs on (180000 when it uses uuidv7()),
-// else 0.
+// else 0. Destructive is true when the SQL drops a table, column or type, or
+// changes a column's type, whatever the bundle's risk marks say.
 type RevisionPlan struct {
 	Version                  int
 	Revision, Name, Checksum string
 	Baseline                 bool
 	Segments                 []Segment
 	NeedsServer              int
+	Destructive              bool
 }
 
 type planner struct {
-	cat    *catalog.Catalog
-	uuidv7 bool
+	cat         *catalog.Catalog
+	uuidv7      bool
+	destructive bool
 }
 
 // PlanSteps is the SQL that takes a database from the models file start
@@ -184,6 +187,7 @@ func (p *planner) result(rp *RevisionPlan) *RevisionPlan {
 	if p.uuidv7 {
 		rp.NeedsServer = uuidv7Server
 	}
+	rp.Destructive = p.destructive
 	return rp
 }
 

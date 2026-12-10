@@ -12,8 +12,9 @@ import (
 
 // backfills turns the step's backfill into batches, each safe to repeat
 // (it only touches rows still missing the value), and the SET NOT NULL that
-// follows them. The value is always bound as $1, never spliced.
+// follows them, after a last fill under a lock that blocks writers. The value is always bound as $1, never spliced.
 func (d *differ) backfills() error {
+	locked := map[string]bool{}
 	for _, f := range d.fills {
 		expr, arg, err := bind(f.c, f.value)
 		if err != nil {
@@ -25,7 +26,18 @@ func (d *differ) backfills() error {
 			Args:    []any{arg},
 			Batched: true,
 		})
-		d.post = append(d.post, Statement{SQL: fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s SET NOT NULL", t, c)})
+		if !f.notNull {
+			continue
+		}
+		// Rows written with NULL after the batches would make SET NOT NULL
+		// fail on every retry: block writers, fill what is left, then set it.
+		if !locked[t] {
+			locked[t] = true
+			d.post = append(d.post, Statement{SQL: fmt.Sprintf("LOCK TABLE %s IN SHARE ROW EXCLUSIVE MODE", t)})
+		}
+		d.post = append(d.post,
+			Statement{SQL: fmt.Sprintf("UPDATE %s SET %s = %s WHERE %s IS NULL", t, c, expr, c), Args: []any{arg}},
+			Statement{SQL: fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s SET NOT NULL", t, c)})
 	}
 	for _, j := range d.h.jsons {
 		at, bt := d.a.Table(j.table), d.b.Table(j.table)
