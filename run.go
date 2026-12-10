@@ -111,23 +111,16 @@ func (r *runner) lockTimeout() time.Duration {
 	return DefaultLockTimeout
 }
 
-// lockAndLoad takes the database lock, creates the history tables if
-// missing, loads the state and refuses another project's database.
+// lockAndLoad takes the database lock, loads the state without writing
+// (missing history tables are an empty state; prepare creates them) and
+// refuses another project's database.
 func (r *runner) lockAndLoad(ctx context.Context) (func(), *history.State, error) {
 	release, err := history.Lock(ctx, r.pool, r.lockTimeout())
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := history.Ensure(ctx, r.pool); err != nil {
-		release()
-		return nil, nil, fmt.Errorf("scalarsdb: create the history tables: %w", err)
-	}
-	st, err := history.Load(ctx, r.pool)
+	st, err := r.peek(ctx)
 	if err != nil {
-		release()
-		return nil, nil, fmt.Errorf("scalarsdb: load the history: %w", err)
-	}
-	if err := r.checkProject(st); err != nil {
 		release()
 		return nil, nil, err
 	}
@@ -159,12 +152,10 @@ func (r *runner) checkScalarsVersion(st *history.State) error {
 	return nil
 }
 
-// peek loads the state without writing anything: no lock, and an empty
-// state when the history tables do not exist yet.
+// peek loads the state without writing anything: an empty state when the
+// history tables do not exist yet. It refuses another project's database.
 func (r *runner) peek(ctx context.Context) (*history.State, error) {
-	var ok bool
-	err := r.pool.QueryRow(ctx, `SELECT to_regclass('scalars_db.project') IS NOT NULL
-		AND to_regclass('scalars_db.revisions') IS NOT NULL`).Scan(&ok)
+	ok, err := history.Exists(ctx, r.pool)
 	if err != nil {
 		return nil, fmt.Errorf("scalarsdb: look for the history tables: %w", err)
 	}
@@ -231,16 +222,17 @@ func (r *runner) planUnits(units []*unit, down bool) error {
 	return nil
 }
 
-// checkServer refuses plans that need a newer Postgres than the server.
+// minServer is the oldest server_version_num scalars-db supports.
+const minServer = 160000
+
+// checkServer refuses a server older than Postgres 16, and plans that need a
+// newer Postgres than the server.
 func (r *runner) checkServer(ctx context.Context, units []*unit) error {
 	need, at := 0, 0
 	for _, u := range units {
 		if u.plan.NeedsServer > need {
 			need, at = u.plan.NeedsServer, u.version
 		}
-	}
-	if need == 0 {
-		return nil
 	}
 	var s string
 	if err := r.pool.QueryRow(ctx, `SHOW server_version_num`).Scan(&s); err != nil {
@@ -250,15 +242,25 @@ func (r *runner) checkServer(ctx context.Context, units []*unit) error {
 	if err != nil {
 		return fmt.Errorf("scalarsdb: server_version_num %q: %w", s, err)
 	}
+	return serverRefusal(have, need, at)
+}
+
+// serverRefusal is the refusal for a server at server_version_num have when
+// revision at needs need (0 for nothing beyond the minimum), or nil.
+func serverRefusal(have, need, at int) error {
+	if have < minServer {
+		return errs.New(errs.UnsupportedServer, "scalars-db needs Postgres 16 or newer (server_version_num %d); this server has %d", minServer, have)
+	}
 	if have < need {
 		return coded(errs.UnsupportedServer, at, "revision %d needs Postgres with server_version_num %d or newer (uuidv7()); this server has %d", at, need, have)
 	}
 	return nil
 }
 
-// prepare records the project and installs the scalars schema when needed,
-// in one transaction, before any revision runs. With SkipScalars it only
-// checks that the scalars schema exists.
+// prepare creates the history tables, records the project and installs the
+// scalars schema when needed, in one transaction, after every refusal and
+// before any revision runs. With SkipScalars it only checks that the scalars
+// schema exists.
 func (r *runner) prepare(ctx context.Context, st *history.State) error {
 	if r.job.SkipScalars {
 		var ok bool
@@ -275,6 +277,9 @@ func (r *runner) prepare(ctx context.Context, st *history.State) error {
 		return nil
 	}
 	err := r.inTx(ctx, func(tx pgx.Tx) error {
+		if err := history.Ensure(ctx, tx); err != nil {
+			return err
+		}
 		if project {
 			if err := history.SetProject(ctx, tx, r.b.Project.ID, r.b.Project.Name); err != nil {
 				return err

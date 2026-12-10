@@ -56,15 +56,15 @@ func (r *runner) rollback(ctx context.Context) (*Result, error) {
 		}
 		units = append(units, &unit{version: rev.Version, revision: rev.Revision, name: rev.Name, checksum: rev.Checksum, rev: rev})
 	}
-	if !r.job.ConfirmDestroy {
-		for _, u := range units {
-			if u.rev.Destructive(true) {
-				return nil, coded(errs.DestructiveNotConfirmed, u.version, "rolling back revision %d has steps marked destructive; confirm to roll it back", u.version)
-			}
-		}
-	}
 	if err := r.planUnits(units, true); err != nil {
 		return nil, err
+	}
+	if !r.job.ConfirmDestroy {
+		for _, u := range units {
+			if u.rev.Destructive(true) || u.plan.Destructive {
+				return nil, coded(errs.DestructiveNotConfirmed, u.version, "rolling back revision %d is destructive (it drops a table, column or type, changes a column's type, or has steps marked destructive); confirm to roll it back", u.version)
+			}
+		}
 	}
 	if err := r.checkServer(ctx, units); err != nil {
 		return nil, err

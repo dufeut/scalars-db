@@ -94,15 +94,15 @@ func (r *runner) apply(ctx context.Context) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !r.job.ConfirmDestroy {
-		for _, u := range units {
-			if u.rev != nil && u.rev.Destructive(false) {
-				return nil, coded(errs.DestructiveNotConfirmed, u.version, "revision %d has steps marked destructive; confirm to apply it", u.version)
-			}
-		}
-	}
 	if err := r.planUnits(units, false); err != nil {
 		return nil, err
+	}
+	if !r.job.ConfirmDestroy {
+		for _, u := range units {
+			if (u.rev != nil && u.rev.Destructive(false)) || u.plan.Destructive {
+				return nil, coded(errs.DestructiveNotConfirmed, u.version, "revision %d is destructive (it drops a table, column or type, changes a column's type, or has steps marked destructive); confirm to apply it", u.version)
+			}
+		}
 	}
 	if err := r.checkServer(ctx, units); err != nil {
 		return nil, err

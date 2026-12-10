@@ -36,11 +36,13 @@ type Job struct {
 	// To is the target version. nil means the bundle's to for Apply and Plan;
 	// Rollback requires it.
 	To *int
-	// ConfirmDestroy allows steps marked destructive (risk.up for Apply,
-	// risk.down for Rollback).
+	// ConfirmDestroy allows destructive revisions: steps marked destructive
+	// (risk.up for Apply, risk.down for Rollback), or a plan that drops a
+	// table, column or type or changes a column's type (the marks are not
+	// covered by the checksum, so the plan is checked too).
 	ConfirmDestroy bool
 	// SkipScalars leaves installing the scalars schema to the customer; the
-	// run then only checks that it exists.
+	// run then only checks that a scalars schema exists, not its version.
 	SkipScalars bool
 	// LockTimeout bounds the wait for the database lock; 0 means
 	// DefaultLockTimeout.
@@ -97,6 +99,15 @@ type Result struct {
 	// newest first; for Plan, those Apply would run; for Status, every
 	// revision of the bundle (the baseline first, for a checkpoint bundle).
 	Revisions []RevisionResult `json:"revisions"`
+}
+
+// MarshalJSON writes revisions as [] when there are none, never null.
+func (r Result) MarshalJSON() ([]byte, error) {
+	type plain Result
+	if r.Revisions == nil {
+		r.Revisions = []RevisionResult{}
+	}
+	return json.Marshal(plain(r))
 }
 
 // RevisionResult is one revision of a Result. The baseline of a checkpoint

@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Querier is satisfied by *pgxpool.Pool and pgx.Tx.
@@ -52,10 +51,18 @@ CREATE TABLE IF NOT EXISTS scalars_db.revisions (
   applied_at timestamptz NOT NULL DEFAULT now(), duration_ms bigint NOT NULL DEFAULT 0);
 `
 
-// Ensure creates the scalars_db schema and tables if missing.
-func Ensure(ctx context.Context, pool *pgxpool.Pool) error {
-	_, err := pool.Exec(ctx, ensureSQL)
-	return err
+// Ensure creates the scalars_db schema and tables if missing; e is a pool or
+// a transaction.
+func Ensure(ctx context.Context, e execer) error {
+	return exec(ctx, e, ensureSQL)
+}
+
+// Exists reports whether the history tables exist.
+func Exists(ctx context.Context, q Querier) (bool, error) {
+	var ok bool
+	err := q.QueryRow(ctx, `SELECT to_regclass('scalars_db.project') IS NOT NULL
+		AND to_regclass('scalars_db.revisions') IS NOT NULL`).Scan(&ok)
+	return ok, err
 }
 
 // Load reads the project row and every applied revision.

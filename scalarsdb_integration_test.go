@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	scalarsdb "github.com/dufeut/scalars-db"
+	"github.com/dufeut/scalars-db/internal/bundle"
 	"github.com/dufeut/scalars-db/internal/bundletest"
 	"github.com/dufeut/scalars-db/internal/history"
 	"github.com/dufeut/scalars-db/internal/jsonx"
@@ -39,8 +40,15 @@ func apply(raw []byte, to *int) scalarsdb.Job {
 	return scalarsdb.Job{Action: scalarsdb.Apply, Bundle: raw, To: to, ConfirmDestroy: true}
 }
 
+// rows is the history; none when the history tables do not exist.
 func rows(t *testing.T, pool *pgxpool.Pool) []history.Applied {
 	t.Helper()
+	if ok, err := history.Exists(context.Background(), pool); err != nil || !ok {
+		if err != nil {
+			t.Fatal(err)
+		}
+		return nil
+	}
 	st, err := history.Load(context.Background(), pool)
 	if err != nil {
 		t.Fatal(err)
@@ -622,6 +630,7 @@ func TestUUIDv7NeedsPG18(t *testing.T) {
 		if got := rows(t, pool); len(got) != 0 || userTables(t, pool) != 0 {
 			t.Fatal("want nothing applied")
 		}
+		untouched(t, pool)
 	})
 	t.Run("18", func(t *testing.T) {
 		pool := testdb.New(t, url18)
@@ -753,5 +762,128 @@ func TestTwoProjectsRace(t *testing.T) {
 	want := []string{"id-1", "id-other"}[winner]
 	if st.ProjectID != want || len(st.Applied) != 4 {
 		t.Fatalf("want project %s with 4 rows, got %s with %v", want, st.ProjectID, versions(st.Applied))
+	}
+}
+
+// untouched fails unless the scalars_db and scalars schemas are absent.
+func untouched(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	if n := count(t, pool, `SELECT count(*) FROM pg_namespace WHERE nspname IN ('scalars_db', 'scalars')`); n != 0 {
+		t.Fatalf("a refusal wrote %d of the scalars_db and scalars schemas", n)
+	}
+}
+
+// dropName is people's first revision plus a second that removes the name
+// field, with risk marks that say nothing about it.
+func dropName(t *testing.T) []byte {
+	t.Helper()
+	v, err := jsonx.Decode(people(t, "x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	revs, _ := v.(*jsonx.Object).Get("revisions")
+	r2 := revs.([]any)[1].(*jsonx.Object)
+	r2.Set("name", "drop_name")
+	r2.Set("up", jsx(t, `[{"kind":"remove_field","domain":"app","model":"person","name":"name","definition":"string","index":0}]`))
+	r2.Set("down", jsx(t, `[{"kind":"add_field","domain":"app","model":"person","name":"name","definition":"string","index":0}]`))
+	r2.Set("risk", jsx(t, `{"up":[[]],"down":[[]]}`))
+	r2.Set("snapshot", jsx(t, `{"app":{"person":{}}}`))
+	raw, err := jsonx.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, err = bundletest.Rechain(raw); err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func jsx(t *testing.T, s string) any {
+	t.Helper()
+	v, err := jsonx.Decode([]byte(s))
+	if err != nil {
+		t.Fatalf("%s: %v", s, err)
+	}
+	return v
+}
+
+// TestUnmarkedDropNeedsConfirm: risk marks are not hashed, so the planner's
+// own view decides too. Refused before anything is written, even on an empty
+// database.
+func TestUnmarkedDropNeedsConfirm(t *testing.T) {
+	raw := dropName(t)
+	pool := testdb.New(t, url16)
+	job := apply(raw, nil)
+	job.ConfirmDestroy = false
+	if _, err := run(t, pool, job); codeOf(err) != scalarsdb.DestructiveNotConfirmed {
+		t.Fatalf("want destructive_not_confirmed, got %v", err)
+	}
+	if userTables(t, pool) != 0 || len(rows(t, pool)) != 0 {
+		t.Fatal("want nothing applied")
+	}
+	untouched(t, pool)
+
+	mustRun(t, pool, apply(raw, intp(1)))
+	if _, err := run(t, pool, job); codeOf(err) != scalarsdb.DestructiveNotConfirmed {
+		t.Fatalf("at v1: want destructive_not_confirmed, got %v", err)
+	}
+	if got := versions(rows(t, pool)); len(got) != 1 {
+		t.Fatalf("want history 1, got %v", got)
+	}
+	mustRun(t, pool, apply(raw, nil))
+	if n := count(t, pool, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'app_person' AND column_name = 'name'`); n != 0 {
+		t.Fatal("confirmed: want name dropped")
+	}
+	back := scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: raw, To: intp(1)}
+	mustRun(t, pool, back) // adding the column back is not destructive
+	back.To = intp(0)
+	if _, err := run(t, pool, back); codeOf(err) != scalarsdb.DestructiveNotConfirmed {
+		t.Fatalf("rollback to 0: want destructive_not_confirmed, got %v", err)
+	}
+}
+
+func TestScalarsMissingLeavesEmptyDBUntouched(t *testing.T) {
+	pool := testdb.New(t, url16)
+	job := apply(people(t, "x"), nil)
+	job.SkipScalars = true
+	if _, err := run(t, pool, job); codeOf(err) != scalarsdb.ScalarsMissing {
+		t.Fatalf("want scalars_missing, got %v", err)
+	}
+	if userTables(t, pool) != 0 {
+		t.Fatal("want nothing applied")
+	}
+	untouched(t, pool)
+}
+
+// TestNullsAfterBatches: rows written with NULL after the batches are done
+// are filled under a lock before SET NOT NULL, so the revision finishes.
+func TestNullsAfterBatches(t *testing.T) {
+	pool := testdb.New(t, url16)
+	raw := people(t, "anon")
+	mustRun(t, pool, apply(raw, intp(1)))
+	insertPeople(t, pool, 10)
+
+	// The state a run leaves when it stops after the batched segment: the
+	// column added, the batches done and recorded (segments 1 and 2 of 3).
+	exec(t, pool, `ALTER TABLE "app_person" ADD COLUMN "nick" scalars.string`)
+	exec(t, pool, `UPDATE "app_person" SET "nick" = 'anon'`)
+	b, err := bundle.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2 := b.Revisions[1]
+	exec(t, pool, `INSERT INTO scalars_db.revisions (version, revision, name, checksum, segments_done, partial)
+		VALUES (2, $1, $2, $3, 2, true)`, r2.Revision, r2.Name, r2.Checksum)
+	exec(t, pool, `INSERT INTO "app_person" ("id", "name") VALUES ('0190a0f0-0000-7000-8000-0000000000ff', 'late')`)
+
+	res := mustRun(t, pool, apply(raw, nil))
+	if res.Current != 2 {
+		t.Fatalf("want at 2, got %+v", res)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM "app_person" WHERE "nick" = 'anon'`); n != 11 {
+		t.Errorf("want 11 rows filled, got %d", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'app_person' AND column_name = 'nick' AND is_nullable = 'NO'`); n != 1 {
+		t.Error("want nick NOT NULL")
 	}
 }
