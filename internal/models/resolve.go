@@ -28,7 +28,7 @@ type Resolved struct {
 	Items  *Resolved
 	Type   *catalog.Type
 	Def    any    // the definition the settings come from, after following copies
-	Source string // "domain:model.field" a copy came from, else ""
+	Source string // "domain:model.field" of the last copy followed (the field Def comes from), else ""
 }
 
 var refPattern = regexp.MustCompile(`^(?:([a-z][a-z0-9_]*):)?([a-z][a-z0-9_]*)(?:\.([a-z][a-z0-9_]*))?$`)

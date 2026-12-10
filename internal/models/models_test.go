@@ -98,8 +98,16 @@ func TestReplayExamples(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s rev %v: %v", s.name, field(rev, "version"), err)
 			}
-			if !jsonx.Equal(next, field(rev, "snapshot")) {
-				t.Fatalf("%s rev %v: replay differs from snapshot", s.name, field(rev, "version"))
+			got, err := jsonx.Marshal(next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := jsonx.Marshal(field(rev, "snapshot"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != string(want) {
+				t.Fatalf("%s rev %v: replay differs from snapshot\ngot  %s\nwant %s", s.name, field(rev, "version"), got, want)
 			}
 			cur = next
 		}
@@ -298,6 +306,9 @@ func TestParseStepRefusesBadShapes(t *testing.T) {
 		`{"kind":"add_field","domain":"a","model":"m","name":"n","definition":"int","index":1.5}`,
 		`{"kind":"rename_model","domain":"a","from":"m","to":"n"}`,
 		`{"kind":"set_db","target":{"level":"field"},"key":"store"}`,
+		`{"kind":"add_field","domain":"a","model":"m","name":"n","definition":"int","index":1,"reversed":true}`,
+		`{"kind":"change_field","domain":"a","model":"m","name":"n","from":"int","to":"text","reversed":true}`,
+		`{"kind":"rename_field","domain":"a","model":"m","from":"x","to":"y","rewrites":[{"at":{"domain":"a","model":"m","field":"f","path":[0.5]},"from":"a","to":"b"}]}`,
 	} {
 		if _, err := ParseStep(obj(t, s)); err == nil {
 			t.Fatalf("parsed %s", s)
@@ -404,6 +415,20 @@ func TestIsNullable(t *testing.T) {
 	}
 }
 
+// Indexes are read as Number.isInteger reads them: 1.0 and 1e0 are 1.
+func TestParseStepIntegerForms(t *testing.T) {
+	for _, n := range []string{"1", "1.0", "1e0", "10e-1"} {
+		s := step(t, `{"kind":"add_field","domain":"a","model":"m","name":"n","definition":"int","index":`+n+`}`)
+		if s.Index != 1 {
+			t.Errorf("index %s read as %d", n, s.Index)
+		}
+		r := step(t, `{"kind":"rename_field","domain":"a","model":"m","from":"x","to":"y","rewrites":[{"at":{"domain":"a","model":"m","field":"f","path":["k",`+n+`]},"from":"a","to":"b"}]}`)
+		if got := r.Rewrites[0].Path; len(got) != 2 || got[1] != 1 {
+			t.Errorf("path index %s read as %v", n, got)
+		}
+	}
+}
+
 func TestCheckDB(t *testing.T) {
 	cat := catalog.Default()
 	ok := obj(t, `{
@@ -421,6 +446,11 @@ func TestCheckDB(t *testing.T) {
 	}`)
 	if err := CheckDB(ok, cat); err != nil {
 		t.Fatal(err)
+	}
+	// A "$db" key inside data (not a definition) is not a setting.
+	data := obj(t, `{"d":{"m":{"a":{"type":"string","note":{"$db":"x"},"items_like":[{"$db":1}]}}}}`)
+	if err := CheckDB(data, cat); err != nil {
+		t.Fatalf("data refused: %v", err)
 	}
 	bad := map[string]string{
 		"store on plain":       `{"d":{"m":{"a":{"type":"string","$db":{"store":"columns"}}}}}`,

@@ -5,6 +5,7 @@ package models
 
 import (
 	"encoding/json"
+	"math"
 	"strconv"
 
 	"github.com/dufeut/scalars-db/internal/errs"
@@ -74,13 +75,24 @@ func (r *reader) object(k string) *jsonx.Object {
 	return o
 }
 
+// asInt reads a JSON number that is an integer, as Number.isInteger does:
+// 1, 1.0 and 1e0 are all 1.
+func asInt(v any) (int, bool) {
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(n.String(), 64)
+	if err != nil || f != math.Trunc(f) || f < math.MinInt32 || f > math.MaxInt32 {
+		return 0, false
+	}
+	return int(f), true
+}
+
 func (r *reader) integer(k string) int {
 	v, _ := r.o.Get(k)
-	n, ok := v.(json.Number)
-	if ok {
-		if i, err := strconv.Atoi(n.String()); err == nil {
-			return i
-		}
+	if i, ok := asInt(v); ok {
+		return i
 	}
 	r.fail(k, "an integer")
 	return 0
@@ -169,8 +181,8 @@ func (r *reader) rewrites() []Rewrite {
 				case string:
 					rw.Path = append(rw.Path, x)
 				case json.Number:
-					i, err := strconv.Atoi(x.String())
-					if err != nil {
+					i, ok := asInt(x)
+					if !ok {
 						ar.fail("path", "keys and integer indexes")
 					}
 					rw.Path = append(rw.Path, i)
@@ -266,6 +278,11 @@ func ParseStep(o *jsonx.Object) (Step, error) {
 		return Step{}, r.err
 	}
 	if rv, ok := o.Get("reversed"); ok {
+		switch kind {
+		case "rename_domain", "rename_model", "rename_field":
+		default:
+			return Step{}, bad("step %s: only a rename can be reversed", kind)
+		}
 		if b, isBool := rv.(bool); !isBool || !b {
 			return Step{}, bad("step %s: reversed must be true when present", kind)
 		}
