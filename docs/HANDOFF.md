@@ -38,7 +38,15 @@ drops it. CI runs the same against `postgres:16` and `postgres:18`.
 - One lock per database, not per project; a run holds one pool connection for
   it, so a pool needs 2 connections per concurrent run.
 - The scalars schema version is embedded; installing never downgrades an
-  installed newer one (`scalars_too_old`).
+  installed newer one (`scalars_too_old`). `--skip-scalars` checks only that a
+  `scalars` schema exists: `scalars.sql` has no version marker.
+- Refusals write nothing: under the lock the state is read without creating
+  tables, and the history tables are created in prepare's transaction, after
+  every refusal.
+- Risk marks are not in the checksum: the planner's own `Destructive` flag
+  (drops and type changes, not columns whose data it moves first) also
+  requires confirmation. `TestDestructiveMatchesMarks` keeps the two in step
+  on the samples.
 
 ## Known gaps
 
@@ -57,14 +65,14 @@ Minor items deferred during the build.
 - Replay: the no-$db check also refuses a literal `$db` key inside default or enum data.
 - Checks: `base` is not tied to the baseline or from checksum (it is unhashed); the n==0 message and silent integer() zero need work; tests are missing for baseline+from, Destructive false and last!=to.
 - Models: no test for an unsupported `$db` in a snapshot; the has_problems test flips v4 rather than v2; replaceLast is brittle; Rechain ignores a non-string seed.
-- Planner: enum labels over 63 bytes or duplicated are not refused; labels must be escaped as SQL literals.
+- Planner: enum labels over 63 bytes or duplicated are not refused by the planner; Postgres refuses them when the SQL runs.
 - Planner: Build relies on the CheckDB precondition for set_null.
 - Planner: a copied enum through a value-model chain reuse is untested.
 - Planner: fieldSetting's doc names the wrong parameter; build.go is about 443 lines; no Check test fails only in a later snapshot.
 - Planner: the reserved-schema check also runs on value-only domains; a join self-link column collision needs a comment.
 - Planner: chained renames can collide inside one step (a_c to a_b_c while a_b_c exists); it fails loudly with no data loss.
 - Planner: TestUUIDv7NeedsServer never asserts NeedsServer==180000.
-- Planner: a backfill on a required many link is silently dropped, and a value-object backfill into columns leaves the leaf columns NULL.
+- Planner: a change_field to required on a value object stored as columns fills only its required leaves; nullable leaves stay NULL (filling them would overwrite real NULLs).
 - Planner: jsonb args are double-encoded in Text; diff.go is about 410 lines.
 - History: a t.Fatal with an open tx or lock can hang cleanup; Lock's QueryRow cancel returns a wrapped error; history errors are not wrapped and compare against ErrNoRows directly; testdb discards the drop error.
-- Run: the uuidv7 PG16 test should assert no scalars schema or project row; the resume duration covers the last run only; the prepare error wording could be better.
+- Run: the resume duration covers the last run only; the prepare error wording could be better.

@@ -3,7 +3,10 @@
 Applies Schema Studio `scalars-migrations/1` bundles to Postgres 16 or newer.
 It does migrations only: no introspection, no code generation, no auth.
 `id_default: uuidv7` emits `DEFAULT uuidv7()`, which needs Postgres 18; on an
-older server the run refuses with `unsupported_server` before changing anything.
+older server, and on any server older than 16, the run refuses with
+`unsupported_server` before changing anything. Every refusal comes before the
+first write: a refused run on an empty database leaves no `scalars_db` or
+`scalars` schema behind.
 
 ## Install
 
@@ -23,13 +26,18 @@ Flags:
 | --- | --- |
 | `--db <url>` | Postgres URL; default `$SCALARS_DB_URL`. Needed by `apply`, `rollback`, `status`; optional for `plan` (offline without it) |
 | `--to <n>` | target version; required by `rollback` |
-| `--confirm-destroy` | allow steps marked destructive |
-| `--skip-scalars` | do not install the scalars schema; only check it exists |
+| `--confirm-destroy` | allow destructive revisions: steps marked destructive, or SQL that drops a table, column or type or changes a column's type (a column whose data moves elsewhere first does not count) |
+| `--skip-scalars` | do not install the scalars schema; only check that a `scalars` schema exists (its version is not checked: `scalars.sql` has no version marker) |
 | `--lock-timeout <d>` | wait this long for another run on the database (default `30s`) |
 | `--json` | print the result as JSON on stdout |
 
 `--json` prints `{"action", "current", "revisions": [{"version", "revision",
-"name", "state", "sql", "duration_ms"}]}`; `duration_ms` is an integer.
+"name", "state", "sql", "duration_ms"}]}`; `duration_ms` is an integer and
+`revisions` is `[]`, never `null`, when empty.
+
+A backfill fills a required column in batches, then, under a lock that
+blocks writers, fills rows written since and sets the column NOT NULL. A
+backfill on a many link, or inside a list, is refused (`unsupported_backfill`).
 
 Progress goes to stderr, one line per event. Exit codes: 0 success, 1 a failed
 run, 2 bad usage.
