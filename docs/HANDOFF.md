@@ -2,13 +2,18 @@
 
 ## Current state
 
-Built on branch `feat/core-and-cli`: the core (package `scalarsdb`: bundle
-parsing and checks, model replay, physical schema, SQL planning, history and
-the database lock, `Run` for apply, rollback, status, plan and check) and the
-`scalars-db` CLI over it, with CI. Design: `docs/superpowers/specs/`; plan:
-`docs/superpowers/plans/`.
+On `main`: the core (package `scalarsdb`: bundle parsing and checks, model
+replay, physical schema, SQL planning, history and the database lock, `Run`
+for apply, rollback, status, plan, plan_rollback and check) and the
+`scalars-db` CLI over it, with CI. Licensed BSD-3-Clause. Design:
+`docs/superpowers/specs/`; plans: `docs/superpowers/plans/`.
 
-Next: the worker and agent shells, built later on the same `Run` API.
+Plan and PlanRollback report per revision whether it needs ConfirmDestroy
+(`destructive`), so a caller can warn before data is lost. PlanRollback
+previews the down SQL of a rollback to `To` without the lock or any write.
+
+The private product backend (`dufeut/scalars-backend`) imports this core;
+it needs a tagged release to depend on.
 
 ## Running the tests
 
@@ -44,6 +49,9 @@ such as `01890a5d-ac96-774b-bcce-b302099a8057`.
 
 ## Rules that are easy to break
 
+- Plan, PlanRollback and the `destructive_not_confirmed` refusals share
+  `needsConfirm` (`run.go`); Rollback and PlanRollback share
+  `rollbackUnits`. Keep one decision in one place.
 - Golden SQL files: after changing SQL output run
   `go test ./internal/sqlplan -run Golden -update` and review the diff.
 - The examples under `contract/` stay byte-identical to Schema Studio's, and

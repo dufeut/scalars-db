@@ -14,26 +14,32 @@ first write: a refused run on an empty database leaves no `scalars_db` or
 
 ## Commands
 
-    scalars-db apply    <bundle>             apply the pending revisions
-    scalars-db rollback <bundle> --to <n>    run the down steps back to version n
-    scalars-db status   <bundle>             show each revision as applied, partial or pending
-    scalars-db plan     <bundle>             print the SQL apply would run
-    scalars-db check    <bundle>             verify the bundle; no database needed
+    scalars-db apply         <bundle>             apply the pending revisions
+    scalars-db rollback      <bundle> --to <n>    run the down steps back to version n
+    scalars-db status        <bundle>             show each revision as applied, partial or pending
+    scalars-db plan          <bundle>             print the SQL apply would run
+    scalars-db plan-rollback <bundle> --to <n>    print the SQL rollback to version n would run
+    scalars-db check         <bundle>             verify the bundle; no database needed
+
+`plan` and `plan-rollback` mark each revision that needs `--confirm-destroy`
+with ` (destructive)` after its name; neither takes the lock or writes
+anything.
 
 Flags:
 
 | Flag | Meaning |
 | --- | --- |
-| `--db <url>` | Postgres URL; default `$SCALARS_DB_URL`. Needed by `apply`, `rollback`, `status`; optional for `plan` (offline without it) |
-| `--to <n>` | target version; required by `rollback` |
+| `--db <url>` | Postgres URL; default `$SCALARS_DB_URL`. Needed by `apply`, `rollback`, `status`, `plan-rollback`; optional for `plan` (offline without it) |
+| `--to <n>` | target version; required by `rollback` and `plan-rollback` |
 | `--confirm-destroy` | allow destructive revisions: steps marked destructive, or SQL that drops a table, column or type or changes a column's type (a column whose data moves elsewhere first does not count) |
 | `--skip-scalars` | do not install the scalars schema; only check that a `scalars` schema exists (its version is not checked: `scalars.sql` has no version marker) |
 | `--lock-timeout <d>` | wait this long for another run on the database (default `30s`) |
 | `--json` | print the result as JSON on stdout |
 
 `--json` prints `{"action", "current", "revisions": [{"version", "revision",
-"name", "state", "sql", "duration_ms"}]}`; `duration_ms` is an integer and
-`revisions` is `[]`, never `null`, when empty.
+"name", "state", "sql", "destructive", "duration_ms"}]}`; `duration_ms` is an
+integer, `destructive` is true when running the revision in that direction
+needs `--confirm-destroy`, and `revisions` is `[]`, never `null`, when empty.
 
 A backfill fills a required column in batches, then, under a lock that
 blocks writers, fills rows written since and sets the column NOT NULL. A
