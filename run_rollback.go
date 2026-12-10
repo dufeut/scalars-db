@@ -20,6 +20,71 @@ func (r *runner) rollback(ctx context.Context) (*Result, error) {
 	}
 	defer release()
 
+	units, err := r.rollbackUnits(st)
+	if err != nil {
+		return nil, err
+	}
+	res := &Result{Action: Rollback, Current: current(st)}
+	if len(units) == 0 {
+		return res, nil
+	}
+	if !r.job.ConfirmDestroy {
+		for _, u := range units {
+			if needsConfirm(u, true) {
+				return nil, coded(errs.DestructiveNotConfirmed, u.version, "rolling back revision %d is destructive (it drops a table, column or type, changes a column's type, or has steps marked destructive); confirm to roll it back", u.version)
+			}
+		}
+	}
+	if err := r.checkServer(ctx, units); err != nil {
+		return nil, err
+	}
+	if err := r.prepare(ctx, st); err != nil {
+		return nil, err
+	}
+
+	to := *r.job.To
+	inRange := len(units)
+	for i, u := range units {
+		rr, err := r.rollbackUnit(ctx, u)
+		if err != nil {
+			r.log.Error("rollback failed", "version", u.version, "err", err)
+			r.emit(Event{Kind: Failed, Version: u.version, Revision: u.revision, Err: err})
+			return res, err
+		}
+		res.Revisions = append(res.Revisions, rr)
+		res.Current = to
+		if i+1 < len(units) {
+			res.Current = units[i+1].version
+		} else if j := len(st.Applied) - inRange - 1; j >= 0 {
+			res.Current = st.Applied[j].Version
+		}
+	}
+	return res, nil
+}
+
+// planRollback returns the down SQL Rollback to To would run, newest first,
+// without taking the lock or writing anything.
+func (r *runner) planRollback(ctx context.Context) (*Result, error) {
+	st, err := r.peek(ctx)
+	if err != nil {
+		return nil, err
+	}
+	units, err := r.rollbackUnits(st)
+	if err != nil {
+		return nil, err
+	}
+	res := &Result{Action: PlanRollback, Current: current(st)}
+	for _, u := range units {
+		res.Revisions = append(res.Revisions, RevisionResult{Version: u.version, Revision: u.revision, Name: u.name,
+			State: StateApplied, SQL: sqlplan.Text(u.plan.Segments), Destructive: needsConfirm(u, true)})
+	}
+	return res, nil
+}
+
+// rollbackUnits returns the applied revisions in (To, current], newest
+// first, planned down, or the refusal Rollback gives; none when nothing is
+// above To.
+func (r *runner) rollbackUnits(st *history.State) ([]*unit, error) {
 	to, start := *r.job.To, r.b.Start()
 	if to < start.Version {
 		return nil, coded(errs.RollbackBeyondBundle, to, "this bundle starts at version %d; it cannot roll back to %d", start.Version, to)
@@ -33,9 +98,8 @@ func (r *runner) rollback(ctx context.Context) (*Result, error) {
 			inRange = append(inRange, a)
 		}
 	}
-	res := &Result{Action: Rollback, Current: current(st)}
 	if len(inRange) == 0 {
-		return res, nil
+		return nil, nil
 	}
 	if cur := inRange[len(inRange)-1].Version; cur > r.b.To.Version {
 		return nil, coded(errs.AheadOfBundle, cur, "the database is at version %d, past the bundle's last version %d", cur, r.b.To.Version)
@@ -59,36 +123,7 @@ func (r *runner) rollback(ctx context.Context) (*Result, error) {
 	if err := r.planUnits(units, true); err != nil {
 		return nil, err
 	}
-	if !r.job.ConfirmDestroy {
-		for _, u := range units {
-			if needsConfirm(u, true) {
-				return nil, coded(errs.DestructiveNotConfirmed, u.version, "rolling back revision %d is destructive (it drops a table, column or type, changes a column's type, or has steps marked destructive); confirm to roll it back", u.version)
-			}
-		}
-	}
-	if err := r.checkServer(ctx, units); err != nil {
-		return nil, err
-	}
-	if err := r.prepare(ctx, st); err != nil {
-		return nil, err
-	}
-
-	for i, u := range units {
-		rr, err := r.rollbackUnit(ctx, u)
-		if err != nil {
-			r.log.Error("rollback failed", "version", u.version, "err", err)
-			r.emit(Event{Kind: Failed, Version: u.version, Revision: u.revision, Err: err})
-			return res, err
-		}
-		res.Revisions = append(res.Revisions, rr)
-		res.Current = to
-		if i+1 < len(units) {
-			res.Current = units[i+1].version
-		} else if j := len(st.Applied) - len(inRange) - 1; j >= 0 {
-			res.Current = st.Applied[j].Version
-		}
-	}
-	return res, nil
+	return units, nil
 }
 
 // rollbackUnit runs u's down plan and deletes its history row, all in one

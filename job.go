@@ -20,6 +20,9 @@ const (
 	Status Action = "status"
 	// Plan returns the SQL Apply would run, without running it.
 	Plan Action = "plan"
+	// PlanRollback returns the down SQL Rollback to Job.To would run, newest
+	// first, without running it or taking the lock; it needs a database.
+	PlanRollback Action = "plan_rollback"
 	// Check verifies the bundle; it needs no database.
 	Check Action = "check"
 )
@@ -34,7 +37,7 @@ type Job struct {
 	// Bundle is the raw scalars-migrations/1 JSON.
 	Bundle []byte
 	// To is the target version. nil means the bundle's to for Apply and Plan;
-	// Rollback requires it.
+	// Rollback and PlanRollback require it.
 	To *int
 	// ConfirmDestroy allows destructive revisions: steps marked destructive
 	// (risk.up for Apply, risk.down for Rollback), or a plan that drops a
@@ -96,7 +99,8 @@ type Result struct {
 	// is the bundle's start; for Check it is 0.
 	Current int `json:"current"`
 	// Revisions: for Apply, those applied; for Rollback, those rolled back,
-	// newest first; for Plan, those Apply would run; for Status, every
+	// newest first; for Plan, those Apply would run; for PlanRollback, those
+	// Rollback would roll back, newest first; for Status, every
 	// revision of the bundle (the baseline first, for a checkpoint bundle).
 	Revisions []RevisionResult `json:"revisions"`
 }
@@ -117,7 +121,7 @@ type RevisionResult struct {
 	Revision, Name string `json:"-"`
 	// State is applied, pending, partial or rolled_back.
 	State string `json:"state"`
-	// SQL is what ran (Apply, Rollback) or would run (Plan), as sqlplan.Text
+	// SQL is what ran (Apply, Rollback) or would run (Plan, PlanRollback), as sqlplan.Text
 	// writes it; empty for Status.
 	SQL string `json:"sql"`
 	// Destructive: running this revision in this direction needs

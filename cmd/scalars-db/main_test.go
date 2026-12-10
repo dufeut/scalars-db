@@ -84,10 +84,12 @@ func TestUsageErrors(t *testing.T) {
 		{},
 		{"nope"},
 		{"check"},
-		{"status", sample},                // no database
-		{"apply", sample},                 // no database
-		{"rollback", sample},              // no database, no --to
-		{"rollback", "--db", "x", sample}, // no --to
+		{"status", sample},                     // no database
+		{"apply", sample},                      // no database
+		{"rollback", sample},                   // no database, no --to
+		{"rollback", "--db", "x", sample},      // no --to
+		{"plan-rollback", "--to", "0", sample}, // no database
+		{"plan-rollback", "--db", "x", sample}, // no --to
 		{"check", "--bogus", sample},
 	} {
 		if code, _, errs := exec(t, args...); code != 2 && !(len(args) == 0 && code == 0) {

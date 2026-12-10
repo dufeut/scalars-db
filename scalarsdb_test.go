@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	scalarsdb "github.com/dufeut/scalars-db"
@@ -127,5 +128,13 @@ func TestPlanReportsDestructive(t *testing.T) {
 		if r.Destructive != want[i] {
 			t.Errorf("v%d: destructive %v, want %v", r.Version, r.Destructive, want[i])
 		}
+	}
+}
+
+func TestPlanRollbackNeedsDBAndTo(t *testing.T) {
+	to := 0
+	_, err := scalarsdb.Run(context.Background(), scalarsdb.Job{Action: scalarsdb.PlanRollback, Bundle: sample(t, "shop-v0-v4"), To: &to}, nil)
+	if err == nil || !strings.Contains(err.Error(), "needs a database") {
+		t.Fatalf("want needs a database, got %v", err)
 	}
 }

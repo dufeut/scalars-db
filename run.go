@@ -36,7 +36,7 @@ import (
 // Failures with a stable code are *Error values.
 func Run(ctx context.Context, job Job, pool *pgxpool.Pool) (*Result, error) {
 	switch job.Action {
-	case Apply, Rollback, Status:
+	case Apply, Rollback, Status, PlanRollback:
 		if pool == nil {
 			return nil, fmt.Errorf("scalarsdb: %s needs a database", job.Action)
 		}
@@ -49,8 +49,8 @@ func Run(ctx context.Context, job Job, pool *pgxpool.Pool) (*Result, error) {
 			return nil, fmt.Errorf("scalarsdb: %s needs a pool of at least 2 connections (one holds the lock), got %d", job.Action, pool.Config().MaxConns)
 		}
 	}
-	if job.Action == Rollback && job.To == nil {
-		return nil, fmt.Errorf("scalarsdb: rollback needs a target version (To)")
+	if (job.Action == Rollback || job.Action == PlanRollback) && job.To == nil {
+		return nil, fmt.Errorf("scalarsdb: %s needs a target version (To)", job.Action)
 	}
 
 	cat := catalog.Default()
@@ -75,6 +75,8 @@ func Run(ctx context.Context, job Job, pool *pgxpool.Pool) (*Result, error) {
 		return r.status(ctx)
 	case Plan:
 		return r.plan(ctx)
+	case PlanRollback:
+		return r.planRollback(ctx)
 	}
 	return &Result{Action: Check}, nil
 }

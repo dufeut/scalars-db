@@ -902,3 +902,69 @@ func TestPlanReportsUnmarkedDrop(t *testing.T) {
 		t.Fatalf("want v1 safe, v2 destructive, got %+v", res.Revisions)
 	}
 }
+
+func TestPlanRollback(t *testing.T) {
+	pool := testdb.New(t, url16)
+	raw := sample(t, "shop-v0-v4")
+	mustRun(t, pool, apply(raw, nil))
+	before := rows(t, pool)
+	res := mustRun(t, pool, scalarsdb.Job{Action: scalarsdb.PlanRollback, Bundle: raw, To: intp(2)})
+	if res.Action != scalarsdb.PlanRollback || res.Current != 4 || len(res.Revisions) != 2 ||
+		res.Revisions[0].Version != 4 || res.Revisions[1].Version != 3 {
+		t.Fatalf("want v4, v3 newest first at current 4, got %+v", res)
+	}
+	for _, r := range res.Revisions {
+		if !r.Destructive || r.SQL == "" || r.State != scalarsdb.StateApplied {
+			t.Errorf("v%d: %+v", r.Version, r)
+		}
+	}
+	if got := rows(t, pool); len(got) != len(before) {
+		t.Fatalf("plan_rollback changed history: %v", versions(got))
+	}
+	if _, err := run(t, pool, scalarsdb.Job{Action: scalarsdb.PlanRollback, Bundle: raw}); err == nil {
+		t.Error("plan_rollback without To: want an error")
+	}
+	// the SQL is what Rollback then runs
+	back := mustRun(t, pool, scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: raw, To: intp(2), ConfirmDestroy: true})
+	if len(back.Revisions) != len(res.Revisions) {
+		t.Fatalf("rollback ran %d revisions, previewed %d", len(back.Revisions), len(res.Revisions))
+	}
+	for i := range back.Revisions {
+		if back.Revisions[i].SQL != res.Revisions[i].SQL {
+			t.Errorf("v%d: rollback ran different SQL than previewed", back.Revisions[i].Version)
+		}
+	}
+	none := mustRun(t, pool, scalarsdb.Job{Action: scalarsdb.PlanRollback, Bundle: raw, To: intp(2)})
+	if len(none.Revisions) != 0 {
+		t.Fatalf("at target: want nothing, got %+v", none.Revisions)
+	}
+}
+
+func TestPlanRollbackUnmarkedDrop(t *testing.T) {
+	raw := dropName(t)
+	pool := testdb.New(t, url16)
+	mustRun(t, pool, apply(raw, nil))
+	to1 := mustRun(t, pool, scalarsdb.Job{Action: scalarsdb.PlanRollback, Bundle: raw, To: intp(1)})
+	if len(to1.Revisions) != 1 || to1.Revisions[0].Destructive {
+		t.Fatalf("to 1: adding the column back is not destructive, got %+v", to1.Revisions)
+	}
+	to0 := mustRun(t, pool, scalarsdb.Job{Action: scalarsdb.PlanRollback, Bundle: raw, To: intp(0)})
+	if len(to0.Revisions) != 2 || !to0.Revisions[1].Destructive {
+		t.Fatalf("to 0: v1 down drops the table, got %+v", to0.Revisions)
+	}
+}
+
+func TestPlanRollbackPartialRefused(t *testing.T) {
+	pool := testdb.New(t, url16)
+	raw := sample(t, "shop-v0-v4")
+	mustRun(t, pool, apply(raw, nil))
+	exec(t, pool, `UPDATE scalars_db.revisions SET partial = true WHERE version = 4`)
+	before := rows(t, pool)
+	if _, err := run(t, pool, scalarsdb.Job{Action: scalarsdb.PlanRollback, Bundle: raw, To: intp(2)}); codeOf(err) != scalarsdb.PartialRevision {
+		t.Fatalf("want partial_revision, got %v", err)
+	}
+	after := rows(t, pool)
+	if len(after) != len(before) || !after[len(after)-1].Partial {
+		t.Fatalf("plan_rollback changed history: %v", versions(after))
+	}
+}

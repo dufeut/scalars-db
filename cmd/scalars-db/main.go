@@ -68,7 +68,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 	root.SetArgs(args)
 	pf := root.PersistentFlags()
 	pf.StringVar(&o.db, "db", "", "Postgres URL (default $SCALARS_DB_URL)")
-	pf.IntVar(&o.to, "to", 0, "target version (required for rollback)")
+	pf.IntVar(&o.to, "to", 0, "target version (required for rollback and plan-rollback)")
 	pf.BoolVar(&o.confirmDestroy, "confirm-destroy", false, "allow steps marked destructive")
 	pf.BoolVar(&o.skipScalars, "skip-scalars", false, "do not install the scalars schema; only check it exists")
 	pf.DurationVar(&o.lockTimeout, "lock-timeout", scalarsdb.DefaultLockTimeout, "how long to wait for another run on the database")
@@ -84,11 +84,12 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 		{scalarsdb.Rollback, "Roll back to the version given by --to", true, false},
 		{scalarsdb.Status, "Show which revisions are applied, partial or pending", true, false},
 		{scalarsdb.Plan, "Print the SQL apply would run (offline without --db)", false, true},
+		{scalarsdb.PlanRollback, "Print the SQL rollback to --to would run", true, false},
 		{scalarsdb.Check, "Verify a bundle; needs no database", false, false},
 	} {
 		a := a
 		root.AddCommand(&cobra.Command{
-			Use:   string(a.action) + " <bundle>",
+			Use:   strings.ReplaceAll(string(a.action), "_", "-") + " <bundle>",
 			Short: a.short,
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
@@ -100,8 +101,8 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 				if a.needsDB && o.db == "" {
 					return errors.New("no database: pass --db or set SCALARS_DB_URL")
 				}
-				if a.action == scalarsdb.Rollback && !cmd.Flags().Changed("to") {
-					return errors.New("rollback needs --to <version>")
+				if (a.action == scalarsdb.Rollback || a.action == scalarsdb.PlanRollback) && !cmd.Flags().Changed("to") {
+					return fmt.Errorf("%s needs --to <version>", cmd.Name())
 				}
 				err := execute(ctx, a.action, args[0], useDB, &o, cmd.Flags().Changed("to"), stdout, stderr)
 				if err != nil {
@@ -188,7 +189,7 @@ func printEvent(w io.Writer, e scalarsdb.Event) {
 
 func printResult(w io.Writer, res *scalarsdb.Result) {
 	switch res.Action {
-	case scalarsdb.Plan:
+	case scalarsdb.Plan, scalarsdb.PlanRollback:
 		for _, r := range res.Revisions {
 			mark := ""
 			if r.Destructive {
