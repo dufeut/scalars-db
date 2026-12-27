@@ -11,7 +11,9 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -28,10 +30,19 @@ const (
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM) // SIGTERM: docker stop
 	code := runContext(ctx, os.Args[1:], os.Stdout, os.Stderr, os.Getenv)
 	stop()
 	os.Exit(code)
+}
+
+// version is the module version Go stamps into the binary: the tag for
+// go install ...@<tag> and for a build of a tagged checkout.
+func version() string {
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
+		return bi.Main.Version
+	}
+	return "(devel)"
 }
 
 // run is main without the process: tests call it directly.
@@ -61,6 +72,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 	root := &cobra.Command{
 		Use:           "scalars-db",
 		Short:         "Apply Schema Studio migration bundles to Postgres",
+		Version:       version(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}

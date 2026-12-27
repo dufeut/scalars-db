@@ -77,26 +77,27 @@ func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (*pgxp
 	}, nil
 }
 
-// LimitTableWaits makes each statement on conn give up after waiting d for a
-// table or row lock (Postgres's lock_timeout). restore puts the connection's
-// own setting back; call it before releasing conn to its pool.
-func LimitTableWaits(ctx context.Context, conn *pgxpool.Conn, d time.Duration) (restore func(), err error) {
-	const set = `SELECT set_config('lock_timeout', $1, false)`
-	var prev string
-	if err := conn.QueryRow(ctx, `SELECT current_setting('lock_timeout')`).Scan(&prev); err != nil {
-		return nil, wrap("read lock_timeout", err)
+// Configure sets what a run needs on conn: each statement gives up after
+// waiting d for a table or row lock (lock_timeout), and unqualified names mean
+// the public schema (search_path), whatever the role or URL sets. restore puts
+// the connection's own settings back; call it before releasing conn.
+func Configure(ctx context.Context, conn *pgxpool.Conn, d time.Duration) (restore func(), err error) {
+	const set = `SELECT set_config('lock_timeout', $1, false), set_config('search_path', $2, false)`
+	var timeout, path string
+	if err := conn.QueryRow(ctx, `SELECT current_setting('lock_timeout'), current_setting('search_path')`).Scan(&timeout, &path); err != nil {
+		return nil, wrap("read the connection's settings", err)
 	}
 	// Postgres reads 0 as no limit, so round a shorter wait up.
 	ms := max(d.Milliseconds(), 1)
-	if _, err := conn.Exec(ctx, set, fmt.Sprintf("%dms", ms)); err != nil {
-		return nil, wrap("set lock_timeout", err)
+	if _, err := conn.Exec(ctx, set, fmt.Sprintf("%dms", ms), "public"); err != nil {
+		return nil, wrap("configure the connection", err)
 	}
 	return func() {
 		// A fresh context, so it works after cancellation.
 		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := conn.Exec(rctx, set, prev); err != nil {
-			// Never hand the pool a connection with our setting on it.
+		if _, err := conn.Exec(rctx, set, timeout, path); err != nil {
+			// Never hand the pool a connection with our settings on it.
 			_ = conn.Conn().Close(context.Background())
 		}
 	}, nil

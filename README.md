@@ -89,9 +89,28 @@ The transaction it was in is rolled back; run the command again.
 ## Connections
 
 `apply` and `rollback` do all their work on the one connection that holds the
-lock, so a run that loses it stops, and can be run again. Connect straight to
+lock, so a run that loses it stops, and can be run again. Tables of a project
+with `$db.tables: prefix` always go to the `public` schema, whatever
+`search_path` the role or URL sets. Connect straight to
 Postgres or through a session-mode pooler: PgBouncer in transaction mode does
 not keep the lock.
+
+## Large tables
+
+A revision's schema changes hold their table locks until its transaction
+commits. Backfills run in batches without that, but these still take time in
+proportion to the table, with the app's writes (often reads too) waiting:
+
+- Adding a column whose type is a scalars domain with a check, such as
+  `scalars.email`: Postgres rewrites the whole table, even when the column is
+  nullable and has no backfill. `$db.domains: "false"` avoids the rewrite; the
+  check then only scans the table.
+- Changing a column's type.
+- Making a column required, and adding a link, a unique or an index.
+
+`--table-lock-timeout` does not bound this: it limits the wait for a lock, not
+how long a statement holds it. Time the bundle on a copy of the database, and
+pick a quiet moment.
 
 ## Core API
 

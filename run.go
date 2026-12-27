@@ -125,7 +125,7 @@ func (r *runner) tableLockTimeout() time.Duration {
 }
 
 // lockAndLoad takes the database lock, moves the run onto the connection
-// that holds it, limits that connection's waits for table locks, loads the state without writing
+// that holds it, configures that connection for the run, loads the state without writing
 // (missing history tables are an empty state; prepare creates them) and
 // refuses another project's database.
 func (r *runner) lockAndLoad(ctx context.Context) (func(), *history.State, error) {
@@ -133,7 +133,7 @@ func (r *runner) lockAndLoad(ctx context.Context) (func(), *history.State, error
 	if err != nil {
 		return nil, nil, err
 	}
-	restore, err := history.LimitTableWaits(ctx, conn, r.tableLockTimeout())
+	restore, err := history.Configure(ctx, conn, r.tableLockTimeout())
 	if err != nil {
 		unlock()
 		return nil, nil, fmt.Errorf("scalarsdb: %w", err)

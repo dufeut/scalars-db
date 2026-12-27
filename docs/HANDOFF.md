@@ -64,6 +64,8 @@ such as `01890a5d-ac96-774b-bcce-b302099a8057`.
 - One lock per database, not per project. Apply and Rollback do every
   statement on the connection that holds it (`runner.db`), never on
   `runner.pool`: a write on another connection could outlive the lock.
+- That connection has `search_path = public` for the run: table names without
+  a schema are unqualified in the SQL.
 - That connection has a `lock_timeout` (`Job.TableLockTimeout`, 5 s by
   default) for the run, restored before it goes back to the pool. It bounds
   the wait for a lock, not how long a statement then holds it.

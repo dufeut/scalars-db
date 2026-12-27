@@ -516,12 +516,13 @@ func TestConcurrentApply(t *testing.T) {
 }
 
 // A run does everything on the connection that holds the lock, and hands it
-// back with its own lock_timeout.
+// back with its own settings.
 func TestRunUsesOneConnection(t *testing.T) {
 	pool := testdb.New(t, url16)
 	cfg := pool.Config()
 	cfg.MaxConns = 1
 	cfg.ConnConfig.RuntimeParams["lock_timeout"] = "7s"
+	cfg.ConnConfig.RuntimeParams["search_path"] = "other, public"
 	one, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -530,12 +531,12 @@ func TestRunUsesOneConnection(t *testing.T) {
 	raw := sample(t, "shop-v0-v4")
 	mustRun(t, one, apply(raw, nil))
 	mustRun(t, one, scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: raw, To: intp(0), ConfirmDestroy: true})
-	var got string
-	if err := one.QueryRow(context.Background(), `SHOW lock_timeout`).Scan(&got); err != nil {
+	var timeout, path string
+	if err := one.QueryRow(context.Background(), `SELECT current_setting('lock_timeout'), current_setting('search_path')`).Scan(&timeout, &path); err != nil {
 		t.Fatal(err)
 	}
-	if got != "7s" {
-		t.Errorf("want the connection's lock_timeout 7s back, got %s", got)
+	if timeout != "7s" || path != "other, public" {
+		t.Errorf("want the connection's own lock_timeout 7s and search_path back, got %q and %q", timeout, path)
 	}
 }
 
