@@ -20,13 +20,16 @@ const lockKey = "scalars-db"
 // Lock takes the database-wide session advisory lock on a dedicated
 // connection, polling until timeout (lock_timeout). The connection is held
 // while waiting and until release. release is safe to call more than once.
-func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (func(), error) {
+//
+// Do every write of the run on the returned connection: if it is lost, its
+// open transaction and the lock end together, so no write outlives the lock.
+func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (*pgxpool.Conn, func(), error) {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("history: acquire a connection for the lock: %w", err)
+		return nil, nil, fmt.Errorf("history: acquire a connection for the lock: %w", err)
 	}
 	key := lockKey
 	deadline := time.Now().Add(timeout)
@@ -37,9 +40,9 @@ func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (func(
 			// Cancelled while asking: say so as the wait does, not as
 			// pgx's wrapped error.
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return nil, nil, ctx.Err()
 			}
-			return nil, fmt.Errorf("history: take the lock: %w", err)
+			return nil, nil, fmt.Errorf("history: take the lock: %w", err)
 		}
 		if got {
 			break
@@ -50,17 +53,17 @@ func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (func(
 		}
 		if wait <= 0 {
 			conn.Release()
-			return nil, errs.New(errs.LockTimeout, "another scalars-db run holds the lock on this database (waited %s)", timeout)
+			return nil, nil, errs.New(errs.LockTimeout, "another scalars-db run holds the lock on this database (waited %s)", timeout)
 		}
 		select {
 		case <-ctx.Done():
 			conn.Release()
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		case <-time.After(wait):
 		}
 	}
 	var once sync.Once
-	return func() {
+	return conn, func() {
 		once.Do(func() {
 			// Unlock on a fresh context so release works after cancellation.
 			uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -71,5 +74,30 @@ func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (func(
 			}
 			conn.Release()
 		})
+	}, nil
+}
+
+// LimitTableWaits makes each statement on conn give up after waiting d for a
+// table or row lock (Postgres's lock_timeout). restore puts the connection's
+// own setting back; call it before releasing conn to its pool.
+func LimitTableWaits(ctx context.Context, conn *pgxpool.Conn, d time.Duration) (restore func(), err error) {
+	const set = `SELECT set_config('lock_timeout', $1, false)`
+	var prev string
+	if err := conn.QueryRow(ctx, `SELECT current_setting('lock_timeout')`).Scan(&prev); err != nil {
+		return nil, wrap("read lock_timeout", err)
+	}
+	// Postgres reads 0 as no limit, so round a shorter wait up.
+	ms := max(d.Milliseconds(), 1)
+	if _, err := conn.Exec(ctx, set, fmt.Sprintf("%dms", ms)); err != nil {
+		return nil, wrap("set lock_timeout", err)
+	}
+	return func() {
+		// A fresh context, so it works after cancellation.
+		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(rctx, set, prev); err != nil {
+			// Never hand the pool a connection with our setting on it.
+			_ = conn.Conn().Close(context.Background())
+		}
 	}, nil
 }

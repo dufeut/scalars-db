@@ -40,5 +40,6 @@ const (
 	EnumValueRemoved        = errs.EnumValueRemoved
 	UnsupportedServer       = errs.UnsupportedServer
 	LockTimeout             = errs.LockTimeout
+	TableLocked             = errs.TableLocked
 	SQLFailed               = errs.SQLFailed
 )

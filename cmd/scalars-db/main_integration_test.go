@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"net/url"
 	"strings"
 	"testing"
@@ -42,6 +43,29 @@ func TestApplyThroughCLI(t *testing.T) {
 	code, _, errs = exec(t, "rollback", "--db", url, "--to", "0", "--confirm-destroy", bundle)
 	if code != 0 {
 		t.Fatalf("rollback exit %d: %s", code, errs)
+	}
+}
+
+func TestTableLockTimeoutThroughCLI(t *testing.T) {
+	pool := testdb.New(t, "SCALARS_DB_TEST_URL")
+	url := dbURL(t, pool)
+	bundle := "../../contract/examples/shop-v0-v4.migrations.json"
+	if code, _, errs := exec(t, "apply", "--db", url, "--to", "1", bundle); code != 0 {
+		t.Fatalf("apply exit %d: %s", code, errs)
+	}
+
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `LOCK TABLE "auth"."user" IN ACCESS SHARE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errs := exec(t, "apply", "--db", url, "--confirm-destroy", "--table-lock-timeout", "100ms", bundle)
+	if code != 1 || !strings.Contains(errs, "error[table_locked]") {
+		t.Fatalf("want exit 1 with table_locked, got %d: %s", code, errs)
 	}
 }
 

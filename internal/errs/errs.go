@@ -27,6 +27,7 @@ const (
 	EnumValueRemoved        Code = "enum_value_removed"
 	UnsupportedServer       Code = "unsupported_server"
 	LockTimeout             Code = "lock_timeout"
+	TableLocked             Code = "table_locked"
 	SQLFailed               Code = "sql_failed"
 )
 

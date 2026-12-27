@@ -515,17 +515,27 @@ func TestConcurrentApply(t *testing.T) {
 	}
 }
 
-func TestRunNeedsTwoConnections(t *testing.T) {
+// A run does everything on the connection that holds the lock, and hands it
+// back with its own lock_timeout.
+func TestRunUsesOneConnection(t *testing.T) {
 	pool := testdb.New(t, url16)
 	cfg := pool.Config()
 	cfg.MaxConns = 1
+	cfg.ConnConfig.RuntimeParams["lock_timeout"] = "7s"
 	one, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer one.Close()
-	if _, err := run(t, one, apply(sample(t, "shop-v0-v4"), nil)); err == nil {
-		t.Fatal("want an error with a one-connection pool")
+	raw := sample(t, "shop-v0-v4")
+	mustRun(t, one, apply(raw, nil))
+	mustRun(t, one, scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: raw, To: intp(0), ConfirmDestroy: true})
+	var got string
+	if err := one.QueryRow(context.Background(), `SHOW lock_timeout`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "7s" {
+		t.Errorf("want the connection's lock_timeout 7s back, got %s", got)
 	}
 }
 

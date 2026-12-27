@@ -252,7 +252,10 @@ Reuse astroladb's version manager, adapted:
   project, so two different projects racing on an empty database can't
   both pass the project check),
   with `--lock-timeout`. Released at exit; a crashed process's lock goes with
-  its session.
+  its session. The run works on the connection that holds the lock, so losing
+  it also ends the open transaction.
+- Each statement waits at most `--table-lock-timeout` for a table or row lock,
+  then the run fails with `table_locked` and can be run again.
 - Each revision and its history row commit in one transaction (except the
   backfill case above).
 

@@ -24,10 +24,10 @@ import (
 //
 // pool may be nil for Check, and for Plan (the plan is then from the bundle's
 // start, as for an empty database or one at the bundle's from). Apply and
-// Rollback take a database-wide lock (one project per database) and hold one
-// pool connection for it for the whole run, also while waiting for it, so
-// the pool needs at least 2 connections per concurrent Run on it (MaxConns
-// >= 2 is checked; more concurrent runs need more).
+// Rollback take a database-wide lock (one project per database) and do all
+// their work on the one pool connection that holds it, so losing that
+// connection stops the run. It must be a session of its own: a pooler in
+// transaction mode does not keep the lock.
 //
 // Every refusal is checked before anything changes. A failure part-way
 // through Apply or Rollback returns the result so far with the error; Apply
@@ -44,11 +44,6 @@ func Run(ctx context.Context, job Job, pool *pgxpool.Pool) (*Result, error) {
 	default:
 		return nil, fmt.Errorf("scalarsdb: unknown action %q", job.Action)
 	}
-	if job.Action == Apply || job.Action == Rollback {
-		if pool.Config().MaxConns < 2 {
-			return nil, fmt.Errorf("scalarsdb: %s needs a pool of at least 2 connections (one holds the lock), got %d", job.Action, pool.Config().MaxConns)
-		}
-	}
 	if (job.Action == Rollback || job.Action == PlanRollback) && job.To == nil {
 		return nil, fmt.Errorf("scalarsdb: %s needs a target version (To)", job.Action)
 	}
@@ -62,7 +57,7 @@ func Run(ctx context.Context, job Job, pool *pgxpool.Pool) (*Result, error) {
 		return nil, err
 	}
 
-	r := &runner{job: job, pool: pool, b: b, cat: cat, log: job.Logger}
+	r := &runner{job: job, pool: pool, db: pool, b: b, cat: cat, log: job.Logger}
 	if r.log == nil {
 		r.log = slog.New(slog.DiscardHandler)
 	}
@@ -83,10 +78,18 @@ func Run(ctx context.Context, job Job, pool *pgxpool.Pool) (*Result, error) {
 
 type runner struct {
 	job  Job
-	pool *pgxpool.Pool
+	pool *pgxpool.Pool // nil for an offline Plan or Check
+	db   database      // the pool, or in Apply and Rollback the connection that holds the lock
 	b    *bundle.Bundle
 	cat  *catalog.Catalog
 	log  *slog.Logger
+}
+
+// database is what a run needs of a *pgxpool.Pool or *pgxpool.Conn.
+type database interface {
+	history.Querier
+	execer
+	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
 // unit is one revision to run, or the base of a checkpoint bundle.
@@ -114,14 +117,29 @@ func (r *runner) lockTimeout() time.Duration {
 	return DefaultLockTimeout
 }
 
-// lockAndLoad takes the database lock, loads the state without writing
+func (r *runner) tableLockTimeout() time.Duration {
+	if r.job.TableLockTimeout > 0 {
+		return r.job.TableLockTimeout
+	}
+	return DefaultTableLockTimeout
+}
+
+// lockAndLoad takes the database lock, moves the run onto the connection
+// that holds it, limits that connection's waits for table locks, loads the state without writing
 // (missing history tables are an empty state; prepare creates them) and
 // refuses another project's database.
 func (r *runner) lockAndLoad(ctx context.Context) (func(), *history.State, error) {
-	release, err := history.Lock(ctx, r.pool, r.lockTimeout())
+	conn, unlock, err := history.Lock(ctx, r.pool, r.lockTimeout())
 	if err != nil {
 		return nil, nil, err
 	}
+	restore, err := history.LimitTableWaits(ctx, conn, r.tableLockTimeout())
+	if err != nil {
+		unlock()
+		return nil, nil, fmt.Errorf("scalarsdb: %w", err)
+	}
+	r.db = conn
+	release := func() { restore(); unlock() }
 	st, err := r.peek(ctx)
 	if err != nil {
 		release()
@@ -158,14 +176,14 @@ func (r *runner) checkScalarsVersion(st *history.State) error {
 // peek loads the state without writing anything: an empty state when the
 // history tables do not exist yet. It refuses another project's database.
 func (r *runner) peek(ctx context.Context) (*history.State, error) {
-	ok, err := history.Exists(ctx, r.pool)
+	ok, err := history.Exists(ctx, r.db)
 	if err != nil {
 		return nil, fmt.Errorf("scalarsdb: %w", err)
 	}
 	if !ok {
 		return &history.State{}, nil
 	}
-	st, err := history.Load(ctx, r.pool)
+	st, err := history.Load(ctx, r.db)
 	if err != nil {
 		return nil, fmt.Errorf("scalarsdb: %w", err)
 	}
@@ -245,7 +263,7 @@ func (r *runner) checkServer(ctx context.Context, units []*unit) error {
 		}
 	}
 	var s string
-	if err := r.pool.QueryRow(ctx, `SHOW server_version_num`).Scan(&s); err != nil {
+	if err := r.db.QueryRow(ctx, `SHOW server_version_num`).Scan(&s); err != nil {
 		return fmt.Errorf("scalarsdb: read the server version: %w", err)
 	}
 	have, err := strconv.Atoi(strings.TrimSpace(s))
@@ -274,7 +292,7 @@ func serverRefusal(have, need, at int) error {
 func (r *runner) prepare(ctx context.Context, st *history.State) error {
 	if r.job.SkipScalars {
 		var ok bool
-		if err := r.pool.QueryRow(ctx, `SELECT to_regnamespace('scalars') IS NOT NULL`).Scan(&ok); err != nil {
+		if err := r.db.QueryRow(ctx, `SELECT to_regnamespace('scalars') IS NOT NULL`).Scan(&ok); err != nil {
 			return fmt.Errorf("scalarsdb: look for the scalars schema: %w", err)
 		}
 		if !ok {
@@ -309,7 +327,7 @@ func (r *runner) prepare(ctx context.Context, st *history.State) error {
 		}
 		// Each step names itself: the history tables, the project, or the
 		// scalars install.
-		return &errs.Error{Code: errs.SQLFailed, Message: fmt.Sprintf("preparing the database, before any revision: %v", err), Err: err}
+		return &errs.Error{Code: failCode(err), Message: fmt.Sprintf("preparing the database, before any revision: %v", err), Err: err}
 	}
 	if scalars {
 		r.log.Info("scalars installed", "version", r.cat.Version)
@@ -320,7 +338,7 @@ func (r *runner) prepare(ctx context.Context, st *history.State) error {
 
 // inTx runs f in a transaction and commits it; it rolls back on error.
 func (r *runner) inTx(ctx context.Context, f func(pgx.Tx) error) error {
-	tx, err := r.pool.Begin(ctx)
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -393,8 +411,22 @@ func stmtErr(ctx context.Context, version int, st sqlplan.Statement, err error) 
 		return &errs.Error{Code: errs.BackfillRequired, Version: version, Err: err,
 			Message: fmt.Sprintf("revision %d adds a required column to a table that has rows, and the step gives no backfill value (%s): %s", version, pg.Message, st.SQL)}
 	}
+	if failCode(err) == errs.TableLocked {
+		return &errs.Error{Code: errs.TableLocked, Version: version, Err: err,
+			Message: fmt.Sprintf("revision %d gave up waiting for a table or row lock held by other work on the database; run it again: %s", version, st.SQL)}
+	}
 	return &errs.Error{Code: errs.SQLFailed, Version: version, Err: err,
 		Message: fmt.Sprintf("revision %d: %v; statement: %s", version, err, st.SQL)}
+}
+
+// failCode is table_locked when err is Postgres's lock_timeout
+// (lock_not_available), else sql_failed.
+func failCode(err error) errs.Code {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "55P03" {
+		return errs.TableLocked
+	}
+	return errs.SQLFailed
 }
 
 // recordErr wraps a failure outside a plan statement (begin, history, commit).
@@ -406,7 +438,7 @@ func recordErr(ctx context.Context, version int, err error) error {
 	if errors.As(err, &e) {
 		return err
 	}
-	return &errs.Error{Code: errs.SQLFailed, Version: version, Err: err,
+	return &errs.Error{Code: failCode(err), Version: version, Err: err,
 		Message: fmt.Sprintf("revision %d: %v", version, err)}
 }
 

@@ -34,6 +34,7 @@ Flags:
 | `--confirm-destroy` | allow destructive revisions: steps marked destructive, or SQL that drops a table, column or type or changes a column's type (a column whose data moves elsewhere first does not count) |
 | `--skip-scalars` | do not install the scalars schema; only check that a `scalars` schema exists (its version is not checked: `scalars.sql` has no version marker) |
 | `--lock-timeout <d>` | wait this long for another run on the database (default `30s`) |
+| `--table-lock-timeout <d>` | how long each statement waits for a table or row lock held by other work before the run fails with `table_locked` (default `5s`) |
 | `--json` | print the result as JSON on stdout |
 
 `--json` prints `{"action", "current", "revisions": [{"version", "revision",
@@ -78,16 +79,26 @@ second line when the error belongs to a revision. Codes: `invalid_bundle`,
 `scalars_too_old`, `scalars_missing`, `project_mismatch`, `behind_bundle`,
 `ahead_of_bundle`, `ahead_of_target`, `rollback_beyond_bundle`,
 `partial_revision`, `destructive_not_confirmed`, `backfill_required`,
-`enum_value_removed`, `unsupported_server`, `lock_timeout`, `sql_failed`.
+`enum_value_removed`, `unsupported_server`, `lock_timeout`,
+`table_locked`, `sql_failed`.
+
+`table_locked` means the app or another session was using the table. The wait
+is short because the app's own queries queue behind a waiting schema change.
+The transaction it was in is rolled back; run the command again.
+
+## Connections
+
+`apply` and `rollback` do all their work on the one connection that holds the
+lock, so a run that loses it stops, and can be run again. Connect straight to
+Postgres or through a session-mode pooler: PgBouncer in transaction mode does
+not keep the lock.
 
 ## Core API
 
 ```go
 import scalarsdb "github.com/dufeut/scalars-db"
 
-cfg, _ := pgxpool.ParseConfig(url)
-cfg.MaxConns = 4 // at least 2 per concurrent Run
-pool, _ := pgxpool.NewWithConfig(ctx, cfg)
+pool, _ := pgxpool.New(ctx, url) // each Run uses one connection
 res, err := scalarsdb.Run(ctx, scalarsdb.Job{
 	Action: scalarsdb.Apply, Bundle: raw,
 	OnEvent: func(e scalarsdb.Event) { log.Println(e.Kind, e.Version) },

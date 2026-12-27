@@ -52,6 +52,7 @@ type options struct {
 	confirmDestroy bool
 	skipScalars    bool
 	lockTimeout    time.Duration
+	tableLock      time.Duration
 	json           bool
 }
 
@@ -72,6 +73,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 	pf.BoolVar(&o.confirmDestroy, "confirm-destroy", false, "allow steps marked destructive")
 	pf.BoolVar(&o.skipScalars, "skip-scalars", false, "do not install the scalars schema; only check it exists")
 	pf.DurationVar(&o.lockTimeout, "lock-timeout", scalarsdb.DefaultLockTimeout, "how long to wait for another run on the database")
+	pf.DurationVar(&o.tableLock, "table-lock-timeout", scalarsdb.DefaultTableLockTimeout, "how long a statement waits for a table or row lock before the run fails")
 	pf.BoolVar(&o.json, "json", false, "print the result as JSON on stdout")
 
 	for _, a := range []struct {
@@ -132,12 +134,13 @@ func execute(ctx context.Context, action scalarsdb.Action, path string, useDB bo
 		return err
 	}
 	job := scalarsdb.Job{
-		Action:         action,
-		Bundle:         raw,
-		ConfirmDestroy: o.confirmDestroy,
-		SkipScalars:    o.skipScalars,
-		LockTimeout:    o.lockTimeout,
-		OnEvent:        func(e scalarsdb.Event) { printEvent(stderr, e) },
+		Action:           action,
+		Bundle:           raw,
+		ConfirmDestroy:   o.confirmDestroy,
+		SkipScalars:      o.skipScalars,
+		LockTimeout:      o.lockTimeout,
+		TableLockTimeout: o.tableLock,
+		OnEvent:          func(e scalarsdb.Event) { printEvent(stderr, e) },
 	}
 	if toSet {
 		to := o.to
@@ -148,10 +151,6 @@ func execute(ctx context.Context, action scalarsdb.Action, path string, useDB bo
 		cfg, err := pgxpool.ParseConfig(o.db)
 		if err != nil {
 			return fmt.Errorf("bad database URL: %w", err)
-		}
-		// Each run holds one connection for the lock and needs another for the work.
-		if cfg.MaxConns < 4 {
-			cfg.MaxConns = 4
 		}
 		pool, err = pgxpool.NewWithConfig(ctx, cfg)
 		if err != nil {

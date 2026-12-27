@@ -61,8 +61,12 @@ such as `01890a5d-ac96-774b-bcce-b302099a8057`.
 - Physical keys are logical: a rename changes names, never keys.
 - The core never prints, exits, parses flags or reads the environment; only
   `cmd/scalars-db` does.
-- One lock per database, not per project; a run holds one pool connection for
-  it, so a pool needs 2 connections per concurrent run.
+- One lock per database, not per project. Apply and Rollback do every
+  statement on the connection that holds it (`runner.db`), never on
+  `runner.pool`: a write on another connection could outlive the lock.
+- That connection has a `lock_timeout` (`Job.TableLockTimeout`, 5 s by
+  default) for the run, restored before it goes back to the pool. It bounds
+  the wait for a lock, not how long a statement then holds it.
 - The scalars schema version is embedded; installing never downgrades an
   installed newer one (`scalars_too_old`). `--skip-scalars` checks only that a
   `scalars` schema exists: `scalars.sql` has no version marker.

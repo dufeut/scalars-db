@@ -149,7 +149,7 @@ func (r *runner) applyUnit(ctx context.Context, u *unit) (RevisionResult, error)
 		seg := segs[i]
 		if seg.Batched {
 			for _, st := range seg.Statements {
-				if err := r.statement(ctx, r.pool, u, st); err != nil {
+				if err := r.statement(ctx, r.db, u, st); err != nil {
 					return RevisionResult{}, err
 				}
 			}

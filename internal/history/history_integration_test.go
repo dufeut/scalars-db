@@ -91,18 +91,18 @@ func must(t *testing.T, err error) {
 func TestLockExclusive(t *testing.T) {
 	pool := testdb.New(t, "SCALARS_DB_TEST_URL")
 	ctx := context.Background()
-	release, err := Lock(ctx, pool, time.Second)
+	_, release, err := Lock(ctx, pool, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = Lock(ctx, pool, 300*time.Millisecond)
+	_, _, err = Lock(ctx, pool, 300*time.Millisecond)
 	var e *errs.Error
 	if !errors.As(err, &e) || e.Code != errs.LockTimeout {
 		t.Fatalf("want lock_timeout, got %v", err)
 	}
 	release()
 	release()
-	r2, err := Lock(ctx, pool, time.Second)
+	_, r2, err := Lock(ctx, pool, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}

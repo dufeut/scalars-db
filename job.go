@@ -31,6 +31,11 @@ const (
 // database when Job.LockTimeout is 0.
 const DefaultLockTimeout = 30 * time.Second
 
+// DefaultTableLockTimeout is how long a statement waits for a table or row
+// lock when Job.TableLockTimeout is 0. It is short because the app's own
+// queries on the table queue behind a waiting schema change.
+const DefaultTableLockTimeout = 5 * time.Second
+
 // Job is one unit of work.
 type Job struct {
 	Action Action
@@ -50,6 +55,10 @@ type Job struct {
 	// LockTimeout bounds the wait for the database lock; 0 means
 	// DefaultLockTimeout.
 	LockTimeout time.Duration
+	// TableLockTimeout bounds each statement's wait for a table or row lock
+	// held by other work on the database; past it the run fails with
+	// TableLocked and can be run again. 0 means DefaultTableLockTimeout.
+	TableLockTimeout time.Duration
 	// OnEvent receives progress events, from the goroutine that called Run.
 	// nil means no events.
 	OnEvent func(Event)
