@@ -13,7 +13,7 @@ import (
 	"github.com/dufeut/scalars-db/internal/jsonx"
 )
 
-func sample(t *testing.T, name string) []byte {
+func sample(t testing.TB, name string) []byte {
 	t.Helper()
 	raw, err := contract.Examples.ReadFile("examples/" + name + ".migrations.json")
 	if err != nil {
