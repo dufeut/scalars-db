@@ -33,17 +33,32 @@ With Go:
     scalars-db status        <bundle>             show each revision as applied, partial or pending
     scalars-db plan          <bundle>             print the SQL apply would run
     scalars-db plan-rollback <bundle> --to <n>    print the SQL rollback to version n would run
+    scalars-db drift         <bundle>             show what was changed in the database by hand
     scalars-db check         <bundle>             verify the bundle; no database needed
 
 `plan` and `plan-rollback` mark each revision that needs `--confirm-destroy`
-with ` (destructive)` after its name; neither takes the lock or writes
-anything.
+with ` (destructive)` after its name, and say below it which tables and columns
+go with their data and how many rows the table has now (an estimate, "about",
+above 10,000). Neither takes the lock or writes anything.
+
+`drift` compares the tables with the models at the version the database is at,
+and exits 1 when something is missing, extra or changed:
+
+    changed column email of "auth"."user"
+      models:   scalars.email NOT NULL
+      database: text NOT NULL
+
+It covers the columns, constraints, indexes and enums of the models' own
+tables. It does not look at other tables, column order, triggers, policies,
+grants or the `scalars` schema. It changes nothing, but makes temporary
+tables to compare with, so the role needs the `TEMPORARY` privilege (every
+role has it by default) and the server cannot be a read replica.
 
 Flags:
 
 | Flag | Meaning |
 | --- | --- |
-| `--db <url>` | Postgres URL; default `$SCALARS_DB_URL`. Needed by `apply`, `rollback`, `status`, `plan-rollback`; optional for `plan` (offline without it) |
+| `--db <url>` | Postgres URL; default `$SCALARS_DB_URL`. Needed by `apply`, `rollback`, `status`, `plan-rollback`, `drift`; optional for `plan` (offline without it, so with no row counts) |
 | `--to <n>` | target version; required by `rollback` and `plan-rollback` |
 | `--confirm-destroy` | allow destructive revisions: steps marked destructive, or SQL that drops a table, column or type or changes a column's type (a column whose data moves elsewhere first does not count) |
 | `--skip-scalars` | do not install the scalars schema; only check that a `scalars` schema exists (its version is not checked: `scalars.sql` has no version marker) |
@@ -52,9 +67,13 @@ Flags:
 | `--json` | print the result as JSON on stdout |
 
 `--json` prints `{"action", "current", "revisions": [{"version", "revision",
-"name", "state", "sql", "destructive", "duration_ms"}]}`; `duration_ms` is an
+"name", "state", "sql", "destructive", "drops", "duration_ms"}]}`; `duration_ms` is an
 integer, `destructive` is true when running the revision in that direction
 needs `--confirm-destroy`, and `revisions` is `[]`, never `null`, when empty.
+`drops`, only in plans that drop data, is `[{"table", "column", "rows",
+"estimated"}]`: no `column` when the whole table goes, `rows` -1 when unknown.
+`drift` adds `"differences": [{"state", "kind", "table", "name", "want",
+"have"}]`, also `[]` when empty.
 
 A backfill fills a required column in batches, then, with the
 table locked, fills rows written since and sets the column NOT NULL. A

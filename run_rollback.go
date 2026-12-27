@@ -73,10 +73,14 @@ func (r *runner) planRollback(ctx context.Context) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	drops, err := r.drops(ctx, units)
+	if err != nil {
+		return nil, err
+	}
 	res := &Result{Action: PlanRollback, Current: current(st)}
-	for _, u := range units {
+	for i, u := range units {
 		res.Revisions = append(res.Revisions, RevisionResult{Version: u.version, Revision: u.revision, Name: u.name,
-			State: StateApplied, SQL: sqlplan.Text(u.plan.Segments), Destructive: needsConfirm(u, true)})
+			State: StateApplied, SQL: sqlplan.Text(u.plan.Segments), Destructive: needsConfirm(u, true), Drops: drops[i]})
 	}
 	return res, nil
 }

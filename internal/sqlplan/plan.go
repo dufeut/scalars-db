@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dufeut/scalars-db/internal/bundle"
@@ -57,6 +58,16 @@ type RevisionPlan struct {
 	NeedsServer              int
 	Destructive              bool
 	Probes                   []Probe // to check before the first segment
+	Losses                   []Loss
+	// Before maps each table there is after the revision, and was before it,
+	// to its name then. nil when the revision changes no table.
+	Before map[string]string
+}
+
+// Loss is a table, or a column of one, that the revision drops with its data.
+// The names are quoted, and those from before the revision.
+type Loss struct {
+	Table, Column string
 }
 
 // Fingerprint identifies the first done segments of the plan: a partial
@@ -76,6 +87,8 @@ type planner struct {
 	destructive bool
 	origins     origins // nil until the first diff
 	probes      []Probe
+	losses      []Loss
+	last        *physical.Schema // after the last diff
 	built       *physical.Schema // of the models file builtOf: the next step starts from it
 	builtOf     *jsonx.Object
 }
@@ -258,6 +271,20 @@ func (p *planner) result(rp *RevisionPlan) *RevisionPlan {
 	}
 	rp.Destructive = p.destructive
 	rp.Probes = p.probes
+	// A table that goes takes its columns with it, also those dropped first.
+	for _, l := range p.losses {
+		if l.Column == "" || !slices.Contains(p.losses, Loss{Table: l.Table}) {
+			rp.Losses = append(rp.Losses, l)
+		}
+	}
+	if p.last != nil {
+		rp.Before = map[string]string{}
+		for _, t := range p.last.Tables {
+			if o := p.origins[t.Key]; o != nil {
+				rp.Before[tq(t)] = o.name
+			}
+		}
+	}
 	return rp
 }
 

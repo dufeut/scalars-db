@@ -36,6 +36,22 @@ func (d *differ) dropConstraints() {
 	}
 }
 
+// lose records that column c of t, or all of t when c is nil, goes with its
+// data. What the revision itself added is not recorded: it holds nothing yet.
+func (d *differ) lose(t *physical.Table, c *physical.Column) {
+	o := d.from[t.Key]
+	if o == nil {
+		return
+	}
+	l := Loss{Table: o.name}
+	if c != nil {
+		if l.Column = o.cols[c.Key]; l.Column == "" {
+			return
+		}
+	}
+	d.p.losses = append(d.p.losses, l)
+}
+
 func (d *differ) dropColumns() {
 	for _, bt := range d.b.Tables {
 		at := d.a.Table(bt.Key)
@@ -46,6 +62,7 @@ func (d *differ) dropColumns() {
 			if at.Column(bc.Key) == nil {
 				if !d.moved(bt, at, bc) {
 					d.p.destructive = true
+					d.lose(bt, bc)
 				}
 				d.add("ALTER TABLE %s DROP COLUMN %s", tq(at), physical.Quote(bc.Name))
 			}
@@ -75,8 +92,9 @@ func (d *differ) dropTables() {
 		}
 		return false
 	}
-	if len(gone) > 0 {
+	for _, t := range gone {
 		d.p.destructive = true
+		d.lose(t, nil)
 	}
 	for len(gone) > 0 {
 		pick := -1

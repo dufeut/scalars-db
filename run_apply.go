@@ -206,14 +206,18 @@ func (r *runner) plan(ctx context.Context) (*Result, error) {
 	if err := r.planUnits(ctx, units, false); err != nil {
 		return nil, err
 	}
+	drops, err := r.drops(ctx, units)
+	if err != nil {
+		return nil, err
+	}
 	res := &Result{Action: Plan, Current: current(st)}
-	for _, u := range units {
+	for i, u := range units {
 		state := StatePending
 		if u.partial {
 			state = StatePartial
 		}
 		res.Revisions = append(res.Revisions, RevisionResult{Version: u.version, Revision: u.revision, Name: unitName(u),
-			State: state, SQL: sqlplan.Text(u.plan.Segments[u.done:]), Destructive: needsConfirm(u, false)})
+			State: state, SQL: sqlplan.Text(u.plan.Segments[u.done:]), Destructive: needsConfirm(u, false), Drops: drops[i]})
 	}
 	return res, nil
 }

@@ -48,6 +48,11 @@ func TestStressMutantsApply(t *testing.T) {
 						return
 					}
 					up := fingerprint(t, pool)
+					noDrift(t, pool, raw)
+					for v := 3; v > 0; v-- {
+						mustRun(t, pool, scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: raw, To: intp(v), ConfirmDestroy: true})
+						noDrift(t, pool, raw)
+					}
 					mustRun(t, pool, scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: raw, To: intp(0), ConfirmDestroy: true})
 					if n := userTables(t, pool); n != 0 {
 						t.Errorf("%d tables left after rolling back to 0:\n%s", n, raw)

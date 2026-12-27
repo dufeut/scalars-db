@@ -19,6 +19,11 @@
   `CREATE TABLE` with its columns in the models' order, not an `ALTER TABLE` per field.
   The schema is the same. Planning large revisions takes milliseconds, not
   seconds, and stops when its context ends.
+- Added: `drift` shows what was changed in the database by hand: columns,
+  constraints, indexes and enums that are missing, extra or changed. It exits
+  1 when something differs.
+- Added: `plan` and `plan-rollback` say which tables and columns go with their
+  data, and how many rows the table has now.
 - Added: `--version`.
 - Added: binaries for Linux, macOS and Windows, and the image
   `ghcr.io/dufeut/scalars-db`, with each release.

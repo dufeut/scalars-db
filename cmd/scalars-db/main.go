@@ -105,6 +105,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 		{scalarsdb.Status, "Show which revisions are applied, partial or pending", true, false},
 		{scalarsdb.Plan, "Print the SQL apply would run (offline without --db)", false, true},
 		{scalarsdb.PlanRollback, "Print the SQL rollback to --to would run", true, false},
+		{scalarsdb.Drift, "Show what differs in the database from the models; exit 1 when something does", true, false},
 		{scalarsdb.Check, "Verify a bundle; needs no database", false, false},
 	} {
 		a := a
@@ -187,6 +188,9 @@ func execute(ctx context.Context, action scalarsdb.Action, path string, useDB bo
 		} else {
 			printResult(stdout, res)
 		}
+		if n := len(res.Differences); n > 0 && err == nil {
+			err = fmt.Errorf("the database differs from its models at version %d (%d found)", res.Current, n)
+		}
 	}
 	return err
 }
@@ -212,7 +216,11 @@ func printResult(w io.Writer, res *scalarsdb.Result) {
 			if r.Destructive {
 				mark = " (destructive)"
 			}
-			fmt.Fprintf(w, "-- revision %d %s%s\n%s", r.Version, r.Name, mark, r.SQL)
+			fmt.Fprintf(w, "-- revision %d %s%s\n", r.Version, r.Name, mark)
+			for _, d := range r.Drops {
+				fmt.Fprintf(w, "-- %s\n", dropText(d))
+			}
+			fmt.Fprint(w, r.SQL)
 			if !strings.HasSuffix(r.SQL, "\n") {
 				fmt.Fprintln(w)
 			}
@@ -225,6 +233,26 @@ func printResult(w io.Writer, res *scalarsdb.Result) {
 		}
 		tw.Flush()
 		fmt.Fprintf(w, "current: %d\n", res.Current)
+	case scalarsdb.Drift:
+		for _, d := range res.Differences {
+			name := d.Name
+			if d.Table != "" && d.Table != d.Name {
+				name += " of " + d.Table
+			}
+			fmt.Fprintf(w, "%s %s %s\n", d.State, d.Kind, name)
+			if d.Want != "" {
+				fmt.Fprintf(w, "  models:   %s\n", d.Want)
+			}
+			if d.Have != "" {
+				fmt.Fprintf(w, "  database: %s\n", d.Have)
+			}
+		}
+		switch {
+		case res.Current == 0:
+			fmt.Fprintln(w, "nothing is applied yet, so there is nothing to compare")
+		case len(res.Differences) == 0:
+			fmt.Fprintf(w, "no differences at version %d\n", res.Current)
+		}
 	case scalarsdb.Check:
 		fmt.Fprintln(w, "ok")
 	default:
@@ -233,6 +261,24 @@ func printResult(w io.Writer, res *scalarsdb.Result) {
 		}
 		fmt.Fprintf(w, "current: %d\n", res.Current)
 	}
+}
+
+// dropText says what goes, on one line: names come from the bundle.
+func dropText(d scalarsdb.Drop) string {
+	s := "drops table " + d.Table
+	if d.Column != "" {
+		s = "drops column " + d.Column + " of " + d.Table
+	}
+	switch {
+	case d.Rows == scalarsdb.UnknownRows:
+	case d.Estimated:
+		s += fmt.Sprintf(" (about %d rows)", d.Rows)
+	case d.Rows == 1:
+		s += " (1 row)"
+	default:
+		s += fmt.Sprintf(" (%d rows)", d.Rows)
+	}
+	return strings.NewReplacer("\n", " ", "\r", " ").Replace(s)
 }
 
 func printError(w io.Writer, err error) {

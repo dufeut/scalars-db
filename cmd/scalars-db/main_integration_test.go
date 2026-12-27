@@ -87,3 +87,33 @@ func TestPlanRollbackThroughCLI(t *testing.T) {
 		t.Fatalf("want revision 4 (destructive) before revision 3:\n%s", out)
 	}
 }
+
+// drift exits 0 when nothing differs and 1 when something does, like diff.
+func TestDriftThroughCLI(t *testing.T) {
+	pool := testdb.New(t, "SCALARS_DB_TEST_URL")
+	url := dbURL(t, pool)
+	bundle := "../../contract/examples/shop-v0-v4.migrations.json"
+	if code, out, errs := exec(t, "drift", "--db", url, bundle); code != 0 || !strings.Contains(out, "nothing is applied yet") {
+		t.Fatalf("empty database: exit %d: %q %q", code, out, errs)
+	}
+	if code, _, errs := exec(t, "apply", "--db", url, "--confirm-destroy", bundle); code != 0 {
+		t.Fatalf("apply exit %d: %s", code, errs)
+	}
+	if code, out, errs := exec(t, "drift", "--db", url, bundle); code != 0 || out != "no differences at version 4\n" {
+		t.Fatalf("untouched: exit %d: %q %q", code, out, errs)
+	}
+	if code, out, _ := exec(t, "drift", "--json", "--db", url, bundle); code != 0 || !strings.Contains(out, `"differences": []`) {
+		t.Fatalf("untouched, json: exit %d: %q", code, out)
+	}
+	if _, err := pool.Exec(context.Background(), `ALTER TABLE "auth"."account" ALTER COLUMN email TYPE text`); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := exec(t, "drift", "--db", url, bundle)
+	want := "changed column email of \"auth\".\"account\"\n  models:   scalars.email NOT NULL\n  database: text NOT NULL\n"
+	if code != 1 || out != want || !strings.Contains(errs, "differs from its models at version 4 (1 found)") {
+		t.Fatalf("changed: exit %d: %q %q", code, out, errs)
+	}
+	if code, out, _ := exec(t, "drift", "--json", "--db", url, bundle); code != 1 || !strings.Contains(out, `"want": "scalars.email NOT NULL"`) {
+		t.Fatalf("changed, json: exit %d: %q", code, out)
+	}
+}

@@ -15,6 +15,7 @@ type differ struct {
 	p                *planner
 	b, a             *physical.Schema
 	h                *hint
+	from             origins     // before the step; its keys are the same unless the step renames, and then it drops nothing
 	enumAdds         []Statement // ALTER TYPE ... ADD VALUE, in a segment of their own
 	pre, batch, post []Statement
 	droppedFK        map[string]bool // table key + "\x00" + column key
@@ -40,8 +41,9 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 	if p.origins == nil {
 		p.origins = originsOf(before)
 	}
+	d := &differ{p: p, b: h.remap(before), a: after, h: h, from: p.origins, droppedFK: map[string]bool{}}
 	p.origins = p.origins.follow(h, after)
-	d := &differ{p: p, b: h.remap(before), a: after, h: h, droppedFK: map[string]bool{}}
+	p.last = after
 	d.schemas()
 	if err := d.enums(); err != nil {
 		return nil, err
@@ -194,16 +196,34 @@ func (d *differ) createTables() {
 		if d.b.Table(at.Key) != nil {
 			continue
 		}
-		var lines []string
-		for _, c := range at.Columns {
-			lines = append(lines, d.columnDef(at, c, c.NotNull))
-		}
-		lines = append(lines, fmt.Sprintf("CONSTRAINT %s PRIMARY KEY (%s)", physical.Quote(physical.PrimaryKeyName(at.Name)), colNames(at, at.PrimaryKey)))
-		for _, u := range at.Uniques {
-			lines = append(lines, fmt.Sprintf("CONSTRAINT %s UNIQUE (%s)", physical.Quote(u.Name), colNames(at, u.Columns)))
-		}
-		d.add("CREATE TABLE %s (\n  %s\n)", tq(at), strings.Join(lines, ",\n  "))
+		d.add("CREATE TABLE %s (\n  %s\n)", tq(at), d.tableBody(at))
 	}
+}
+
+// tableBody is the columns, primary key and uniques of a CREATE TABLE.
+func (d *differ) tableBody(t *physical.Table) string {
+	var lines []string
+	for _, c := range t.Columns {
+		lines = append(lines, d.columnDef(t, c, c.NotNull))
+	}
+	lines = append(lines, fmt.Sprintf("CONSTRAINT %s PRIMARY KEY (%s)", physical.Quote(physical.PrimaryKeyName(t.Name)), colNames(t, t.PrimaryKey)))
+	for _, u := range t.Uniques {
+		lines = append(lines, fmt.Sprintf("CONSTRAINT %s UNIQUE (%s)", physical.Quote(u.Name), colNames(t, u.Columns)))
+	}
+	return strings.Join(lines, ",\n  ")
+}
+
+// TempTable is the SQL that makes t, but for its foreign keys, as a temporary
+// table of the same name: what Postgres then says of it is what a migrated
+// table must look like.
+func TempTable(t *physical.Table) string {
+	d := &differ{p: &planner{}}
+	name := "pg_temp." + physical.Quote(t.Name)
+	s := fmt.Sprintf("CREATE TEMPORARY TABLE %s (\n  %s\n)", name, d.tableBody(t))
+	for _, x := range t.Indexes {
+		s += fmt.Sprintf(";\nCREATE INDEX %s ON %s (%s)", physical.Quote(x.Name), name, colNames(t, x.Columns))
+	}
+	return s
 }
 
 // normCheck is a check with its own column name blanked, so that a rename

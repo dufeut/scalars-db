@@ -118,5 +118,10 @@ such as `01890a5d-ac96-774b-bcce-b302099a8057`.
 - A run of plain adds is planned as one step (`plainAdd`, `sqlplan/plan.go`).
   Only steps that never need a batch or a segment of their own may join it:
   partial revisions resume by segment.
+- `drift` never compares SQL text: Postgres rewrites types and checks, so
+  `internal/drift` makes each expected table as a temporary one, in a
+  transaction that is rolled back, and has Postgres describe both. Anything
+  new in `physical.Schema` needs a line there; `noDrift` in the tests, also
+  on random bundles, finds a false alarm.
 - Renames that share a namespace go through `ordered` (`sqlplan/renames.go`)
   so that chained renames cannot collide.

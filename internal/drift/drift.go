@@ -1,0 +1,246 @@
+// Package drift compares the tables of a database with the ones a models file
+// needs, to find what was changed by hand.
+package drift
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/dufeut/scalars-db/internal/physical"
+	"github.com/dufeut/scalars-db/internal/sqlplan"
+	"github.com/jackc/pgx/v5"
+)
+
+// Kinds and states of a Difference.
+const (
+	Table, Column, Constraint, Index, Enum = "table", "column", "constraint", "index", "enum"
+
+	Missing, Extra, Changed = "missing", "extra", "changed"
+)
+
+// Difference is one thing the database has otherwise than the models. Table
+// is quoted and qualified as in the SQL, and empty for an enum. Want is what
+// the models need and Have what the database has, as Postgres describes them;
+// Want is empty for an extra, Have for a missing one.
+type Difference struct {
+	State, Kind, Table, Name, Want, Have string
+}
+
+// item is a column, constraint or index of a table; def is its definition
+// without its name.
+type item struct{ kind, name, def string }
+
+// itemsSQL describes everything of the table $1.$2 but its foreign keys, in a
+// fixed order. A NULL $1 is the session's temporary schema.
+const itemsSQL = `
+WITH t AS (
+  SELECT c.oid, CASE WHEN n.oid = pg_catalog.pg_my_temp_schema() THEN 'pg_temp' ELSE n.nspname END AS nspname, c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind IN ('r', 'p') AND c.relname = $2
+    AND CASE WHEN $1::text IS NULL THEN n.oid = pg_catalog.pg_my_temp_schema() ELSE n.nspname = $1 END)
+SELECT kind, name, def FROM (
+  SELECT 1 AS o, a.attnum::int AS i, 'column' AS kind, a.attname::text AS name,
+    pg_catalog.format_type(a.atttypid, a.atttypmod)
+    || CASE WHEN a.attcollation <> ty.typcollation THEN ' COLLATE ' || a.attcollation::regcollation::text ELSE '' END
+    || CASE WHEN a.attgenerated <> '' THEN ' GENERATED AS (' || pg_catalog.pg_get_expr(d.adbin, d.adrelid) || ')'
+            WHEN d.adbin IS NOT NULL THEN ' DEFAULT ' || pg_catalog.pg_get_expr(d.adbin, d.adrelid) ELSE '' END
+    || CASE WHEN a.attidentity <> '' THEN ' GENERATED AS IDENTITY' ELSE '' END
+    || CASE WHEN a.attnotnull THEN ' NOT NULL' ELSE '' END AS def
+  FROM t JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped
+  JOIN pg_catalog.pg_type ty ON ty.oid = a.atttypid
+  LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+  UNION ALL
+  SELECT 2, 0, 'constraint', o.conname::text, pg_catalog.pg_get_constraintdef(o.oid)
+  FROM t JOIN pg_catalog.pg_constraint o ON o.conrelid = t.oid AND o.contype IN ('p', 'u', 'c', 'x')
+  UNION ALL
+  SELECT 3, 0, 'index', x.relname::text,
+    CASE WHEN i.indisunique THEN 'UNIQUE ' ELSE '' END
+    || pg_catalog.split_part(pg_catalog.pg_get_indexdef(i.indexrelid), pg_catalog.format('%I.%I USING ', t.nspname, t.relname), 2)
+    || CASE WHEN i.indisvalid THEN '' ELSE ' (invalid)' END
+  FROM t JOIN pg_catalog.pg_index i ON i.indrelid = t.oid JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
+  WHERE NOT EXISTS (SELECT FROM pg_catalog.pg_constraint o WHERE o.conindid = i.indexrelid AND o.conrelid = t.oid)
+) s ORDER BY o, i, name COLLATE "C"`
+
+// fksSQL describes the foreign keys of the table $1.$2. A temporary table
+// cannot reference an ordinary one, so foreignKey writes the wanted ones.
+const fksSQL = `
+SELECT o.conname::text,
+  'FOREIGN KEY (' || (SELECT pg_catalog.string_agg(pg_catalog.format('"%s"', pg_catalog.replace(a.attname, '"', '""')), ', ' ORDER BY k.i)
+    FROM pg_catalog.unnest(o.conkey) WITH ORDINALITY k(n, i) JOIN pg_catalog.pg_attribute a ON a.attrelid = o.conrelid AND a.attnum = k.n)
+  || ') REFERENCES ' || pg_catalog.format('"%s"."%s"', pg_catalog.replace(rn.nspname, '"', '""'), pg_catalog.replace(r.relname, '"', '""'))
+  || ' (' || (SELECT pg_catalog.string_agg(pg_catalog.format('"%s"', pg_catalog.replace(a.attname, '"', '""')), ', ' ORDER BY k.i)
+    FROM pg_catalog.unnest(o.confkey) WITH ORDINALITY k(n, i) JOIN pg_catalog.pg_attribute a ON a.attrelid = o.confrelid AND a.attnum = k.n)
+  || ') ON DELETE ' || CASE o.confdeltype WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' ELSE 'SET DEFAULT' END
+  || CASE o.confupdtype WHEN 'a' THEN '' WHEN 'r' THEN ' ON UPDATE RESTRICT' WHEN 'c' THEN ' ON UPDATE CASCADE' WHEN 'n' THEN ' ON UPDATE SET NULL' ELSE ' ON UPDATE SET DEFAULT' END
+  || CASE WHEN o.condeferrable THEN ' DEFERRABLE' ELSE '' END
+  || CASE WHEN o.convalidated THEN '' ELSE ' NOT VALID' END
+FROM pg_catalog.pg_constraint o
+JOIN pg_catalog.pg_class c ON c.oid = o.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_catalog.pg_class r ON r.oid = o.confrelid JOIN pg_catalog.pg_namespace rn ON rn.oid = r.relnamespace
+WHERE o.contype = 'f' AND n.nspname = $1 AND c.relname = $2
+ORDER BY o.conname COLLATE "C"`
+
+const enumSQL = `
+SELECT e.enumlabel::text FROM pg_catalog.pg_enum e
+JOIN pg_catalog.pg_type t ON t.oid = e.enumtypid JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+WHERE n.nspname = $1 AND t.typname = $2 ORDER BY e.enumsortorder`
+
+// Compare returns how the database behind tx differs from want, in want's
+// order. Postgres rewrites types, defaults and checks in its own words, so
+// each table is made as a temporary one and Postgres describes both. The
+// caller must roll tx back.
+//
+// Only the models' own tables and enums are looked at, not other ones beside
+// them, and of these not column order, triggers, policies or grants.
+func Compare(ctx context.Context, tx pgx.Tx, want *physical.Schema) ([]Difference, error) {
+	// pg_temp last, or a temporary table's row type would hide an enum type
+	// of the same name.
+	if _, err := tx.Exec(ctx, `SET LOCAL search_path = public, pg_temp`); err != nil {
+		return nil, err
+	}
+	var out []Difference
+	noEnum := map[string]bool{}
+	for _, e := range want.Enums {
+		have, err := strs(ctx, tx, enumSQL, schemaName(e.Schema), e.Name)
+		if err != nil {
+			return nil, err
+		}
+		d := Difference{Kind: Enum, Name: physical.QName(e.Schema, e.Name), Want: values(e.Values), Have: values(have)}
+		switch {
+		case len(have) == 0:
+			d.State, d.Have = Missing, ""
+			noEnum[e.Key] = true
+			out = append(out, d)
+		case !sameSet(e.Values, have): // a value added later is last, wherever the models have it
+			d.State = Changed
+			out = append(out, d)
+		}
+	}
+	for _, t := range want.Tables {
+		ds, err := compareTable(ctx, tx, want, t, noEnum)
+		if err != nil {
+			return nil, fmt.Errorf("table %s: %w", physical.QName(t.Schema, t.Name), err)
+		}
+		out = append(out, ds...)
+	}
+	return out, nil
+}
+
+func compareTable(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physical.Table, noEnum map[string]bool) ([]Difference, error) {
+	name := physical.QName(t.Schema, t.Name)
+	have, err := items(ctx, tx, schemaName(t.Schema), t.Name)
+	if err != nil {
+		return nil, err
+	}
+	if len(have) == 0 {
+		return []Difference{{State: Missing, Kind: Table, Table: name, Name: name}}, nil
+	}
+	fks, err := foreignKeys(ctx, tx, schemaName(t.Schema), t.Name)
+	if err != nil {
+		return nil, err
+	}
+	have = append(have, fks...)
+
+	// A column of a missing enum type cannot be made; the enum is reported.
+	c := *t
+	c.Columns = nil
+	for _, col := range t.Columns {
+		if !noEnum[col.Enum] {
+			c.Columns = append(c.Columns, col)
+			continue
+		}
+		have = slices.DeleteFunc(have, func(i item) bool { return i.kind == Column && i.name == col.Name })
+	}
+	if _, err := tx.Exec(ctx, "SAVEPOINT scalars_db_drift;\n"+sqlplan.TempTable(&c)); err != nil {
+		return nil, err
+	}
+	want, err := items(ctx, tx, nil, t.Name)
+	if err != nil {
+		return nil, err
+	}
+	// Also gives back the temporary table's locks.
+	if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT scalars_db_drift; RELEASE SAVEPOINT scalars_db_drift"); err != nil {
+		return nil, err
+	}
+	for _, fk := range t.ForeignKeys {
+		want = append(want, foreignKey(s, t, fk))
+	}
+
+	var out []Difference
+	for _, w := range want {
+		i := slices.IndexFunc(have, func(h item) bool { return h.kind == w.kind && h.name == w.name })
+		switch {
+		case i < 0:
+			out = append(out, Difference{State: Missing, Kind: w.kind, Table: name, Name: w.name, Want: w.def})
+		case have[i].def != w.def:
+			out = append(out, Difference{State: Changed, Kind: w.kind, Table: name, Name: w.name, Want: w.def, Have: have[i].def})
+		}
+		if i >= 0 {
+			have = slices.Delete(have, i, i+1)
+		}
+	}
+	for _, h := range have {
+		out = append(out, Difference{State: Extra, Kind: h.kind, Table: name, Name: h.name, Have: h.def})
+	}
+	return out, nil
+}
+
+func foreignKey(s *physical.Schema, t *physical.Table, fk *physical.ForeignKey) item {
+	ref := s.Table(fk.RefTable)
+	return item{Constraint, fk.Name, fmt.Sprintf(`FOREIGN KEY (%s) REFERENCES %s ("id") ON DELETE %s`,
+		physical.Quote(t.Column(fk.Column).Name), physical.QName(schemaName(ref.Schema), ref.Name), fk.OnDelete)}
+}
+
+// schemaName is where a table or type of schema s is: "public" for none.
+func schemaName(s string) string {
+	if s == "" {
+		return "public"
+	}
+	return s
+}
+
+func items(ctx context.Context, tx pgx.Tx, schema any, table string) ([]item, error) {
+	rows, err := tx.Query(ctx, itemsSQL, schema, table)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (item, error) {
+		var i item
+		err := r.Scan(&i.kind, &i.name, &i.def)
+		return i, err
+	})
+}
+
+func foreignKeys(ctx context.Context, tx pgx.Tx, schema, table string) ([]item, error) {
+	rows, err := tx.Query(ctx, fksSQL, schema, table)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (item, error) {
+		i := item{kind: Constraint}
+		err := r.Scan(&i.name, &i.def)
+		return i, err
+	})
+}
+
+func strs(ctx context.Context, tx pgx.Tx, sql string, args ...any) ([]string, error) {
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+func values(vs []string) string {
+	out := make([]string, len(vs))
+	for i, v := range vs {
+		out[i] = "'" + strings.ReplaceAll(v, "'", "''") + "'"
+	}
+	return strings.Join(out, ", ")
+}
+
+func sameSet(a, b []string) bool {
+	a, b = slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b))
+	return slices.Equal(a, b)
+}

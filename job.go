@@ -23,6 +23,10 @@ const (
 	// PlanRollback returns the down SQL Rollback to Job.To would run, newest
 	// first, without running it or taking the lock; it needs a database.
 	PlanRollback Action = "plan_rollback"
+	// Drift compares the database's tables with the models at the version it
+	// is at, to find what was changed by hand (Result.Differences). It changes
+	// nothing and takes no lock, but needs the TEMPORARY privilege.
+	Drift Action = "drift"
 	// Check verifies the bundle; it needs no database.
 	Check Action = "check"
 )
@@ -112,6 +116,36 @@ type Result struct {
 	// Rollback would roll back, newest first; for Status, every
 	// revision of the bundle (the baseline first, for a checkpoint bundle).
 	Revisions []RevisionResult `json:"revisions"`
+	// Differences: for Drift, what the database has otherwise than the models.
+	Differences []Difference `json:"differences,omitempty"`
+}
+
+// Difference is one thing the database has otherwise than the models at its
+// version. State is missing, extra or changed; Kind is table, column,
+// constraint, index or enum. Table is quoted as in the SQL, and empty for an
+// enum. Want is what the models need, empty for an extra; Have is what the
+// database has, empty for a missing one.
+type Difference struct {
+	State string `json:"state"`
+	Kind  string `json:"kind"`
+	Table string `json:"table"`
+	Name  string `json:"name"`
+	Want  string `json:"want"`
+	Have  string `json:"have"`
+}
+
+// UnknownRows is Drop.Rows when the rows were not counted.
+const UnknownRows = -1
+
+// Drop is a table, or a column of one, that a revision drops with its data.
+// The names are quoted as in the SQL. Rows is how many the table has now: an
+// estimate when Estimated, and UnknownRows without a database, for a table
+// that is not there yet, or when it could not be read.
+type Drop struct {
+	Table     string `json:"table"`
+	Column    string `json:"column,omitempty"`
+	Rows      int64  `json:"rows"`
+	Estimated bool   `json:"estimated,omitempty"`
 }
 
 // MarshalJSON writes revisions as [] when there are none, never null.
@@ -119,6 +153,15 @@ func (r Result) MarshalJSON() ([]byte, error) {
 	type plain Result
 	if r.Revisions == nil {
 		r.Revisions = []RevisionResult{}
+	}
+	if r.Action == Drift { // [] when there are none: nothing differs
+		if r.Differences == nil {
+			r.Differences = []Difference{}
+		}
+		return json.Marshal(struct {
+			plain
+			Differences []Difference `json:"differences"`
+		}{plain(r), r.Differences})
 	}
 	return json.Marshal(plain(r))
 }
@@ -135,8 +178,10 @@ type RevisionResult struct {
 	SQL string `json:"sql"`
 	// Destructive: running this revision in this direction needs
 	// ConfirmDestroy; set by Plan, PlanRollback, Apply and Rollback.
-	Destructive bool          `json:"destructive"`
-	Duration    time.Duration `json:"-"`
+	Destructive bool `json:"destructive"`
+	// Drops is what goes with its data; set by Plan and PlanRollback.
+	Drops    []Drop        `json:"-"`
+	Duration time.Duration `json:"-"`
 }
 
 // revisionJSON is the stable JSON form of a RevisionResult: snake_case keys
@@ -148,12 +193,13 @@ type revisionJSON struct {
 	State       string `json:"state"`
 	SQL         string `json:"sql"`
 	Destructive bool   `json:"destructive"`
+	Drops       []Drop `json:"drops,omitempty"`
 	DurationMS  int64  `json:"duration_ms"`
 }
 
 // MarshalJSON writes the stable JSON form (duration_ms is whole milliseconds).
 func (r RevisionResult) MarshalJSON() ([]byte, error) {
-	return json.Marshal(revisionJSON{r.Version, r.Revision, r.Name, r.State, r.SQL, r.Destructive, r.Duration.Milliseconds()})
+	return json.Marshal(revisionJSON{r.Version, r.Revision, r.Name, r.State, r.SQL, r.Destructive, r.Drops, r.Duration.Milliseconds()})
 }
 
 // UnmarshalJSON reads the form MarshalJSON writes.
@@ -162,6 +208,6 @@ func (r *RevisionResult) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &j); err != nil {
 		return err
 	}
-	*r = RevisionResult{j.Version, j.Revision, j.Name, j.State, j.SQL, j.Destructive, time.Duration(j.DurationMS) * time.Millisecond}
+	*r = RevisionResult{j.Version, j.Revision, j.Name, j.State, j.SQL, j.Destructive, j.Drops, time.Duration(j.DurationMS) * time.Millisecond}
 	return nil
 }

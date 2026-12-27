@@ -66,12 +66,14 @@ func TestMigratedMatchesFresh(t *testing.T) {
 		if got := shape(t, up); got != want[i+1] {
 			t.Errorf("UP to %d\n-- migrated\n%s\n-- fresh\n%s", i+1, got, want[i+1])
 		}
+		noDrift(t, up, raw)
 	}
 	for k := len(b.Revisions) - 1; k >= 0; k-- {
 		mustRun(t, up, scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: raw, To: intp(k), ConfirmDestroy: true})
 		if got := shape(t, up); got != want[k] {
 			t.Errorf("DOWN to %d\n-- migrated\n%s\n-- fresh\n%s", k, got, want[k])
 		}
+		noDrift(t, up, raw)
 	}
 }
 

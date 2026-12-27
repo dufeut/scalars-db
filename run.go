@@ -36,7 +36,7 @@ import (
 // Failures with a stable code are *Error values.
 func Run(ctx context.Context, job Job, pool *pgxpool.Pool) (*Result, error) {
 	switch job.Action {
-	case Apply, Rollback, Status, PlanRollback:
+	case Apply, Rollback, Status, PlanRollback, Drift:
 		if pool == nil {
 			return nil, fmt.Errorf("scalarsdb: %s needs a database", job.Action)
 		}
@@ -72,6 +72,8 @@ func Run(ctx context.Context, job Job, pool *pgxpool.Pool) (*Result, error) {
 		return r.plan(ctx)
 	case PlanRollback:
 		return r.planRollback(ctx)
+	case Drift:
+		return r.drift(ctx)
 	}
 	return &Result{Action: Check}, nil
 }
@@ -79,7 +81,7 @@ func Run(ctx context.Context, job Job, pool *pgxpool.Pool) (*Result, error) {
 type runner struct {
 	job  Job
 	pool *pgxpool.Pool // nil for an offline Plan or Check
-	db   database      // the pool, or in Apply and Rollback the connection that holds the lock
+	db   database      // the pool; in Apply and Rollback the connection that holds the lock, in Drift its transaction
 	b    *bundle.Bundle
 	cat  *catalog.Catalog
 	log  *slog.Logger
