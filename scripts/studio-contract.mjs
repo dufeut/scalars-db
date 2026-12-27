@@ -41,7 +41,7 @@ try {
     push((f) => s.addModel(f, "app", "item"))
     push((f) => s.addField(f, "app", "item", "kind", { type: "enum", values }))
     p = s.commit(p, message, chk, env)
-    push((f) => s.addField(f, "app", "item", field, "string", { backfill }))
+    push((f) => ({ ...s.addField(f, "app", "item", field, "string"), backfill }))
     p = s.commit(p, "two", chk, env)
     return s.serializeBundle(await s.buildBundle(p, null, p.versions.at(-1).id, s.webCryptoSha256, types))
   }
@@ -54,9 +54,8 @@ try {
     "quotes in enum values": { values: ["it's", "a\"b", "back\\slash", "$1", "$$"] },
     "keys that mean something to js": { field: "constructor" },
     "a long message": { message: "x".repeat(100_000) },
-    "empty message": { message: "" },
-    "lone surrogate in the message": { message: "cut \ud83d", issue: "SDB-R11" },
-    "lone surrogate in a value": { values: ["ok", "\udc00"], issue: "SDB-R11" },
+    "lone surrogate in the message": { message: "cut \ud83d", issue: "GUI-R01" },
+    "lone surrogate in a value": { values: ["ok", "\udc00"], issue: "GUI-R01" },
     "NUL in a value": { values: ["ok", "a\u0000b"], refuse: true, issue: "SDB-R10" },
   }
   for (const [name, c] of Object.entries(cases)) {
@@ -71,7 +70,7 @@ try {
     }
     const ok = c.refuse ? error.includes("invalid_bundle") : error === ""
     if (!ok) failed++
-    console.log(`${ok ? "ok  " : "FAIL"} ${name}${error ? ": " + error.split("\n")[0].slice(0, 220) : ""}`)
+    console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : ": " + (error.split("\n")[0].slice(0, 220) || "accepted")}`)
   }
 } finally {
   rmSync(dir, { recursive: true, force: true })

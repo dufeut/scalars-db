@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -104,6 +105,32 @@ func TestStressCopyChain(t *testing.T) {
 		f = append(f, fmt.Sprintf(`"f%d":"e.f%d"`, i, i+1))
 	}
 	within(t, domainBundle(t, `{"e":{`+strings.Join(f, ",")+`,"f400":"string"}}`), time.Second)
+}
+
+// SDB-R11: every step of a plan clones and rebuilds the whole models file, so
+// a revision that adds n models costs between n^2 and n^3, and nothing
+// checks the context meanwhile.
+func TestStressPlanManySteps(t *testing.T) {
+	chaos.Known(t, "SDB-R11")
+	const n = 800
+	up := []string{`{"kind":"add_domain","name":"app","contents":{}}`}
+	var down, snap []string
+	for i := 0; i < n; i++ {
+		def := fmt.Sprintf(`"domain":"app","name":"m%d","definition":{"x":"string"},"index":%d}`, i, i)
+		up = append(up, `{"kind":"add_model",`+def)
+		down = append(down, `{"kind":"remove_model",`+def)
+		snap = append(snap, fmt.Sprintf(`"m%d":{"x":"string"}`, i))
+	}
+	slices.Reverse(down)
+	down = append(down, `{"kind":"remove_domain","name":"app","contents":{}}`)
+	raw := oneRevision(t, strings.Join(up, ","), strings.Join(down, ","), `{"app":{`+strings.Join(snap, ",")+`}}`)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	t0 := time.Now()
+	_, err := scalarsdb.Run(ctx, scalarsdb.Job{Action: scalarsdb.Plan, Bundle: raw}, nil)
+	if d := time.Since(t0); d > 2500*time.Millisecond {
+		t.Errorf("planning %d models took %s under a 2 s context (err %v)", n, d, err)
+	}
 }
 
 // SDB-R04: JCS rounds numbers to doubles, but the SQL uses the digits as
