@@ -564,3 +564,62 @@ func TestStressDiskFull(t *testing.T) {
 		t.Errorf("%d rows not filled", n)
 	}
 }
+
+// SDB-R10: text Postgres cannot store (a NUL) passes Check and fails only
+// once the run is under way, after the revisions before it are applied.
+func TestStressNulPassesCheck(t *testing.T) {
+	chaos.Known(t, "SDB-R10")
+	raw := domainBundle(t, `{"e":{"k":{"type":"enum","values":["ok","a\u0000b"]}}}`)
+	if err := checkBundle(raw); err == nil {
+		pool := testdb.New(t, url16)
+		_, err := run(t, pool, apply(raw, nil))
+		t.Errorf("Check accepts it; apply then says: %v", err)
+	}
+}
+
+// The server crashes (one of its processes is killed with SIGKILL, so it drops
+// every session and replays its log) in the middle of a backfill. It takes
+// every other session with it: scripts/stress.sh runs this one alone.
+func TestStressServerCrash(t *testing.T) {
+	container := os.Getenv("STRESS_CRASH_CONTAINER")
+	if container == "" {
+		t.Skip("STRESS_CRASH_CONTAINER not set")
+	}
+	pool := testdb.New(t, url18)
+	raw := people(t, "anon")
+	mustRun(t, pool, apply(raw, intp(1)))
+	insertPeople(t, pool, 50000)
+	job := apply(raw, nil)
+	crashed := false
+	job.OnEvent = func(e scalarsdb.Event) {
+		if e.Kind == scalarsdb.BackfillProgress && !crashed {
+			crashed = true
+			pid := count(t, pool, `SELECT pg_backend_pid()`)
+			if out, err := osexec.Command("docker", "exec", container, "kill", "-9", fmt.Sprint(pid)).CombinedOutput(); err != nil {
+				t.Errorf("%v: %s", err, out)
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	if _, err := run(t, pool, job); err == nil || !crashed {
+		t.Fatalf("want the crash to stop the run, got %v", err)
+	}
+	pool.Reset()
+	for i := 0; pool.Ping(context.Background()) != nil; i++ {
+		if i > 100 {
+			t.Fatal("the server did not come back")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	left := count(t, pool, `SELECT count(*) FROM app_person WHERE nick IS NULL`)
+	if left == 0 || left == 50000 {
+		t.Errorf("want the crash in mid-backfill, %d rows left", left)
+	}
+	if res := mustRun(t, pool, apply(raw, nil)); res.Current != 2 {
+		t.Fatalf("after the crash: %+v", res)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM app_person WHERE nick = 'anon'`); n != 50000 {
+		t.Errorf("%d of 50000 filled", n)
+	}
+	t.Logf("crashed with %d rows left", left)
+}
