@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-27)
 
 - Changed: `apply` and `rollback` do all their work on the connection that
   holds the lock. A run that loses it stops; before, it went on unprotected.
