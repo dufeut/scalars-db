@@ -28,7 +28,7 @@ ALTER TYPE "shop_order_status" SET SCHEMA "shop";
 ALTER TYPE "shop"."shop_order_status" RENAME TO "order_status";
 ALTER TABLE "shop"."order" ADD COLUMN "ship_to_street" scalars.string;
 ALTER TABLE "shop"."order" ADD COLUMN "ship_to_city" scalars.string;
-UPDATE "shop"."order" SET "ship_to_street" = ("ship_to" #>> '{street}')::scalars.string, "ship_to_city" = ("ship_to" #>> '{city}')::scalars.string;
+UPDATE "shop"."order" SET "ship_to_street" = ("ship_to" #>> '{street}'::text[])::scalars.string, "ship_to_city" = ("ship_to" #>> '{city}'::text[])::scalars.string;
 ALTER TABLE "shop"."order" ALTER COLUMN "ship_to_street" SET NOT NULL;
 ALTER TABLE "shop"."order" ALTER COLUMN "ship_to_city" SET NOT NULL;
 ALTER TABLE "shop"."order" DROP COLUMN "ship_to";

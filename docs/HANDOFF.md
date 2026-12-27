@@ -29,6 +29,9 @@ Integration tests need Postgres 16 and 18 (start Docker Desktop first):
 A test whose URL is unset is skipped. Each test makes its own database and
 drops it. CI runs the same against `postgres:16` and `postgres:18`.
 
+Fault injection and known issues: `docs/resilience/README.md`,
+`scripts/stress.sh`.
+
 ## End-to-end check with Studio
 
 Passed on 2026-12-10 (Studio v0.10.0, Postgres 16). To repeat it:
@@ -78,6 +81,14 @@ such as `01890a5d-ac96-774b-bcce-b302099a8057`.
 - A partial row records the fingerprint of its done segments. Changing the SQL
   or the split of a plan is safe, but revisions left partial by an older
   version must then be finished with it.
+- In every SQL string, write `pg_catalog.f(...)` with arguments of the exact
+  type (`'{a}'::text[]`, `$1::text`): `public` is on the search path, and
+  Postgres prefers a better fitting function or operator there. `public` has to
+  stay on it for the user's own triggers.
+- A batched statement returns one boolean per row: whether the row still lacks
+  the value. Without it a trigger that undoes the value loops for ever.
+- Anything that follows references or nested values in a models file needs a
+  bound: they multiply (`maxCopies`, `maxColumns`, `maxPlaces`).
 - The scalars schema version is embedded; installing never downgrades an
   installed newer one (`scalars_too_old`). `--skip-scalars` checks only that a
   `scalars` schema exists: `scalars.sql` has no version marker.

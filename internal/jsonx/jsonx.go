@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 
 	"github.com/cyberphone/json-canonicalization/go/src/webpki.org/jsoncanonicalizer"
 )
@@ -119,8 +121,35 @@ func cloneValue(v any) any {
 	return v
 }
 
-// Decode parses one JSON value, keeping key order. It rejects duplicate keys
-// and any data after the value.
+// Limits on a number as written. No double needs more, and code that turns
+// numbers into big integers must not be handed 1e1000000.
+const (
+	maxNumberLen = 100
+	maxExponent  = 400
+)
+
+func checkNumber(n string) error {
+	if len(n) > maxNumberLen {
+		return fmt.Errorf("jsonx: a number of %d characters; %d is the limit", len(n), maxNumberLen)
+	}
+	if i := strings.IndexAny(n, "eE"); i >= 0 {
+		if e, err := strconv.Atoi(n[i+1:]); err != nil || e < -maxExponent || e > maxExponent {
+			return fmt.Errorf("jsonx: the exponent of %s is out of range", n)
+		}
+	}
+	return nil
+}
+
+// checkText refuses U+0000, which Postgres cannot store in text or jsonb.
+func checkText(s string) error {
+	if strings.ContainsRune(s, 0) {
+		return fmt.Errorf("jsonx: the text %q contains a NUL character", s)
+	}
+	return nil
+}
+
+// Decode parses one JSON value, keeping key order. It rejects duplicate keys,
+// data after the value, text with a NUL and numbers of absurd size.
 func Decode(b []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()
@@ -144,7 +173,13 @@ func decodeValue(dec *json.Decoder) (any, error) {
 	}
 	d, ok := tok.(json.Delim)
 	if !ok {
-		return tok, nil // nil, bool, json.Number, string
+		switch x := tok.(type) { // or nil or bool
+		case json.Number:
+			err = checkNumber(string(x))
+		case string:
+			err = checkText(x)
+		}
+		return tok, err
 	}
 	switch d {
 	case '{':
@@ -155,6 +190,9 @@ func decodeValue(dec *json.Decoder) (any, error) {
 				return nil, err
 			}
 			k := kt.(string)
+			if err := checkText(k); err != nil {
+				return nil, err
+			}
 			if _, dup := o.m[k]; dup {
 				return nil, fmt.Errorf("jsonx: duplicate key %q", k)
 			}

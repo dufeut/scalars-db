@@ -22,6 +22,17 @@
 - Fixed: a partial revision resumes only if this version splits its work as the
   one that started it did (`partial_revision` otherwise). The history table
   gets a `plan` column for this on the next `apply` or `rollback`.
+- Changed: a bundle with a NUL in its text, absurdly large numbers, tables over
+  1600 columns or endless nesting is refused, quickly and before anything runs
+  (README, Limits). A few kB could keep `check` busy for minutes, and a NUL
+  failed in the middle of a run.
+- Fixed: making a column required no longer deadlocks with an app transaction
+  that reads the table and then writes to it. A deadlock is now reported as
+  `table_locked`.
+- Fixed: a backfill whose value a `BEFORE` trigger removes again stops with an
+  error instead of running for ever.
+- Security: a function or operator someone put in the `public` schema can no
+  longer take the place of a built-in one in the SQL a run sends.
 - Fixed: SIGTERM (`docker stop`) cancels the run cleanly, as Ctrl-C does.
 
 ## 0.1.0

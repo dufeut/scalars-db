@@ -2,6 +2,7 @@ package sqlplan_test
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -135,7 +136,7 @@ func TestBackfillSegments(t *testing.T) {
 	if !b.Batched || !reflect.DeepEqual(b.Args, []any{"x"}) {
 		t.Errorf("batch: %+v", b)
 	}
-	if b.SQL != `UPDATE "auth_user" SET "nick" = $1::scalars.string WHERE ctid IN (SELECT ctid FROM "auth_user" WHERE "nick" IS NULL LIMIT 5000)` {
+	if b.SQL != `UPDATE "auth_user" SET "nick" = $1::scalars.string WHERE ctid IN (SELECT ctid FROM "auth_user" WHERE "nick" IS NULL LIMIT 5000) RETURNING "nick" IS NULL` {
 		t.Errorf("batch SQL: %s", b.SQL)
 	}
 	var post []string
@@ -143,7 +144,7 @@ func TestBackfillSegments(t *testing.T) {
 		post = append(post, st.SQL)
 	}
 	want := []string{
-		`LOCK TABLE "auth_user" IN SHARE ROW EXCLUSIVE MODE`,
+		`LOCK TABLE "auth_user" IN ACCESS EXCLUSIVE MODE`,
 		`UPDATE "auth_user" SET "nick" = $1::scalars.string WHERE "nick" IS NULL`,
 		`ALTER TABLE "auth_user" ALTER COLUMN "nick" SET NOT NULL`,
 	}
@@ -187,7 +188,7 @@ func TestJsonbBackfill(t *testing.T) {
 		t.Fatalf("want one batched segment of two updates, got:\n%s", sqlplan.Text(segs))
 	}
 	st := segs[0].Statements[0]
-	want := `UPDATE "shop_order" SET "ship_to" = jsonb_set("ship_to", '{zip}', $1::jsonb) WHERE ctid IN (SELECT ctid FROM "shop_order" WHERE "ship_to" IS NOT NULL AND NOT ("ship_to" #> '{zip}') IS NOT NULL LIMIT 5000)`
+	want := `UPDATE "shop_order" SET "ship_to" = pg_catalog.jsonb_set("ship_to", '{zip}'::text[], $1::jsonb) WHERE ctid IN (SELECT ctid FROM "shop_order" WHERE "ship_to" IS NOT NULL AND NOT ("ship_to" #> '{zip}'::text[]) IS NOT NULL LIMIT 5000) RETURNING NOT ("ship_to" #> '{zip}'::text[]) IS NOT NULL`
 	if st.SQL != want || !reflect.DeepEqual(st.Args, []any{sqlplan.JSONArg(`"00000"`)}) {
 		t.Errorf("got %s %v\nwant %s", st.SQL, st.Args, want)
 	}
@@ -195,7 +196,7 @@ func TestJsonbBackfill(t *testing.T) {
 	if text := sqlplan.Text(segs); !strings.Contains(text, "-- $1 = \"00000\"\n") {
 		t.Errorf("args shown wrong:\n%s", text)
 	}
-	if !strings.Contains(segs[0].Statements[1].SQL, `SET "bill_to" = jsonb_set("bill_to", '{zip}'`) {
+	if !strings.Contains(segs[0].Statements[1].SQL, `SET "bill_to" = pg_catalog.jsonb_set("bill_to", '{zip}'::text[]`) {
 		t.Errorf("second embedding: %s", segs[0].Statements[1].SQL)
 	}
 }
@@ -212,7 +213,7 @@ func TestStoreJsonbToColumns(t *testing.T) {
 	inOrder(t, sql,
 		`ALTER TABLE "shop_order" ADD COLUMN "ship_to_street" scalars.string;`,
 		`ALTER TABLE "shop_order" ADD COLUMN "ship_to_city" scalars.string;`,
-		`UPDATE "shop_order" SET "ship_to_street" = ("ship_to" #>> '{street}')::scalars.string, "ship_to_city" = ("ship_to" #>> '{city}')::scalars.string;`,
+		`UPDATE "shop_order" SET "ship_to_street" = ("ship_to" #>> '{street}'::text[])::scalars.string, "ship_to_city" = ("ship_to" #>> '{city}'::text[])::scalars.string;`,
 		`ALTER TABLE "shop_order" ALTER COLUMN "ship_to_street" SET NOT NULL;`,
 		`ALTER TABLE "shop_order" DROP COLUMN "ship_to";`)
 
@@ -221,7 +222,7 @@ func TestStoreJsonbToColumns(t *testing.T) {
 	sql = sqlplan.Text(plan(t, startCols, back))
 	inOrder(t, sql,
 		`ALTER TABLE "shop_order" ADD COLUMN "ship_to" jsonb CONSTRAINT "shop_order_ship_to_check" CHECK (jsonb_typeof("ship_to") = 'object');`,
-		`UPDATE "shop_order" SET "ship_to" = jsonb_strip_nulls(jsonb_build_object('street', "ship_to_street", 'city', "ship_to_city"));`,
+		`UPDATE "shop_order" SET "ship_to" = pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object('street', "ship_to_street", 'city', "ship_to_city"));`,
 		`ALTER TABLE "shop_order" ALTER COLUMN "ship_to" SET NOT NULL;`,
 		`ALTER TABLE "shop_order" DROP COLUMN "ship_to_street";`,
 		`ALTER TABLE "shop_order" DROP COLUMN "ship_to_city";`)
@@ -230,13 +231,13 @@ func TestStoreJsonbToColumns(t *testing.T) {
 func TestListJsonbToArray(t *testing.T) {
 	start := `{"shop": {"order": {"tags": {"type": "list", "items": "string"}}}}`
 	sql := sqlplan.Text(plan(t, start, `[{"kind": "set_db", "target": {"level": "field", "domain": "shop", "model": "order", "field": "tags"}, "key": "store", "to": "array"}]`))
-	want := `ALTER TABLE "shop_order" ALTER COLUMN "tags" TYPE scalars.string[] USING ARRAY(SELECT jsonb_array_elements_text("tags"))::scalars.string[];`
+	want := `ALTER TABLE "shop_order" ALTER COLUMN "tags" TYPE scalars.string[] USING ARRAY(SELECT pg_catalog.jsonb_array_elements_text("tags"))::scalars.string[];`
 	if sql != want {
 		t.Errorf("got  %s\nwant %s", sql, want)
 	}
 	startArr := `{"shop": {"order": {"tags": {"type": "list", "items": "string", "$db": {"store": "array"}}}}}`
 	sql = sqlplan.Text(plan(t, startArr, `[{"kind": "set_db", "target": {"level": "field", "domain": "shop", "model": "order", "field": "tags"}, "key": "store", "from": "array"}]`))
-	if want := `ALTER TABLE "shop_order" ALTER COLUMN "tags" TYPE jsonb USING to_jsonb("tags");`; sql != want {
+	if want := `ALTER TABLE "shop_order" ALTER COLUMN "tags" TYPE jsonb USING pg_catalog.to_jsonb("tags");`; sql != want {
 		t.Errorf("got  %s\nwant %s", sql, want)
 	}
 }
@@ -334,12 +335,12 @@ func TestRenameDomainKeepsTablesAndEnums(t *testing.T) {
 func TestRenameFieldInEmbeddedJsonb(t *testing.T) {
 	start := `{"shop": {"geo": {"$value": true, "lat": "string"}, "address": {"$value": true, "city": "string", "geo": "geo"}, "order": {"ship_to": "address", "stops": {"type": "list", "items": "address"}}}}`
 	sql := sqlplan.Text(plan(t, start, `[{"kind": "rename_field", "domain": "shop", "model": "address", "from": "city", "to": "town", "rewrites": []}]`))
-	want := `UPDATE "shop_order" SET "ship_to" = ("ship_to" - 'city') || jsonb_build_object('town', "ship_to" -> 'city') WHERE "ship_to" ? 'city';`
+	want := `UPDATE "shop_order" SET "ship_to" = ("ship_to" - 'city') || pg_catalog.jsonb_build_object('town', "ship_to" -> 'city') WHERE "ship_to" ? 'city';`
 	if sql != want {
 		t.Errorf("top level:\ngot  %s\nwant %s", sql, want)
 	}
 	sql = sqlplan.Text(plan(t, start, `[{"kind": "rename_field", "domain": "shop", "model": "geo", "from": "lat", "to": "latitude", "rewrites": []}]`))
-	want = `UPDATE "shop_order" SET "ship_to" = jsonb_set("ship_to" #- '{geo,lat}', '{geo,latitude}', "ship_to" #> '{geo,lat}') WHERE "ship_to" #> '{geo,lat}' IS NOT NULL;`
+	want = `UPDATE "shop_order" SET "ship_to" = pg_catalog.jsonb_set("ship_to" #- '{geo,lat}'::text[], '{geo,latitude}'::text[], "ship_to" #> '{geo,lat}'::text[]) WHERE "ship_to" #> '{geo,lat}'::text[] IS NOT NULL;`
 	if sql != want {
 		t.Errorf("nested:\ngot  %s\nwant %s", sql, want)
 	}
@@ -426,4 +427,16 @@ func TestChainedRenamesInOneStep(t *testing.T) {
 func revisionBundle(t *testing.T, start, steps string) *bundle.Bundle {
 	t.Helper()
 	return &bundle.Bundle{Base: obj(t, start), Revisions: []*bundle.Revision{{Version: 1, Up: parseSteps(t, steps)}}}
+}
+
+// Value models that nest several times each multiply; stored as jsonb nothing
+// else limits them.
+func TestNestedPlacesLimited(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"shop": {"leaf": {"$value": true, "x": "string"}, "m0": {"$value": true, "a": "leaf", "b": "leaf"}`)
+	for i := 1; i < 30; i++ {
+		fmt.Fprintf(&b, `, "m%d": {"$value": true, "a": "m%d", "b": "m%d"}`, i, i-1, i-1)
+	}
+	b.WriteString(`, "order": {"v": "m29"}}}`)
+	planErr(t, b.String(), `[{"kind": "rename_field", "domain": "shop", "model": "leaf", "from": "x", "to": "y", "rewrites": []}]`, errs.UnsupportedChange)
 }

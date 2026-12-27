@@ -2,6 +2,7 @@ package physical_test
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -456,4 +457,24 @@ func TestReservedNameValueOnlyDomain(t *testing.T) {
 func TestSelfLinkNamedAfterModel(t *testing.T) {
 	buildErr(t, `{"auth": {"user": {"user": {"type": "link", "to": "user", "many": true}}}}`, errs.InvalidBundle, "user_id")
 	build(t, `{"auth": {"user": {"friends": {"type": "link", "to": "user", "many": true}}}}`)
+}
+
+// Two values per level, stored as columns: 2^depth of them. With fields the
+// columns multiply, with an empty leaf only the work does.
+func TestValueExpansionLimited(t *testing.T) {
+	nested := func(depth int, leaf string) string {
+		col := func(i int) string { return fmt.Sprintf(`{"type": "m%d", "$db": {"store": "columns"}}`, i) }
+		var b strings.Builder
+		b.WriteString(`{"app": {`)
+		for i := range depth {
+			fmt.Fprintf(&b, `"m%d": {"$value": true, "a": %s, "b": %s}, `, i, col(i+1), col(i+1))
+		}
+		fmt.Fprintf(&b, `"m%d": {"$value": true%s}, "e": {"v": %s}}}`, depth, leaf, col(0))
+		return b.String()
+	}
+	if n := len(table(t, build(t, nested(9, `, "x": "string"`)), "app:e").Columns); n != 513 {
+		t.Errorf("9 levels: %d columns", n)
+	}
+	buildErr(t, nested(40, `, "x": "string"`), errs.UnsupportedChange, "1600")
+	buildErr(t, nested(40, ""), errs.UnsupportedChange, "1600")
 }

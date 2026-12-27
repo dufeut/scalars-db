@@ -267,9 +267,9 @@ func using(bc, ac *physical.Column) string {
 	c := physical.Quote(ac.Name)
 	switch {
 	case bc.Type == "jsonb" && strings.HasSuffix(ac.Type, "[]"):
-		return "ARRAY(SELECT jsonb_array_elements_text(" + c + "))::" + ac.Type
+		return "ARRAY(SELECT pg_catalog.jsonb_array_elements_text(" + c + "))::" + ac.Type
 	case strings.HasSuffix(bc.Type, "[]") && ac.Type == "jsonb":
-		return "to_jsonb(" + c + ")"
+		return "pg_catalog.to_jsonb(" + c + ")"
 	case bc.Enum != "" || ac.Enum != "":
 		return c + "::text::" + ac.Type
 	}

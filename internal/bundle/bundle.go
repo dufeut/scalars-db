@@ -83,11 +83,12 @@ func Parse(b []byte) (*Bundle, error) {
 	if err != nil {
 		return nil, invalid("not valid JSON: %v", err)
 	}
-	if err := sch.Validate(inst); err != nil {
-		return nil, invalid("%v", err)
-	}
+	// Before Validate, which expands every number it checks: Decode bounds them.
 	v, err := jsonx.Decode(b)
 	if err != nil {
+		return nil, invalid("%v", err)
+	}
+	if err := sch.Validate(inst); err != nil {
 		return nil, invalid("%v", err)
 	}
 	top, ok := v.(*jsonx.Object)

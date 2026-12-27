@@ -174,13 +174,13 @@ func (d *differ) renameJSONKeys() {
 		}
 		t, c := tq(at), physical.Quote(at.Column(d.h.column(k.table, k.column)).Name)
 		if len(k.path) == 0 {
-			d.add("UPDATE %s SET %s = (%s - %s) || jsonb_build_object(%s, %s -> %s) WHERE %s ? %s",
+			d.add("UPDATE %s SET %s = (%s - %s) || pg_catalog.jsonb_build_object(%s, %s -> %s) WHERE %s ? %s",
 				t, c, c, lit(k.old), lit(k.new), c, lit(k.old), c, lit(k.old))
 			continue
 		}
 		from := pathLit(append(slices.Clone(k.path), k.old))
 		to := pathLit(append(slices.Clone(k.path), k.new))
-		d.add("UPDATE %s SET %s = jsonb_set(%s #- %s, %s, %s #> %s) WHERE %s #> %s IS NOT NULL",
+		d.add("UPDATE %s SET %s = pg_catalog.jsonb_set(%s #- %s, %s, %s #> %s) WHERE %s #> %s IS NOT NULL",
 			t, c, c, from, to, c, from, c, from)
 	}
 }

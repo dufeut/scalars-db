@@ -82,7 +82,11 @@ func hintFor(s models.Step, before, after *jsonx.Object, cat *catalog.Catalog) (
 			return k
 		}
 		prefixes := map[string][]string{}
-		for _, e := range embeddings(before, s.Domain, s.Model, cat) {
+		places, err := embeddings(before, s.Domain, s.Model, cat)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range places {
 			switch e.mode {
 			case embedColumns:
 				prefixes[e.table] = append(prefixes[e.table], e.prefix)
@@ -128,7 +132,11 @@ func (h *hint) backfill(s models.Step, after *jsonx.Object, cat *catalog.Catalog
 	if s.Backfill == nil {
 		return errs.New(errs.UnsupportedBackfill, "%s: a required field cannot be backfilled with null", place)
 	}
-	for _, e := range embeddings(after, s.Domain, s.Model, cat) {
+	places, err := embeddings(after, s.Domain, s.Model, cat)
+	if err != nil {
+		return err
+	}
+	for _, e := range places {
 		switch e.mode {
 		case embedColumns:
 			h.cols = append(h.cols, colTarget{table: e.table, key: e.prefix + s.Name, value: s.Backfill})
@@ -248,8 +256,9 @@ func modelOf(f *jsonx.Object, d, m string) *jsonx.Object {
 
 // embeddings lists where the fields of model d:m land in the tables of f: the
 // model's own table when it is an entity, and every embedding of it as a
-// value, followed through nested values, in file order.
-func embeddings(f *jsonx.Object, d, m string, cat *catalog.Catalog) []embedding {
+// value, followed through nested values, in file order. It refuses more than
+// maxPlaces: value models that nest several times each multiply.
+func embeddings(f *jsonx.Object, d, m string, cat *catalog.Catalog) ([]embedding, error) {
 	w := &walker{f: f, cat: cat, target: d + ":" + m}
 	for _, dk := range f.Keys() {
 		if strings.HasPrefix(dk, "$") {
@@ -272,13 +281,20 @@ func embeddings(f *jsonx.Object, d, m string, cat *catalog.Catalog) []embedding 
 			w.walk(dk, model, embedding{mode: embedColumns, table: key}, []string{key})
 		}
 	}
-	return w.out
+	if w.places > maxPlaces {
+		return nil, errs.New(errs.UnsupportedChange, "%s:%s: value models are nested in more than %d places", d, m, maxPlaces)
+	}
+	return w.out, nil
 }
+
+// maxPlaces bounds the walk through nested values.
+const maxPlaces = 100_000
 
 type walker struct {
 	f      *jsonx.Object
 	cat    *catalog.Catalog
 	target string
+	places int
 	out    []embedding
 }
 
@@ -311,6 +327,9 @@ func (w *walker) walk(d string, model *jsonx.Object, at embedding, chain []strin
 		vmodel := modelOf(w.f, vd, vm)
 		if vmodel == nil || slices.Contains(chain, key) {
 			continue
+		}
+		if w.places++; w.places > maxPlaces {
+			return
 		}
 		if key == w.target {
 			w.out = append(w.out, next)

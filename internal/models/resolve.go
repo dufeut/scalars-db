@@ -80,7 +80,12 @@ func getModel(f *jsonx.Object, domain, model string) *jsonx.Object {
 	return m
 }
 
-// Resolve says what a field really is, following copies ("domain:model.field").
+// maxCopies is how many copies are followed: each field walks its whole chain,
+// so long chains cost their length squared. A longer one is Unknown.
+const maxCopies = 100
+
+// Resolve says what a field really is, following copies ("domain:model.field"),
+// at most maxCopies of them.
 func Resolve(f *jsonx.Object, domain string, def any, cat *catalog.Catalog) Resolved {
 	return resolve(f, domain, def, cat, map[string]bool{}, "")
 }
@@ -130,14 +135,11 @@ func resolve(f *jsonx.Object, domain string, def any, cat *catalog.Catalog, seen
 	}
 	key := d + ":" + r.model + "." + r.field
 	src, found := model.Get(r.field)
-	if seen[key] || !found || isMeta(r.field) {
+	if seen[key] || len(seen) == maxCopies || !found || isMeta(r.field) {
 		return Resolved{}
 	}
-	next := map[string]bool{key: true}
-	for k := range seen {
-		next[k] = true
-	}
-	return resolve(f, d, src, cat, next, key)
+	seen[key] = true
+	return resolve(f, d, src, cat, seen, key)
 }
 
 // IsNullable reports the field's own `nullable` when set, otherwise that of
@@ -165,16 +167,13 @@ func nullable(f *jsonx.Object, domain string, def any, cat *catalog.Catalog, see
 	d := r.in(domain)
 	key := d + ":" + r.model + "." + r.field
 	model := getModel(f, d, r.model)
-	if model == nil || seen[key] || isMeta(r.field) {
+	if model == nil || seen[key] || len(seen) == maxCopies || isMeta(r.field) {
 		return false
 	}
 	src, found := model.Get(r.field)
 	if !found {
 		return false
 	}
-	next := map[string]bool{key: true}
-	for k := range seen {
-		next[k] = true
-	}
-	return nullable(f, d, src, cat, next)
+	seen[key] = true
+	return nullable(f, d, src, cat, seen)
 }

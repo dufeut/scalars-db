@@ -1,7 +1,7 @@
 ALTER TABLE "shop"."order" DROP CONSTRAINT "order_customer_id_fkey";
 ALTER TABLE "shop"."order" ADD CONSTRAINT "order_customer_id_fkey" FOREIGN KEY ("customer_id") REFERENCES "auth"."user" ("id") ON DELETE NO ACTION;
 ALTER TABLE "shop"."order" ADD COLUMN "ship_to" jsonb CONSTRAINT "order_ship_to_check" CHECK (jsonb_typeof("ship_to") = 'object');
-UPDATE "shop"."order" SET "ship_to" = jsonb_strip_nulls(jsonb_build_object('street', "ship_to_street", 'city', "ship_to_city"));
+UPDATE "shop"."order" SET "ship_to" = pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object('street', "ship_to_street", 'city', "ship_to_city"));
 ALTER TABLE "shop"."order" ALTER COLUMN "ship_to" SET NOT NULL;
 ALTER TABLE "shop"."order" DROP COLUMN "ship_to_street";
 ALTER TABLE "shop"."order" DROP COLUMN "ship_to_city";

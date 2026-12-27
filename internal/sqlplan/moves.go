@@ -76,7 +76,7 @@ func moveInto(bt, at *physical.Table, ac *physical.Column) string {
 	if len(leaves) == 0 {
 		return ""
 	}
-	expr := "jsonb_strip_nulls(" + buildObject(leaves, len(ac.Key)+1) + ")"
+	expr := "pg_catalog.jsonb_strip_nulls(" + buildObject(leaves, len(ac.Key)+1) + ")"
 	if !ac.NotNull {
 		expr = "NULLIF(" + expr + ", '{}'::jsonb)"
 	}
@@ -113,7 +113,7 @@ func fromJSON(col string, path []string, typ string) string {
 	case typ == "jsonb":
 		return "(" + col + " #> " + p + ")"
 	case strings.HasSuffix(typ, "[]"):
-		return "ARRAY(SELECT jsonb_array_elements_text(" + col + " #> " + p + "))::" + typ
+		return "ARRAY(SELECT pg_catalog.jsonb_array_elements_text(" + col + " #> " + p + "))::" + typ
 	}
 	return "(" + col + " #>> " + p + ")::" + typ
 }
@@ -137,7 +137,7 @@ func buildObject(leaves []*physical.Column, cut int) string {
 		args = append(args, lit(head), buildObject(leaves[i:j], cut+len(head)+1))
 		i = j
 	}
-	return "jsonb_build_object(" + strings.Join(args, ", ") + ")"
+	return "pg_catalog.jsonb_build_object(" + strings.Join(args, ", ") + ")"
 }
 
 // linksToJoinTables copies a link column into the join table that replaces
@@ -161,7 +161,10 @@ func (d *differ) linksToJoinTables() {
 
 var plainKey = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
-// pathLit is a text[] literal for a jsonb path, as a SQL string literal.
+// pathLit is a jsonb path as a SQL text[]. The cast matters, as does the
+// pg_catalog before the functions: with an untyped literal, or an argument
+// that is not of the exact type, Postgres prefers a better fitting function or
+// operator someone put in public, and runs it with this role's rights.
 func pathLit(path []string) string {
 	parts := make([]string, len(path))
 	for i, p := range path {
@@ -171,5 +174,5 @@ func pathLit(path []string) string {
 			parts[i] = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(p) + `"`
 		}
 	}
-	return lit("{" + strings.Join(parts, ",") + "}")
+	return lit("{"+strings.Join(parts, ",")+"}") + "::text[]"
 }

@@ -87,8 +87,7 @@ type runner struct {
 
 // database is what a run needs of a *pgxpool.Pool or *pgxpool.Conn.
 type database interface {
-	history.Querier
-	execer
+	querier
 	Begin(ctx context.Context) (pgx.Tx, error)
 }
 
@@ -239,7 +238,7 @@ func (r *runner) planUnits(units []*unit, down bool) error {
 		if u.done > len(p.Segments) {
 			return coded(errs.PartialRevision, u.version, "the history says revision %d has %d segments done, but its plan has %d", u.version, u.done, len(p.Segments))
 		}
-		// v0.1.0 recorded no fingerprint; its plans are the same as today's.
+		// v0.1.0 recorded no fingerprint; it splits a revision as today.
 		if u.partial && u.ran != "" && u.ran != p.Fingerprint(u.done) {
 			return coded(errs.PartialRevision, u.version, "revision %d was started by another version of scalars-db, which splits its work differently; finish it with that version", u.version)
 		}
@@ -297,7 +296,7 @@ func serverRefusal(have, need, at int) error {
 func (r *runner) prepare(ctx context.Context, st *history.State) error {
 	if r.job.SkipScalars {
 		var ok bool
-		if err := r.db.QueryRow(ctx, `SELECT to_regnamespace('scalars') IS NOT NULL`).Scan(&ok); err != nil {
+		if err := r.db.QueryRow(ctx, `SELECT pg_catalog.to_regnamespace('scalars') IS NOT NULL`).Scan(&ok); err != nil {
 			return fmt.Errorf("scalarsdb: look for the scalars schema: %w", err)
 		}
 		if !ok {
@@ -359,29 +358,36 @@ func (r *runner) inTx(ctx context.Context, f func(pgx.Tx) error) error {
 	return tx.Commit(ctx)
 }
 
-type execer interface {
+type querier interface {
+	history.Querier
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
 // statement runs st once, or, when it is batched, until it changes no rows,
 // emitting BackfillProgress after each batch that changed rows.
-func (r *runner) statement(ctx context.Context, e execer, u *unit, st sqlplan.Statement) error {
+func (r *runner) statement(ctx context.Context, e querier, u *unit, st sqlplan.Statement) error {
 	var total int64
 	for {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("revision %d: %w", u.version, err)
 		}
 		r.log.Debug("sql", "version", u.version, "sql", st.SQL)
-		tag, err := e.Exec(ctx, st.SQL, bindArgs(st.Args)...)
+		if !st.Batched {
+			if _, err := e.Exec(ctx, st.SQL, bindArgs(st.Args)...); err != nil {
+				return stmtErr(ctx, u.version, st, err)
+			}
+			return nil
+		}
+		n, undone, err := batch(ctx, e, st)
 		if err != nil {
 			return stmtErr(ctx, u.version, st, err)
 		}
-		if !st.Batched {
-			return nil
-		}
-		n := tag.RowsAffected()
 		if n == 0 {
 			return nil
+		}
+		if undone > 0 {
+			// The next batch would pick the same rows, for ever.
+			return coded(errs.SQLFailed, u.version, "revision %d: the backfill does not stay: %d of %d rows lack the value right after it was written, so a trigger on the table must remove it; change or disable the trigger, then run again to resume; statement: %s", u.version, undone, n, st.SQL)
 		}
 		total += n
 		r.emit(Event{Kind: BackfillProgress, Version: u.version, Revision: u.revision, Rows: total})
@@ -431,6 +437,24 @@ func (r *runner) probe(ctx context.Context, u *unit) error {
 	return nil
 }
 
+// batch runs one batch and counts the rows it changed, and those of them that
+// still lack the value.
+func batch(ctx context.Context, e querier, st sqlplan.Statement) (n, undone int64, err error) {
+	rows, err := e.Query(ctx, st.SQL, bindArgs(st.Args)...)
+	if err != nil {
+		return 0, 0, err
+	}
+	var missing bool
+	_, err = pgx.ForEachRow(rows, []any{&missing}, func() error {
+		n++
+		if missing {
+			undone++
+		}
+		return nil
+	})
+	return n, undone, err
+}
+
 // bindArgs maps plan arguments to what pgx binds: the SQL casts each one
 // ($1::<type>), so a JSON number and JSON text go as their text.
 func bindArgs(args []any) []any {
@@ -468,10 +492,11 @@ func stmtErr(ctx context.Context, version int, st sqlplan.Statement, err error) 
 }
 
 // failCode is table_locked when err is Postgres's lock_timeout
-// (lock_not_available), else sql_failed.
+// (lock_not_available) or a deadlock, both cured by running again, else
+// sql_failed.
 func failCode(err error) errs.Code {
 	var pg *pgconn.PgError
-	if errors.As(err, &pg) && pg.Code == "55P03" {
+	if errors.As(err, &pg) && (pg.Code == "55P03" || pg.Code == "40P01") {
 		return errs.TableLocked
 	}
 	return errs.SQLFailed

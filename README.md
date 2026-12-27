@@ -42,8 +42,8 @@ Flags:
 integer, `destructive` is true when running the revision in that direction
 needs `--confirm-destroy`, and `revisions` is `[]`, never `null`, when empty.
 
-A backfill fills a required column in batches, then, under a lock that
-blocks writers, fills rows written since and sets the column NOT NULL. A
+A backfill fills a required column in batches, then, with the
+table locked, fills rows written since and sets the column NOT NULL. A
 backfill on a many link, or inside a list, is refused (`unsupported_backfill`).
 So is a value the column cannot take (wrong type, failed check, a link to a
 missing row, one value for several rows of a unique column), before its
@@ -90,7 +90,8 @@ second line when the error belongs to a revision. Codes: `invalid_bundle`,
 `enum_value_removed`, `unsupported_server`, `lock_timeout`,
 `table_locked`, `sql_failed`.
 
-`table_locked` means the app or another session was using the table. The wait
+`table_locked` means the app or another session was using the table, or that
+Postgres ended a deadlock with it by cancelling the run's statement. The wait
 is short because the app's own queries queue behind a waiting schema change.
 The transaction it was in is rolled back; run the command again.
 
@@ -136,6 +137,13 @@ if errors.As(err, &se) { log.Println(se.Code, se.Version, se.Message) }
 ```
 
 The core never prints, exits, parses flags or reads the environment.
+
+## Limits
+
+A bundle is refused when a table needs more than 1600 columns (Postgres's
+limit), a field copies through more than 100 others, value models nest in more
+than 100,000 places, a number has more than 100 characters or an exponent past
+400, or any text contains a NUL character, which Postgres cannot store.
 
 ## Bundle format
 

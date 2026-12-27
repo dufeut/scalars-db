@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS scalars_db.revisions (
   version integer PRIMARY KEY, revision text NOT NULL, name text NOT NULL,
   checksum text NOT NULL, segments_done integer NOT NULL,
   partial boolean NOT NULL, baseline boolean NOT NULL DEFAULT false,
-  applied_at timestamptz NOT NULL DEFAULT now(), duration_ms bigint NOT NULL DEFAULT 0,
+  applied_at timestamptz NOT NULL DEFAULT pg_catalog.now(), duration_ms bigint NOT NULL DEFAULT 0,
   plan text);
 ALTER TABLE scalars_db.revisions ADD COLUMN IF NOT EXISTS plan text;
 `
@@ -67,8 +67,8 @@ func Ensure(ctx context.Context, e execer) error {
 // Exists reports whether the history tables exist.
 func Exists(ctx context.Context, q Querier) (bool, error) {
 	var ok bool
-	err := q.QueryRow(ctx, `SELECT to_regclass('scalars_db.project') IS NOT NULL
-		AND to_regclass('scalars_db.revisions') IS NOT NULL`).Scan(&ok)
+	err := q.QueryRow(ctx, `SELECT pg_catalog.to_regclass('scalars_db.project') IS NOT NULL
+		AND pg_catalog.to_regclass('scalars_db.revisions') IS NOT NULL`).Scan(&ok)
 	return ok, wrap("look for the history tables", err)
 }
 
@@ -133,7 +133,7 @@ func Upsert(ctx context.Context, tx pgx.Tx, a Applied, d time.Duration) error {
 		ON CONFLICT (version) DO UPDATE SET revision = EXCLUDED.revision, name = EXCLUDED.name,
 		  checksum = EXCLUDED.checksum, segments_done = EXCLUDED.segments_done,
 		  partial = EXCLUDED.partial, baseline = EXCLUDED.baseline,
-		  applied_at = now(), duration_ms = EXCLUDED.duration_ms, plan = EXCLUDED.plan`,
+		  applied_at = pg_catalog.now(), duration_ms = EXCLUDED.duration_ms, plan = EXCLUDED.plan`,
 		a.Version, a.Revision, a.Name, a.Checksum, a.SegmentsDone, a.Partial, a.Baseline, d.Milliseconds(), a.Plan)
 }
 

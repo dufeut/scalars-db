@@ -67,7 +67,6 @@ func within(t *testing.T, raw []byte, limit time.Duration) {
 // SDB-R01: every integer in a bundle goes through big.Rat, where 9 bytes
 // ("1e1000000") cost about 25 ms.
 func TestStressHugeExponents(t *testing.T) {
-	chaos.Known(t, "SDB-R01")
 	zero := strings.Repeat("0", 64)
 	path := strings.TrimSuffix(strings.Repeat("1e1000000,", 200), ",")
 	step := `{"kind":"rename_domain","from":"a","to":"b","rewrites":[{"at":{"domain":"a","model":"m","field":"f","path":[` + path + `]},"from":"x","to":"y"}]}`
@@ -80,7 +79,6 @@ func TestStressHugeExponents(t *testing.T) {
 // SDB-R02: value models stored as columns multiply: 18 levels of two fields
 // each are 262144 columns from a 7 kB bundle.
 func TestStressValueModelExpansion(t *testing.T) {
-	chaos.Known(t, "SDB-R02")
 	within(t, domainBundle(t, nestedValues(18)), time.Second)
 }
 
@@ -99,7 +97,6 @@ func nestedValues(depth int) string {
 
 // SDB-R03: a chain of n fields that each copy the next costs n^3.
 func TestStressCopyChain(t *testing.T) {
-	chaos.Known(t, "SDB-R03")
 	var f []string
 	for i := 0; i < 400; i++ {
 		f = append(f, fmt.Sprintf(`"f%d":"e.f%d"`, i, i+1))
@@ -308,4 +305,13 @@ func FuzzCheck(f *testing.F) {
 			t.Fatalf("uncoded error: %v", err)
 		}
 	})
+}
+
+// SDB-R10: Postgres cannot store a NUL, so Check must refuse it.
+func TestStressNulPassesCheck(t *testing.T) {
+	raw := domainBundle(t, `{"e":{"k":{"type":"enum","values":["ok","ab"]}}}`)
+	raw = []byte(strings.ReplaceAll(string(raw), `"ab"`, `"a\u0000b"`))
+	if err := checkBundle(raw); codeOf(err) != scalarsdb.InvalidBundle || !strings.Contains(err.Error(), "NUL") {
+		t.Errorf("want invalid_bundle naming the NUL, got %v", err)
+	}
 }

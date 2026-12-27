@@ -13,6 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// Function calls here are written pg_catalog.f with arguments of the exact
+// type: otherwise a better fitting f in the public schema would run instead,
+// with this role's rights.
+
 const lockPoll = 250 * time.Millisecond
 
 // lockKey is the advisory lock's key. It is fixed, so the lock is
@@ -38,7 +42,7 @@ func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (*pgxp
 	deadline := time.Now().Add(timeout)
 	for {
 		var got bool
-		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, key).Scan(&got); err != nil {
+		if err := conn.QueryRow(ctx, `SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended($1::text, 0::bigint))`, key).Scan(&got); err != nil {
 			conn.Release()
 			// Cancelled while asking: say so as the wait does, not as
 			// pgx's wrapped error.
@@ -71,7 +75,7 @@ func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (*pgxp
 			// Unlock on a fresh context so release works after cancellation.
 			uctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if _, err := conn.Exec(uctx, `SELECT pg_advisory_unlock(hashtextextended($1, 0))`, key); err != nil {
+			if _, err := conn.Exec(uctx, `SELECT pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended($1::text, 0::bigint))`, key); err != nil {
 				// A broken connection drops session locks when closed.
 				_ = conn.Conn().Close(context.Background())
 			}
@@ -87,9 +91,9 @@ func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (*pgxp
 // connection's own settings back; call it before releasing conn.
 func Configure(ctx context.Context, conn *pgxpool.Conn, d time.Duration) (restore func(), err error) {
 	// The names this server has: transaction_timeout is new in Postgres 17.
-	const read = `SELECT name, current_setting(name) FROM unnest($1::text[]) name
-		WHERE current_setting(name, true) IS NOT NULL`
-	const set = `SELECT set_config(name, value, false) FROM unnest($1::text[], $2::text[]) s(name, value)`
+	const read = `SELECT name, pg_catalog.current_setting(name) FROM pg_catalog.unnest($1::text[]) name
+		WHERE pg_catalog.current_setting(name, true) IS NOT NULL`
+	const set = `SELECT pg_catalog.set_config(name, value, false) FROM unnest($1::text[], $2::text[]) s(name, value)`
 	want := map[string]string{
 		// Postgres reads 0 as no limit, so round a shorter wait up.
 		"lock_timeout":        fmt.Sprintf("%dms", max(d.Milliseconds(), 1)),

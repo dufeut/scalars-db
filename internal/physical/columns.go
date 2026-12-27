@@ -99,6 +99,10 @@ func (tb *tableBuilder) value(place string, def any, r models.Resolved, key, nam
 		return nil
 	case "columns":
 		vkey := r.Domain + ":" + r.Model
+		tb.expanded++
+		if err := tb.checkSize(); err != nil {
+			return err
+		}
 		if slices.Contains(values, vkey) {
 			return invalid(place, "value model %s contains itself as columns", vkey)
 		}

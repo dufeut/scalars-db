@@ -2,6 +2,7 @@ package models
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -490,5 +491,31 @@ func TestModelHelpers(t *testing.T) {
 	}
 	if got := strings.Join(Fields(m), ","); got != "a,b" {
 		t.Fatalf("Fields = %s", got)
+	}
+}
+
+func TestCopyChains(t *testing.T) {
+	chain := func(n int) *jsonx.Object {
+		var b strings.Builder
+		b.WriteString(`{"app": {"e": {`)
+		for i := range n {
+			fmt.Fprintf(&b, `"f%d": "e.f%d", `, i, i+1)
+		}
+		fmt.Fprintf(&b, `"f%d": {"type": "string", "nullable": true}}}}`, n)
+		return obj(t, b.String())
+	}
+	cat := catalog.Default()
+	for n, want := range map[int]Kind{2: Plain, maxCopies - 1: Plain, maxCopies + 1: Unknown} {
+		f := chain(n)
+		if got := Resolve(f, "app", "e.f0", cat).Kind; got != want {
+			t.Errorf("%d copies: kind %v, want %v", n, got, want)
+		}
+		if got := IsNullable(f, "app", "e.f0", cat); got != (want == Plain) {
+			t.Errorf("%d copies: nullable %v", n, got)
+		}
+	}
+	loop := obj(t, `{"app": {"e": {"a": "e.b", "b": "e.a"}}}`)
+	if got := Resolve(loop, "app", "e.a", cat).Kind; got != Unknown {
+		t.Errorf("loop: kind %v", got)
 	}
 }

@@ -3,6 +3,7 @@ package jsonx
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -134,5 +135,17 @@ func TestCanonicalScalars(t *testing.T) {
 	}
 	if !Equal("a", "a") || Equal("a", "b") {
 		t.Error("Equal on scalars is wrong")
+	}
+}
+
+func TestDecodeBounds(t *testing.T) {
+	for _, s := range []string{`[1e1000000]`, `[1e-1000000]`, `[1E+401]`, `[1e99999999999999999999]`, "[" + strings.Repeat("9", 101) + "]",
+		`["a\u0000b"]`, `{"a\u0000b":1}`, `{"a":["\u0000"]}`} {
+		if _, err := Decode([]byte(s)); err == nil {
+			t.Errorf("want an error for %.40s", s)
+		}
+	}
+	for _, s := range []string{`[1e400,1E-400,1.7976931348623157e308,` + strings.Repeat("9", 100) + `]`, `["\\u0000"]`} {
+		mustDecode(t, s)
 	}
 }

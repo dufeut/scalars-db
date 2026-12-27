@@ -216,6 +216,7 @@ type tableBuilder struct {
 	t             *Table
 	domain, model string
 	joins         []*Table
+	expanded      int // value fields stored as columns, nested ones included
 }
 
 // fields adds the columns of the fields of model (domain d), under the key
@@ -244,10 +245,26 @@ func (tb *tableBuilder) fields(d, m string, model *jsonx.Object, keyPre, namePre
 		if err != nil {
 			return err
 		}
+		if err := tb.checkSize(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
+// maxColumns is Postgres's limit on the columns of a table.
+const maxColumns = 1600
+
 func (tb *tableBuilder) add(c *Column) { tb.t.Columns = append(tb.t.Columns, c) }
+
+// checkSize refuses a table past maxColumns while it is being built: value
+// models stored as columns multiply at each level of nesting. Values are
+// counted too, as they can multiply without giving a column.
+func (tb *tableBuilder) checkSize() error {
+	if len(tb.t.Columns) > maxColumns || tb.expanded > maxColumns {
+		return errs.New(errs.UnsupportedChange, "%s: its value fields stored as columns give more than %d columns, Postgres's limit", tb.t.Key, maxColumns)
+	}
+	return nil
+}
 
 // target checks a link's target is an entity and returns its table key.

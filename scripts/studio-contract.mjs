@@ -56,7 +56,7 @@ try {
     "a long message": { message: "x".repeat(100_000) },
     "lone surrogate in the message": { message: "cut \ud83d", issue: "GUI-R01" },
     "lone surrogate in a value": { values: ["ok", "\udc00"], issue: "GUI-R01" },
-    "NUL in a value": { values: ["ok", "a\u0000b"], refuse: true, issue: "SDB-R10" },
+    "NUL in a value": { values: ["ok", "a\u0000b"], refuse: true },
   }
   for (const [name, c] of Object.entries(cases)) {
     if (c.issue && !known) { console.log(`skip ${name}: known issue ${c.issue}`); continue }

@@ -25,7 +25,8 @@ const BatchSize = 5000
 const uuidv7Server = 180000
 
 // Statement is one SQL statement. A batched statement is one batch: the runner
-// repeats it until it changes no rows. Args are bound as $1, $2, ...
+// repeats it until it changes no rows. It returns one boolean per row it
+// changed: whether the row still lacks the value (a trigger undid it). Args are bound as $1, $2, ...
 type Statement struct {
 	SQL     string
 	Args    []any
