@@ -69,6 +69,15 @@ such as `01890a5d-ac96-774b-bcce-b302099a8057`.
 - That connection has a `lock_timeout` (`Job.TableLockTimeout`, 5 s by
   default) for the run, restored before it goes back to the pool. It bounds
   the wait for a lock, not how long a statement then holds it.
+- The same connection has `statement_timeout` and `transaction_timeout` off:
+  add any new setting a run needs to `history.Configure`, which restores it.
+- A backfill's batches run after earlier statements are committed, so a value
+  that fails there leaves the revision partial for good. Every fill of a column
+  therefore has a `Probe` (`sqlplan/probe.go`), run before the first segment. A
+  new way for a column to refuse a value needs a condition there.
+- A partial row records the fingerprint of its done segments. Changing the SQL
+  or the split of a plan is safe, but revisions left partial by an older
+  version must then be finished with it.
 - The scalars schema version is embedded; installing never downgrades an
   installed newer one (`scalars_too_old`). `--skip-scalars` checks only that a
   `scalars` schema exists: `scalars.sql` has no version marker.

@@ -28,6 +28,7 @@ type Applied struct {
 	Revision     string
 	Name         string
 	Checksum     string
+	Plan         string // fingerprint of the segments done; "" from v0.1.0
 	Partial      bool
 	Baseline     bool
 	AppliedAt    time.Time
@@ -40,6 +41,7 @@ type State struct {
 	ProjectName    string
 	ScalarsVersion string
 	Applied        []Applied // ordered by version
+	Outdated       bool      // the tables lack a column Ensure adds
 }
 
 const ensureSQL = `
@@ -51,11 +53,13 @@ CREATE TABLE IF NOT EXISTS scalars_db.revisions (
   version integer PRIMARY KEY, revision text NOT NULL, name text NOT NULL,
   checksum text NOT NULL, segments_done integer NOT NULL,
   partial boolean NOT NULL, baseline boolean NOT NULL DEFAULT false,
-  applied_at timestamptz NOT NULL DEFAULT now(), duration_ms bigint NOT NULL DEFAULT 0);
+  applied_at timestamptz NOT NULL DEFAULT now(), duration_ms bigint NOT NULL DEFAULT 0,
+  plan text);
+ALTER TABLE scalars_db.revisions ADD COLUMN IF NOT EXISTS plan text;
 `
 
-// Ensure creates the scalars_db schema and tables if missing; e is a pool or
-// a transaction.
+// Ensure creates the scalars_db schema and tables if missing, and adds the
+// columns tables from an older version lack; e is a pool or a transaction.
 func Ensure(ctx context.Context, e execer) error {
 	return wrap("create the history tables", exec(ctx, e, ensureSQL))
 }
@@ -68,7 +72,8 @@ func Exists(ctx context.Context, q Querier) (bool, error) {
 	return ok, wrap("look for the history tables", err)
 }
 
-// Load reads the project row and every applied revision.
+// Load reads the project row and every applied revision, also from tables an
+// older version made (Outdated).
 func Load(ctx context.Context, q Querier) (*State, error) {
 	st := &State{}
 	var sv *string
@@ -79,7 +84,15 @@ func Load(ctx context.Context, q Querier) (*State, error) {
 	if sv != nil {
 		st.ScalarsVersion = *sv
 	}
-	rows, err := q.Query(ctx, `SELECT version, segments_done, revision, name, checksum, partial, baseline, applied_at, duration_ms
+	if err := q.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM pg_attribute
+		WHERE attrelid = 'scalars_db.revisions'::regclass AND attname = 'plan' AND NOT attisdropped)`).Scan(&st.Outdated); err != nil {
+		return nil, wrap("read the history's columns", err)
+	}
+	plan := "coalesce(plan, '')"
+	if st.Outdated {
+		plan = "''"
+	}
+	rows, err := q.Query(ctx, `SELECT version, segments_done, revision, name, checksum, partial, baseline, applied_at, duration_ms, `+plan+`
 		FROM scalars_db.revisions ORDER BY version`)
 	if err != nil {
 		return nil, wrap("read the revisions", err)
@@ -88,7 +101,7 @@ func Load(ctx context.Context, q Querier) (*State, error) {
 	for rows.Next() {
 		var a Applied
 		var ms int64
-		if err := rows.Scan(&a.Version, &a.SegmentsDone, &a.Revision, &a.Name, &a.Checksum, &a.Partial, &a.Baseline, &a.AppliedAt, &ms); err != nil {
+		if err := rows.Scan(&a.Version, &a.SegmentsDone, &a.Revision, &a.Name, &a.Checksum, &a.Partial, &a.Baseline, &a.AppliedAt, &ms, &a.Plan); err != nil {
 			return nil, wrap("read the revisions", err)
 		}
 		a.Duration = time.Duration(ms) * time.Millisecond
@@ -115,13 +128,13 @@ func SetScalarsVersion(ctx context.Context, tx pgx.Tx, v string) error {
 // total, earlier runs of a resumed revision included.
 func Upsert(ctx context.Context, tx pgx.Tx, a Applied, d time.Duration) error {
 	return wrapExec(ctx, tx, fmt.Sprintf("record revision %d", a.Version), `INSERT INTO scalars_db.revisions
-		(version, revision, name, checksum, segments_done, partial, baseline, duration_ms)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		(version, revision, name, checksum, segments_done, partial, baseline, duration_ms, plan)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (version) DO UPDATE SET revision = EXCLUDED.revision, name = EXCLUDED.name,
 		  checksum = EXCLUDED.checksum, segments_done = EXCLUDED.segments_done,
 		  partial = EXCLUDED.partial, baseline = EXCLUDED.baseline,
-		  applied_at = now(), duration_ms = EXCLUDED.duration_ms`,
-		a.Version, a.Revision, a.Name, a.Checksum, a.SegmentsDone, a.Partial, a.Baseline, d.Milliseconds())
+		  applied_at = now(), duration_ms = EXCLUDED.duration_ms, plan = EXCLUDED.plan`,
+		a.Version, a.Revision, a.Name, a.Checksum, a.SegmentsDone, a.Partial, a.Baseline, d.Milliseconds(), a.Plan)
 }
 
 // Delete removes a revision row (used by rollback).

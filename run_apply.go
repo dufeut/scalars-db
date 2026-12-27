@@ -59,7 +59,7 @@ func (r *runner) pending(st *history.State) ([]*unit, error) {
 			case cur > start.Version:
 				after = cur - 1
 			case b.Baseline != nil && last.Baseline:
-				units = append(units, &unit{version: cur, checksum: b.Baseline.Checksum, baseline: true, done: last.SegmentsDone, partial: true, spent: last.Duration})
+				units = append(units, &unit{version: cur, checksum: b.Baseline.Checksum, baseline: true, done: last.SegmentsDone, partial: true, ran: last.Plan, spent: last.Duration})
 			default:
 				return nil, coded(errs.PartialRevision, cur, "revision %d is partially applied and this bundle does not contain it; finish it with a bundle that does", cur)
 			}
@@ -76,7 +76,7 @@ func (r *runner) pending(st *history.State) ([]*unit, error) {
 		}
 		u := &unit{version: rev.Version, revision: rev.Revision, name: rev.Name, checksum: rev.Checksum, rev: rev}
 		if n := len(rows); n > 0 && rows[n-1].Partial && rows[n-1].Version == rev.Version {
-			u.done, u.partial, u.spent = rows[n-1].SegmentsDone, true, rows[n-1].Duration
+			u.done, u.partial, u.ran, u.spent = rows[n-1].SegmentsDone, true, rows[n-1].Plan, rows[n-1].Duration
 		}
 		units = append(units, u)
 	}
@@ -136,10 +136,15 @@ func (r *runner) applyUnit(ctx context.Context, u *unit) (RevisionResult, error)
 	segs := u.plan.Segments
 	a := history.Applied{Version: u.version, Revision: u.revision, Name: u.name, Checksum: u.checksum, Baseline: u.baseline}
 	record := func(tx pgx.Tx, done int) error {
-		a.SegmentsDone, a.Partial = done, done < len(segs)
+		a.SegmentsDone, a.Partial, a.Plan = done, done < len(segs), u.plan.Fingerprint(done)
 		return history.Upsert(ctx, tx, a, u.spent+time.Since(t0))
 	}
 
+	if !u.partial {
+		if err := r.probe(ctx, u); err != nil {
+			return RevisionResult{}, err
+		}
+	}
 	if u.done == len(segs) { // nothing to run: only the record
 		if err := r.inTx(ctx, func(tx pgx.Tx) error { return record(tx, len(segs)) }); err != nil {
 			return RevisionResult{}, recordErr(ctx, u.version, err)

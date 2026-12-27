@@ -3,10 +3,13 @@ package history
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/dufeut/scalars-db/internal/errs"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -77,26 +80,43 @@ func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (*pgxp
 	}, nil
 }
 
-// Configure sets what a run needs on conn: each statement gives up after
-// waiting d for a table or row lock (lock_timeout), and unqualified names mean
-// the public schema (search_path), whatever the role or URL sets. restore puts
-// the connection's own settings back; call it before releasing conn.
+// Configure sets what a run needs on conn, whatever the role or URL sets: each
+// statement gives up after waiting d for a table or row lock (lock_timeout),
+// nothing limits how long a statement or transaction then works, and
+// unqualified names mean the public schema (search_path). restore puts the
+// connection's own settings back; call it before releasing conn.
 func Configure(ctx context.Context, conn *pgxpool.Conn, d time.Duration) (restore func(), err error) {
-	const set = `SELECT set_config('lock_timeout', $1, false), set_config('search_path', $2, false)`
-	var timeout, path string
-	if err := conn.QueryRow(ctx, `SELECT current_setting('lock_timeout'), current_setting('search_path')`).Scan(&timeout, &path); err != nil {
+	// The names this server has: transaction_timeout is new in Postgres 17.
+	const read = `SELECT name, current_setting(name) FROM unnest($1::text[]) name
+		WHERE current_setting(name, true) IS NOT NULL`
+	const set = `SELECT set_config(name, value, false) FROM unnest($1::text[], $2::text[]) s(name, value)`
+	want := map[string]string{
+		// Postgres reads 0 as no limit, so round a shorter wait up.
+		"lock_timeout":        fmt.Sprintf("%dms", max(d.Milliseconds(), 1)),
+		"statement_timeout":   "0",
+		"transaction_timeout": "0",
+		"search_path":         "public",
+	}
+	rows, err := conn.Query(ctx, read, slices.Collect(maps.Keys(want)))
+	if err != nil {
 		return nil, wrap("read the connection's settings", err)
 	}
-	// Postgres reads 0 as no limit, so round a shorter wait up.
-	ms := max(d.Milliseconds(), 1)
-	if _, err := conn.Exec(ctx, set, fmt.Sprintf("%dms", ms), "public"); err != nil {
+	var names, before, during []string
+	var name, value string
+	if _, err := pgx.ForEachRow(rows, []any{&name, &value}, func() error {
+		names, before, during = append(names, name), append(before, value), append(during, want[name])
+		return nil
+	}); err != nil {
+		return nil, wrap("read the connection's settings", err)
+	}
+	if _, err := conn.Exec(ctx, set, names, during); err != nil {
 		return nil, wrap("configure the connection", err)
 	}
 	return func() {
 		// A fresh context, so it works after cancellation.
 		rctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := conn.Exec(rctx, set, timeout, path); err != nil {
+		if _, err := conn.Exec(rctx, set, names, before); err != nil {
 			// Never hand the pool a connection with our settings on it.
 			_ = conn.Conn().Close(context.Background())
 		}

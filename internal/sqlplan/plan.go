@@ -5,6 +5,8 @@
 package sqlplan
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -52,12 +54,26 @@ type RevisionPlan struct {
 	Segments                 []Segment
 	NeedsServer              int
 	Destructive              bool
+	Probes                   []Probe // to check before the first segment
+}
+
+// Fingerprint identifies the first done segments of the plan: a partial
+// revision may resume only when they are the ones that ran.
+func (rp *RevisionPlan) Fingerprint(done int) string {
+	h := sha256.New()
+	for _, seg := range rp.Segments[:done] {
+		text := Text([]Segment{seg})
+		fmt.Fprintf(h, "%d %t\n%s", len(text), seg.Batched, text)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 type planner struct {
 	cat         *catalog.Catalog
 	uuidv7      bool
 	destructive bool
+	origins     origins // nil until the first diff
+	probes      []Probe
 }
 
 // PlanSteps is the SQL that takes a database from the models file start
@@ -188,6 +204,7 @@ func (p *planner) result(rp *RevisionPlan) *RevisionPlan {
 		rp.NeedsServer = uuidv7Server
 	}
 	rp.Destructive = p.destructive
+	rp.Probes = p.probes
 	return rp
 }
 

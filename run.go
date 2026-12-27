@@ -100,6 +100,7 @@ type unit struct {
 	rev                      *bundle.Revision // nil for the baseline
 	done                     int              // segments already done (a partial row)
 	partial                  bool
+	ran                      string        // fingerprint of the segments done, "" from v0.1.0
 	spent                    time.Duration // time earlier runs spent on a partial row
 	plan                     *sqlplan.RevisionPlan
 }
@@ -238,6 +239,10 @@ func (r *runner) planUnits(units []*unit, down bool) error {
 		if u.done > len(p.Segments) {
 			return coded(errs.PartialRevision, u.version, "the history says revision %d has %d segments done, but its plan has %d", u.version, u.done, len(p.Segments))
 		}
+		// v0.1.0 recorded no fingerprint; its plans are the same as today's.
+		if u.partial && u.ran != "" && u.ran != p.Fingerprint(u.done) {
+			return coded(errs.PartialRevision, u.version, "revision %d was started by another version of scalars-db, which splits its work differently; finish it with that version", u.version)
+		}
 		u.plan = p
 	}
 	return nil
@@ -285,7 +290,7 @@ func serverRefusal(have, need, at int) error {
 	return nil
 }
 
-// prepare creates the history tables, records the project and installs the
+// prepare creates or updates the history tables, records the project and installs the
 // scalars schema when needed, in one transaction, after every refusal and
 // before any revision runs. With SkipScalars it only checks that the scalars
 // schema exists.
@@ -301,7 +306,7 @@ func (r *runner) prepare(ctx context.Context, st *history.State) error {
 	}
 	project := st.ProjectID != r.b.Project.ID || st.ProjectName != r.b.Project.Name
 	scalars := !r.job.SkipScalars && st.ScalarsVersion != r.cat.Version
-	if !project && !scalars {
+	if !project && !scalars && !st.Outdated {
 		return nil
 	}
 	err := r.inTx(ctx, func(tx pgx.Tx) error {
@@ -381,6 +386,49 @@ func (r *runner) statement(ctx context.Context, e execer, u *unit, st sqlplan.St
 		total += n
 		r.emit(Event{Kind: BackfillProgress, Version: u.version, Revision: u.revision, Rows: total})
 	}
+}
+
+// probe refuses a revision with a backfill value its column would refuse,
+// before the revision changes anything: its batches run after earlier
+// statements are committed, and failing there leaves it partial for good.
+func (r *runner) probe(ctx context.Context, u *unit) error {
+	for _, p := range u.plan.Probes {
+		refuse := func(why string) error {
+			return coded(errs.UnsupportedBackfill, u.version, "revision %d: the backfill of %s cannot be used: %s; nothing of the revision was applied", u.version, p.Column, why)
+		}
+		arg := bindArgs([]any{p.Arg})
+		if p.Cast != "" {
+			if _, err := r.db.Exec(ctx, p.Cast, arg...); err != nil {
+				var pg *pgconn.PgError
+				// Classes 22 (bad data) and 23 (a domain's check).
+				if errors.As(err, &pg) && (strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23")) {
+					return refuse(pg.Message)
+				}
+				return stmtErr(ctx, u.version, sqlplan.Statement{SQL: p.Cast}, err)
+			}
+		}
+		if p.Rows == "" {
+			continue
+		}
+		var n int
+		if err := r.db.QueryRow(ctx, p.Rows).Scan(&n); err != nil {
+			return stmtErr(ctx, u.version, sqlplan.Statement{SQL: p.Rows}, err)
+		}
+		if n == 0 {
+			continue
+		}
+		var ok bool
+		if err := r.db.QueryRow(ctx, p.Valid, arg...).Scan(&ok); err != nil {
+			return stmtErr(ctx, u.version, sqlplan.Statement{SQL: p.Valid}, err)
+		}
+		if !ok {
+			return refuse("it breaks the column's check, or links to a row that does not exist")
+		}
+		if p.OneRow && n > 1 {
+			return refuse("the column is unique and more than one row needs a value")
+		}
+	}
+	return nil
 }
 
 // bindArgs maps plan arguments to what pgx binds: the SQL casts each one

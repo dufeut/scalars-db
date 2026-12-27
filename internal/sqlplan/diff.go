@@ -37,6 +37,10 @@ type fill struct {
 // three segments: everything with the column nullable, the batches, then SET
 // NOT NULL.
 func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, error) {
+	if p.origins == nil {
+		p.origins = originsOf(before)
+	}
+	p.origins = p.origins.follow(h, after)
 	d := &differ{p: p, b: h.remap(before), a: after, h: h, droppedFK: map[string]bool{}}
 	d.schemas()
 	if err := d.enums(); err != nil {

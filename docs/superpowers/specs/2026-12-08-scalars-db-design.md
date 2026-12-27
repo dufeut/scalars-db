@@ -244,7 +244,8 @@ Reuse astroladb's version manager, adapted:
 
 - Schema `scalars_db` with `project` (one row: project id, name, installed
   scalars version) and `revisions` (one row per applied revision: version,
-  revision, name, checksum, segments done, partial, applied at, duration).
+  revision, name, checksum, segments done, partial, applied at, duration,
+  fingerprint of the segments done).
   A rollback deletes the row: the table is what is applied now.
 - A database refuses a bundle whose `project.id` differs from what it has
   recorded.

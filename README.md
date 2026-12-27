@@ -45,6 +45,14 @@ needs `--confirm-destroy`, and `revisions` is `[]`, never `null`, when empty.
 A backfill fills a required column in batches, then, under a lock that
 blocks writers, fills rows written since and sets the column NOT NULL. A
 backfill on a many link, or inside a list, is refused (`unsupported_backfill`).
+So is a value the column cannot take (wrong type, failed check, a link to a
+missing row, one value for several rows of a unique column), before its
+revision changes anything: correct the bundle and apply it.
+
+A revision interrupted in its backfill stays partial, and the next `apply`
+resumes it. If another version of `scalars-db` started it and splits the work
+differently, the run refuses with `partial_revision`: finish it with that
+version.
 
 Progress goes to stderr, one line per event. Exit codes: 0 success, 1 a failed
 run, 2 bad usage.
@@ -91,7 +99,8 @@ The transaction it was in is rolled back; run the command again.
 `apply` and `rollback` do all their work on the one connection that holds the
 lock, so a run that loses it stops, and can be run again. Tables of a project
 with `$db.tables: prefix` always go to the `public` schema, whatever
-`search_path` the role or URL sets. Connect straight to
+`search_path` the role or URL sets. A `statement_timeout` or
+`transaction_timeout` set there does not apply to a run. Connect straight to
 Postgres or through a session-mode pooler: PgBouncer in transaction mode does
 not keep the lock.
 

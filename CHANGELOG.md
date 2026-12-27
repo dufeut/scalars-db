@@ -13,7 +13,15 @@
   version put elsewhere needs them moved to `public` first.
 - Changed: installs scalars 0.11.0 and accepts bundles made with it. The SQL is
   the same as 0.10.0's apart from the version.
+- Changed: a role's or URL's `statement_timeout` and `transaction_timeout` no
+  longer cut a run short.
 - Added: `--version`.
+- Fixed: a backfill value the column refuses is found before its revision
+  changes anything (`unsupported_backfill`). Before, the revision was left
+  partial, and apply, rollback and a corrected bundle were all refused.
+- Fixed: a partial revision resumes only if this version splits its work as the
+  one that started it did (`partial_revision` otherwise). The history table
+  gets a `plan` column for this on the next `apply` or `rollback`.
 - Fixed: SIGTERM (`docker stop`) cancels the run cleanly, as Ctrl-C does.
 
 ## 0.1.0

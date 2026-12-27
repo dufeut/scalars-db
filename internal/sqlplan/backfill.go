@@ -12,12 +12,16 @@ import (
 
 // backfills turns the step's backfill into batches, each safe to repeat
 // (it only touches rows still missing the value), and the SET NOT NULL that
-// follows them, after a last fill under a lock that blocks writers. The value is always bound as $1, never spliced.
+// follows them, after a last fill under a lock that blocks writers. The value
+// is always bound as $1, never spliced, and probed before the revision runs.
 func (d *differ) backfills() error {
 	locked := map[string]bool{}
 	for _, f := range d.fills {
 		expr, arg, err := bind(f.c, f.value)
 		if err != nil {
+			return err
+		}
+		if err := d.probe(f, expr, arg); err != nil {
 			return err
 		}
 		t, c := tq(f.t), physical.Quote(f.c.Name)

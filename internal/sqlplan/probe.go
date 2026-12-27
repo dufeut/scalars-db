@@ -1,0 +1,112 @@
+package sqlplan
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/dufeut/scalars-db/internal/errs"
+	"github.com/dufeut/scalars-db/internal/physical"
+)
+
+// Probe checks one backfill value before its revision changes anything. The
+// batches run after the statements before them are committed, so a value the
+// column refuses would leave the revision partial with no way on or back.
+//
+// Its queries only read, and name tables and columns as they are before the
+// revision. All but Rows bind Arg as $1.
+type Probe struct {
+	Column string // for messages
+	Arg    any
+
+	// Cast converts the value to the column's type, and fails when it cannot.
+	Cast string
+	// Rows counts the rows the value would fill, up to 2. Valid is whether
+	// the column's check and foreign key accept it; that, and OneRow (a
+	// unique column: one value fits one row), matter only when Rows is not 0.
+	// Rows is "" for a table the revision itself creates.
+	Rows, Valid string
+	OneRow      bool
+}
+
+// origins maps the current table keys to the tables as they were before the
+// revision, while its steps are planned.
+type origins map[string]*origin
+
+type origin struct {
+	name string            // quoted and qualified
+	cols map[string]string // column key → quoted name
+}
+
+func originsOf(s *physical.Schema) origins {
+	out := origins{}
+	for _, t := range s.Tables {
+		o := &origin{name: tq(t), cols: map[string]string{}}
+		for _, c := range t.Columns {
+			o.cols[c.Key] = physical.Quote(c.Name)
+		}
+		out[t.Key] = o
+	}
+	return out
+}
+
+// follow moves the keys through a step's renames and forgets what the step
+// drops: a later table or column with the same key is another one.
+func (os origins) follow(h *hint, after *physical.Schema) origins {
+	out := origins{}
+	for k, o := range os {
+		nk := h.table(k)
+		t := after.Table(nk)
+		if t == nil {
+			continue
+		}
+		n := &origin{name: o.name, cols: map[string]string{}}
+		for ck, name := range o.cols {
+			if nc := h.column(nk, ck); t.Column(nc) != nil {
+				n.cols[nc] = name
+			}
+		}
+		out[nk] = n
+	}
+	return out
+}
+
+// probe is the check of fill f, whose value is written expr with arg as $1.
+// It refuses here a value an enum does not have: the enum type may not exist
+// before the revision, so no query can ask.
+func (d *differ) probe(f fill, expr string, arg any) error {
+	place := tq(f.t) + "." + physical.Quote(f.c.Name)
+	p := Probe{Column: place, Arg: arg}
+	col := physical.Quote(f.c.Name)
+	accepts := []string{}
+	if f.c.Enum != "" {
+		s, isStr := f.value.(string)
+		if e := d.a.Enum(f.c.Enum); e != nil && (!isStr || !slices.Contains(e.Values, s)) {
+			return errs.New(errs.UnsupportedBackfill, "column %s: the backfill %v is not one of the enum's values", place, f.value)
+		}
+		return nil // an enum column has no check, foreign key or unique
+	}
+	p.Cast = "SELECT " + expr
+	if f.c.Check != "" {
+		accepts = append(accepts, "("+f.c.Check+") IS NOT FALSE")
+	}
+	if fk := findFK(f.t, f.c.Key); fk != nil {
+		if ref := d.p.origins[fk.RefTable]; ref != nil {
+			accepts = append(accepts, fmt.Sprintf(`EXISTS (SELECT FROM %s r WHERE r."id" = v.%s)`, ref.name, col))
+		} else {
+			accepts = append(accepts, "false") // a new table has no rows to link to
+		}
+	}
+	p.OneRow = findUnique(f.t, []string{f.c.Key}) != nil
+	if o := d.p.origins[f.t.Key]; o != nil && (len(accepts) > 0 || p.OneRow) {
+		where := ""
+		if old, ok := o.cols[f.c.Key]; ok {
+			where = " WHERE " + old + " IS NULL"
+		}
+		p.Rows = fmt.Sprintf("SELECT count(*) FROM (SELECT FROM %s%s LIMIT 2) r", o.name, where)
+		accepts = append(accepts, "true")
+		p.Valid = fmt.Sprintf("SELECT %s FROM (SELECT %s AS %s) v", strings.Join(accepts, " AND "), expr, col)
+	}
+	d.p.probes = append(d.p.probes, p)
+	return nil
+}
