@@ -131,33 +131,17 @@ func TestStressPlanManySteps(t *testing.T) {
 }
 
 // SDB-R04: JCS rounds numbers to doubles, but the SQL uses the digits as
-// written, so two bundles with one checksum can write different values.
+// written: a number that rounding changes would pass with another's checksum.
 func TestStressChecksumCoversNumbers(t *testing.T) {
-	chaos.Known(t, "SDB-R04")
-	contents := `{"e":{"n":"int"}}`
-	with := func(v string) []byte {
-		return oneRevision(t,
-			`{"kind":"add_domain","name":"app","contents":{"e":{}}},{"kind":"add_field","domain":"app","model":"e","name":"n","definition":"int","index":0,"backfill":`+v+`}`,
-			`{"kind":"remove_field","domain":"app","model":"e","name":"n","definition":"int","index":0},{"kind":"remove_domain","name":"app","contents":{"e":{}}}`,
-			`{"app":`+contents+`}`)
+	raw := string(oneRevision(t,
+		`{"kind":"add_domain","name":"app","contents":{"e":{}}},{"kind":"add_field","domain":"app","model":"e","name":"n","definition":"int","index":0,"backfill":9007199254740992}`,
+		`{"kind":"remove_field","domain":"app","model":"e","name":"n","definition":"int","index":0},{"kind":"remove_domain","name":"app","contents":{"e":{}}}`,
+		`{"app":{"e":{"n":"int"}}}`))
+	if err := checkBundle([]byte(raw)); err != nil {
+		t.Fatal(err)
 	}
-	a, b := with("9007199254740992"), with("9007199254740993")
-	sum := func(raw []byte) string {
-		var v struct{ To struct{ Checksum string } }
-		if err := json.Unmarshal(raw, &v); err != nil {
-			t.Fatal(err)
-		}
-		return v.To.Checksum
-	}
-	plan := func(raw []byte) string {
-		res, err := scalarsdb.Run(context.Background(), scalarsdb.Job{Action: scalarsdb.Plan, Bundle: raw}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res.Revisions[0].SQL
-	}
-	if sum(a) == sum(b) && plan(a) != plan(b) {
-		t.Errorf("same checksum %s, different SQL:\n%s\n---\n%s", sum(a), plan(a), plan(b))
+	if err := checkBundle([]byte(strings.Replace(raw, "9007199254740992", "9007199254740993", 1))); codeOf(err) != scalarsdb.InvalidBundle {
+		t.Errorf("want invalid_bundle, got %v", err)
 	}
 }
 

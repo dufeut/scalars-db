@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"strconv"
 	"strings"
 
@@ -121,8 +122,8 @@ func cloneValue(v any) any {
 	return v
 }
 
-// Limits on a number as written. No double needs more, and code that turns
-// numbers into big integers must not be handed 1e1000000.
+// Limits on a number as written, before anything computes with it: code that turns
+// numbers into big ones must not be handed 1e1000000.
 const (
 	maxNumberLen = 100
 	maxExponent  = 400
@@ -136,6 +137,19 @@ func checkNumber(n string) error {
 		if e, err := strconv.Atoi(n[i+1:]); err != nil || e < -maxExponent || e > maxExponent {
 			return fmt.Errorf("jsonx: the exponent of %s is out of range", n)
 		}
+	} else if len(n) <= 15 {
+		return nil // a double holds any 15 digits
+	}
+	// The canonical form writes numbers as doubles: one that changes there has
+	// the checksum of another number.
+	f, err := strconv.ParseFloat(n, 64)
+	if err != nil {
+		return fmt.Errorf("jsonx: the number %s is out of range", n)
+	}
+	written, ok := new(big.Rat).SetString(n)
+	double, ok2 := new(big.Rat).SetString(strconv.FormatFloat(f, 'g', -1, 64))
+	if !ok || !ok2 || written.Cmp(double) != 0 {
+		return fmt.Errorf("jsonx: the number %s has more digits than a double keeps", n)
 	}
 	return nil
 }
@@ -149,7 +163,7 @@ func checkText(s string) error {
 }
 
 // Decode parses one JSON value, keeping key order. It rejects duplicate keys,
-// data after the value, text with a NUL and numbers of absurd size.
+// data after the value, text with a NUL and numbers a double does not hold.
 func Decode(b []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.UseNumber()

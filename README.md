@@ -33,7 +33,7 @@ Flags:
 | `--to <n>` | target version; required by `rollback` and `plan-rollback` |
 | `--confirm-destroy` | allow destructive revisions: steps marked destructive, or SQL that drops a table, column or type or changes a column's type (a column whose data moves elsewhere first does not count) |
 | `--skip-scalars` | do not install the scalars schema; only check that a `scalars` schema exists (its version is not checked: `scalars.sql` has no version marker) |
-| `--lock-timeout <d>` | wait this long for another run on the database (default `30s`) |
+| `--lock-timeout <d>` | wait this long for a connection and for another run on the database (default `30s`) |
 | `--table-lock-timeout <d>` | how long each statement waits for a table or row lock held by other work before the run fails with `table_locked` (default `5s`) |
 | `--json` | print the result as JSON on stdout |
 
@@ -142,8 +142,9 @@ The core never prints, exits, parses flags or reads the environment.
 
 A bundle is refused when a table needs more than 1600 columns (Postgres's
 limit), a field copies through more than 100 others, value models nest in more
-than 100,000 places, a number has more than 100 characters or an exponent past
-400, or any text contains a NUL character, which Postgres cannot store.
+than 100,000 places, a number has more digits than a double keeps (whole
+numbers are safe up to 9007199254740992), or any text contains a NUL
+character, which Postgres cannot store.
 
 ## Bundle format
 

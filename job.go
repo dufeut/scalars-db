@@ -52,8 +52,8 @@ type Job struct {
 	// SkipScalars leaves installing the scalars schema to the customer; the
 	// run then only checks that a scalars schema exists, not its version.
 	SkipScalars bool
-	// LockTimeout bounds the wait for the database lock; 0 means
-	// DefaultLockTimeout.
+	// LockTimeout bounds the wait for a connection of the pool and the
+	// database lock together; 0 means DefaultLockTimeout.
 	LockTimeout time.Duration
 	// TableLockTimeout bounds each statement's wait for a table or row lock
 	// held by other work on the database; past it the run fails with

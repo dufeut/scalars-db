@@ -157,3 +157,29 @@ func TestPlannedSQLIgnoresPublic(t *testing.T) {
 		}
 	})
 }
+
+// SDB-R08: LockTimeout does not bound the wait for a pool connection.
+func TestStressPoolExhausted(t *testing.T) {
+	pool := testdb.New(t, url16)
+	cfg := pool.Config()
+	cfg.MaxConns = 1
+	one, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer one.Close()
+	held, err := one.Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	job := apply(people(t, "anon"), nil)
+	job.LockTimeout = 300 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	t0 := time.Now()
+	_, err = scalarsdb.Run(ctx, job, one)
+	if codeOf(err) != scalarsdb.LockTimeout {
+		t.Errorf("LockTimeout 300ms: want lock_timeout, got %v after %s", err, time.Since(t0))
+	}
+}

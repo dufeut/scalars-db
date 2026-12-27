@@ -25,21 +25,27 @@ const lockPoll = 250 * time.Millisecond
 const lockKey = "scalars-db"
 
 // Lock takes the database-wide session advisory lock on a dedicated
-// connection, polling until timeout (lock_timeout). The connection is held
-// while waiting and until release. release is safe to call more than once.
+// connection, polling until timeout (lock_timeout), which also bounds the wait
+// for that connection. The connection is held while waiting and until release. release is safe to call more than once.
 //
 // Do every write of the run on the returned connection: if it is lost, its
 // open transaction and the lock end together, so no write outlives the lock.
 func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (*pgxpool.Conn, func(), error) {
-	conn, err := pool.Acquire(ctx)
+	deadline := time.Now().Add(timeout)
+	actx, cancel := context.WithDeadline(ctx, deadline)
+	conn, err := pool.Acquire(actx)
+	expired := actx.Err() != nil
+	cancel()
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
+		if expired {
+			return nil, nil, errs.New(errs.LockTimeout, "no connection to the database within %s: the pool's are all in use, or the server does not answer", timeout)
+		}
 		return nil, nil, fmt.Errorf("history: acquire a connection for the lock: %w", err)
 	}
 	key := lockKey
-	deadline := time.Now().Add(timeout)
 	for {
 		var got bool
 		if err := conn.QueryRow(ctx, `SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended($1::text, 0::bigint))`, key).Scan(&got); err != nil {

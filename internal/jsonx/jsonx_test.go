@@ -140,12 +140,13 @@ func TestCanonicalScalars(t *testing.T) {
 
 func TestDecodeBounds(t *testing.T) {
 	for _, s := range []string{`[1e1000000]`, `[1e-1000000]`, `[1E+401]`, `[1e99999999999999999999]`, "[" + strings.Repeat("9", 101) + "]",
+		`[9007199254740993]`, `[0.12345678901234567890]`, `[1e400]`, `[1e-400]`,
 		`["a\u0000b"]`, `{"a\u0000b":1}`, `{"a":["\u0000"]}`} {
 		if _, err := Decode([]byte(s)); err == nil {
 			t.Errorf("want an error for %.40s", s)
 		}
 	}
-	for _, s := range []string{`[1e400,1E-400,1.7976931348623157e308,` + strings.Repeat("9", 100) + `]`, `["\\u0000"]`} {
+	for _, s := range []string{`[9007199254740992,-9007199254740991,0.1,1.50,12345678901234.56,1.7976931348623157e308,5e-324,1E+2,0e0,-0,100000000000000000000]`, `["\\u0000"]`} {
 		mustDecode(t, s)
 	}
 }

@@ -27,8 +27,6 @@ and set the entry's status to fixed.
 | Issue | Severity | Summary |
 | --- | --- | --- |
 | [SDB-R11](SDB-R11.md) | Low | Planning cost grows between n^2 and n^3 with the steps of a revision, and ignores the context |
-| [SDB-R04](SDB-R04.md) | Low | Two bundles with one checksum can write different numbers |
-| [SDB-R08](SDB-R08.md) | Low | `LockTimeout` does not cover waiting for a pool connection |
 | [GUI-R01](GUI-R01.md) | Low | Studio exports bundles with half an emoji, which never verify |
 
 ## Fixed
@@ -42,6 +40,8 @@ and set the entry's status to fixed.
 | [SDB-R06](SDB-R06.md) | Medium | A backfill never ends when a trigger turns the value back into NULL |
 | [SDB-R07](SDB-R07.md) | Medium | A function in `public` can run inside the migration with its rights |
 | [SDB-R10](SDB-R10.md) | Medium | Text with a NUL passes Check and fails halfway through a run |
+| [SDB-R04](SDB-R04.md) | Low | Two bundles with one checksum can write different numbers |
+| [SDB-R08](SDB-R08.md) | Low | `LockTimeout` does not cover waiting for a pool connection |
 
 ## Known before this work
 

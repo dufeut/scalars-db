@@ -335,33 +335,6 @@ func TestStressMixedRuns(t *testing.T) {
 	})
 }
 
-// SDB-R08: LockTimeout does not bound the wait for a pool connection.
-func TestStressPoolExhausted(t *testing.T) {
-	chaos.Known(t, "SDB-R08")
-	pool := testdb.New(t, url16)
-	cfg := pool.Config()
-	cfg.MaxConns = 1
-	one, err := pgxpool.NewWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer one.Close()
-	held, err := one.Acquire(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Release()
-	job := apply(people(t, "anon"), nil)
-	job.LockTimeout = 300 * time.Millisecond
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	t0 := time.Now()
-	_, err = scalarsdb.Run(ctx, job, one)
-	if ctx.Err() != nil {
-		t.Errorf("LockTimeout 300ms, still waiting after %s: %v", time.Since(t0), err)
-	}
-}
-
 // Session settings a role or database may carry. A run either works or says
 // why, and never leaves the database unable to continue.
 func TestStressRoleSettings(t *testing.T) {
