@@ -586,6 +586,9 @@ func TestStressServerCrash(t *testing.T) {
 		t.Skip("STRESS_CRASH_CONTAINER not set")
 	}
 	pool := testdb.New(t, url18)
+	// testdb's own connection died in the crash too. Its pool notices only
+	// once the connection has been idle for a second.
+	t.Cleanup(func() { time.Sleep(1100 * time.Millisecond) })
 	raw := people(t, "anon")
 	mustRun(t, pool, apply(raw, intp(1)))
 	insertPeople(t, pool, 50000)

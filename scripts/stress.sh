@@ -101,7 +101,13 @@ fi
 # This one crashes the server under every session, so it runs alone.
 STRESS_CRASH_CONTAINER=scalars-stress-pg18-1 go test -tags $tags -run TestStressServerCrash -count=1 . >"$out/crash" 2>&1 && r=ok || { r=FAILED; bad=1; }
 echo "crash       $r"
-[ $bad = 0 ] || grep -ahE -A12 -- '--- FAIL|^FAIL|panic:' "$out"/* | cut -c1-400 | head -150
+if [ $bad != 0 ]; then
+  for f in "$out"/*; do
+    grep -aqE -- '--- FAIL|^FAIL|panic:' "$f" || continue
+    echo "== ${f##*/}"
+    grep -aE -B8 -A8 -- '--- FAIL|panic:' "$f" | grep -avE '=== (RUN|PAUSE|CONT)|--- (PASS|SKIP)' | cut -c1-400 | head -80
+  done
+fi
 grep -ahoE 'known issue [A-Z]+-[A-Z0-9]+' "$out"/* | sort -u | sed 's/^/skipped: /'
 echo "$([ $bad = 0 ] && echo PASS || echo FAIL) in $((SECONDS - start))s"
 exit $bad
