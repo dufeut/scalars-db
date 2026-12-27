@@ -32,6 +32,16 @@ drops it. CI runs the same against `postgres:16` and `postgres:18`.
 Fault injection and known issues: `docs/resilience/README.md`,
 `scripts/stress.sh`.
 
+## Releasing
+
+1. In `CHANGELOG.md`, rename `Unreleased` to the version (`## 0.2.0`), and
+   commit. A tag without its section fails before anything is published.
+2. Tag `v0.2.0` on `main` and push the tag. `.github/workflows/release.yml`
+   runs the tests, then publishes the binaries and the image.
+
+To rehearse, run that workflow by hand (Actions, release, Run workflow): it
+builds everything and publishes nothing.
+
 ## End-to-end check with Studio
 
 Passed on 2026-12-10 (Studio v0.10.0, Postgres 16). To repeat it:

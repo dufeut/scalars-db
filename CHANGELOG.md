@@ -16,6 +16,8 @@
 - Changed: a role's or URL's `statement_timeout` and `transaction_timeout` no
   longer cut a run short.
 - Added: `--version`.
+- Added: binaries for Linux, macOS and Windows, and the image
+  `ghcr.io/dufeut/scalars-db`, with each release.
 - Fixed: a backfill value the column refuses is found before its revision
   changes anything (`unsupported_backfill`). Before, the revision was left
   partial, and apply, rollback and a corrected bundle were all refused.

@@ -2,7 +2,9 @@ name: test
 
 on:
   push:
+    branches: ["**"] # release.yml runs this for tags
   pull_request:
+  workflow_call:
 
 jobs:
   test:

@@ -36,9 +36,15 @@ func main() {
 	os.Exit(code)
 }
 
-// version is the module version Go stamps into the binary: the tag for
-// go install ...@<tag> and for a build of a tagged checkout.
+// release is the version of a released binary or image, set by its build.
+var release string
+
+// version is release, else the module version Go stamps into the binary: the
+// tag for go install ...@<tag> and for a build of a tagged checkout.
 func version() string {
+	if release != "" {
+		return release
+	}
 	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
 		return bi.Main.Version
 	}

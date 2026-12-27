@@ -10,6 +10,20 @@ first write: a refused run on an empty database leaves no `scalars_db` or
 
 ## Install
 
+Download a binary for Linux, macOS or Windows from
+[Releases](https://github.com/dufeut/scalars-db/releases), or use the image
+(amd64 and arm64):
+
+    docker run --rm -e SCALARS_DB_URL -v "$PWD:/work:ro" \
+      ghcr.io/dufeut/scalars-db:0.2 apply shop.migrations.json
+
+`/work` is the image's working directory. It runs as a user without rights, so
+the bundle must be readable by everyone. In the container `localhost` is the
+container itself: name the database's host. `docker stop` ends a run cleanly;
+the next `apply` resumes it.
+
+With Go:
+
     go install github.com/dufeut/scalars-db/cmd/scalars-db@latest
 
 ## Commands

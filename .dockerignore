@@ -1,0 +1,9 @@
+*
+!go.mod
+!go.sum
+!LICENSE
+!*.go
+!cmd
+!contract
+!internal
+**/*_test.go
