@@ -59,7 +59,8 @@ type Segment struct {
 // RevisionPlan is the SQL of one revision in one direction. NeedsServer is
 // the lowest server_version_num it runs on (180000 when it uses uuidv7()),
 // else 0. Destructive is true when the SQL drops a table, column or type, or
-// changes a column's type, whatever the bundle's risk marks say.
+// changes a column's type, that has data from before the revision, whatever
+// the bundle's risk marks say.
 type RevisionPlan struct {
 	Version                  int
 	Revision, Name, Checksum string
@@ -96,6 +97,7 @@ type planner struct {
 	uuidv7      bool
 	destructive bool
 	origins     origins // nil until the first diff
+	holding     holding // nil until the first diff
 	probes      []Probe
 	losses      []Loss
 	last        *physical.Schema // after the last diff

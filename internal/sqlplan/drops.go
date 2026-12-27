@@ -61,7 +61,9 @@ func (d *differ) dropColumns() {
 		for _, bc := range bt.Columns {
 			if at.Column(bc.Key) == nil {
 				if !d.moved(bt, at, bc) {
-					d.p.destructive = true
+					if d.p.holding.column(bt.Key, bc.Key) {
+						d.p.destructive = true
+					}
 					d.lose(bt, bc)
 				}
 				d.add("ALTER TABLE %s DROP COLUMN %s", tq(at), physical.Quote(bc.Name))
@@ -93,7 +95,9 @@ func (d *differ) dropTables() {
 		return false
 	}
 	for _, t := range gone {
-		d.p.destructive = true
+		if d.p.holding.table(t.Key) {
+			d.p.destructive = true
+		}
 		d.lose(t, nil)
 	}
 	for len(gone) > 0 {
@@ -120,7 +124,9 @@ func (d *differ) dropTables() {
 func (d *differ) dropEnums() {
 	for _, be := range d.b.Enums {
 		if d.a.Enum(be.Key) == nil {
-			d.p.destructive = true
+			if d.p.holding.enum(be.Key) {
+				d.p.destructive = true
+			}
 			d.add("DROP TYPE %s", physical.QName(be.Schema, be.Name))
 		}
 	}

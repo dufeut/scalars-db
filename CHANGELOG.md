@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: a revision that changes or drops something it added itself, such as a
+  field whose type changed before the first commit, no longer needs
+  `--confirm-destroy`: there is no data in it to lose.
+
 ## 0.2.0 (2026-12-27)
 
 - Changed: `apply` and `rollback` do all their work on the connection that

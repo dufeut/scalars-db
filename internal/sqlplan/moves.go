@@ -29,6 +29,9 @@ func (d *differ) addColumns() error {
 			nn := ac.NotNull
 			if expr := moveInto(bt, at, ac); expr != "" {
 				sets = append(sets, physical.Quote(ac.Name)+" = "+expr)
+				if d.p.holding.table(at.Key) {
+					d.p.holding[at.Key][ac.Key] = true
+				}
 				if nn {
 					nn = false
 					notNull = append(notNull, ac.Name)
@@ -157,6 +160,9 @@ func (d *differ) linksToJoinTables() {
 		src := physical.Quote(bt.Column(field).Name)
 		d.add("INSERT INTO %s (%s) SELECT %s, %s FROM %s WHERE %s IS NOT NULL",
 			tq(jt), colNames(jt, []string{"owner", "target"}), physical.Quote(at.Column("id").Name), src, tq(at), src)
+		if d.p.holding.table(owner) {
+			d.p.holding.fill(jt)
+		}
 	}
 }
 

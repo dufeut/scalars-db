@@ -62,7 +62,7 @@ Flags:
 | --- | --- |
 | `--db <url>` | Postgres URL; default `$SCALARS_DB_URL`. Needed by `apply`, `rollback`, `status`, `plan-rollback`, `drift`; optional for `plan` (offline without it, so with no row counts) |
 | `--to <n>` | target version; required by `rollback` and `plan-rollback` |
-| `--confirm-destroy` | allow destructive revisions: steps marked destructive, or SQL that drops a table, column or type or changes a column's type (a column whose data moves elsewhere first does not count) |
+| `--confirm-destroy` | allow destructive revisions: steps marked destructive, or SQL that drops a table, column or type or changes a column's type (a column whose data moves elsewhere first does not count, nor does what the revision itself added) |
 | `--skip-scalars` | do not install the scalars schema; only check that a `scalars` schema exists (its version is not checked: `scalars.sql` has no version marker) |
 | `--lock-timeout <d>` | wait this long for a connection and for another run on the database (default `30s`) |
 | `--table-lock-timeout <d>` | how long each statement waits for a table or row lock held by other work before the run fails with `table_locked` (default `5s`) |

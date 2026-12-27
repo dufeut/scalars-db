@@ -390,6 +390,65 @@ func TestDestructivePlans(t *testing.T) {
 	}
 }
 
+// Only what has data from before the revision can be lost. A column a move
+// filled from an old one has it too, although the revision added it.
+func TestDestructiveNeedsOldData(t *testing.T) {
+	field := func(kind, model, name, def string) string {
+		return fmt.Sprintf(`{"kind": %q, "domain": "a", "model": %q, "name": %q, "definition": %s, "index": 0}`, kind, model, name, def)
+	}
+	change := func(model, name, from, to string) string {
+		return fmt.Sprintf(`{"kind": "change_field", "domain": "a", "model": %q, "name": %q, "from": %s, "to": %s}`, model, name, from, to)
+	}
+	model := func(kind, name string) string {
+		return fmt.Sprintf(`{"kind": %q, "domain": "a", "name": %q, "definition": {"x": "text"}, "index": 0}`, kind, name)
+	}
+	rename := func(kind, rest string) string {
+		return fmt.Sprintf(`{"kind": %q, "domain": "a", %s, "rewrites": []}`, kind, rest)
+	}
+	jsonb, columns := `{"type": "v", "nullable": true}`, `{"type": "v", "nullable": true, "$db": {"store": "columns"}}`
+	link, many := `{"type": "link", "to": "o", "nullable": true}`, `{"type": "link", "to": "o", "many": true}`
+	enum := `{"type": "enum", "values": ["p", "q"], "nullable": true}`
+	null := func(typ string) string { return fmt.Sprintf(`{"type": %q, "nullable": true}`, typ) }
+	for name, c := range map[string]struct {
+		steps []string
+		want  bool
+	}{
+		"change a new column":               {[]string{field("add_field", "m", "n", null("text")), change("m", "n", null("text"), null("slug"))}, false},
+		"drop a new column":                 {[]string{field("add_field", "m", "n", null("text")), field("remove_field", "m", "n", null("text"))}, false},
+		"change a column of a new model":    {[]string{model("add_model", "k"), change("k", "x", `"text"`, `"slug"`)}, false},
+		"drop a new model":                  {[]string{model("add_model", "k"), model("remove_model", "k")}, false},
+		"change a renamed new column":       {[]string{field("add_field", "m", "n", null("text")), rename("rename_field", `"model": "m", "from": "n", "to": "r"`), change("m", "r", null("text"), null("slug"))}, false},
+		"drop a new enum":                   {[]string{field("add_field", "m", "n", enum), field("remove_field", "m", "n", enum)}, false},
+		"change an old column":              {[]string{change("m", "x", `"text"`, `"slug"`)}, true},
+		"change a renamed old column":       {[]string{rename("rename_field", `"model": "m", "from": "x", "to": "r"`), change("m", "r", `"text"`, `"slug"`)}, true},
+		"change a column of a renamed one":  {[]string{rename("rename_model", `"from": "m", "to": "k"`), change("k", "x", `"text"`, `"slug"`)}, true},
+		"drop an old column":                {[]string{field("remove_field", "m", "x", `"text"`)}, true},
+		"drop an old enum":                  {[]string{field("remove_field", "m", "e", enum)}, true},
+		"drop an old model":                 {[]string{model("remove_model", "m2")}, true},
+		"drop an old column, add it, drop":  {[]string{field("remove_field", "m", "x", `"text"`), field("add_field", "m", "x", null("text")), field("remove_field", "m", "x", null("text"))}, true},
+		"move":                              {[]string{change("m", "j", jsonb, columns)}, false},
+		"move, then drop":                   {[]string{change("m", "j", jsonb, columns), field("remove_field", "m", "j", columns)}, true},
+		"move back and drop":                {[]string{change("m", "j", jsonb, columns), change("m", "j", columns, jsonb), field("remove_field", "m", "j", jsonb)}, true},
+		"link to join table":                {[]string{change("m", "l", link, many)}, false},
+		"link to join table, then drop":     {[]string{change("m", "l", link, many), field("remove_field", "m", "l", many)}, true},
+		"link to join, rename, then drop":   {[]string{change("m", "l", link, many), rename("rename_model", `"from": "m", "to": "k"`), field("remove_field", "k", "l", many)}, true},
+		"move a new column, then drop":      {[]string{field("add_field", "m", "n", jsonb), change("m", "n", jsonb, columns), field("remove_field", "m", "n", columns)}, true},
+		"new link to join table, then drop": {[]string{field("add_field", "m", "n", link), change("m", "n", link, many), field("remove_field", "m", "n", many)}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := revisionBundle(t, `{"a": {"v": {"$value": true, "s": "text"}, "o": {}, "m2": {"x": "text"},
+				"m": {"x": "text", "e": `+enum+`, "j": `+jsonb+`, "l": `+link+`}}}`, "["+strings.Join(c.steps, ",")+"]")
+			p, err := sqlplan.PlanRevision(t.Context(), b, 1, false, catalog.Default())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Destructive != c.want {
+				t.Errorf("destructive %t, want %t\n%s", p.Destructive, c.want, sqlplan.Text(p.Segments))
+			}
+		})
+	}
+}
+
 func TestBackfillManyLinkRefused(t *testing.T) {
 	planErr(t, `{"shop": {"tag": {}, "order": {}}}`,
 		`[{"kind": "add_field", "domain": "shop", "model": "order", "name": "tags", "definition": {"type": "link", "to": "tag", "many": true}, "index": 0, "backfill": ["0190a0f0-0000-7000-8000-000000000000"]}]`, errs.UnsupportedBackfill)

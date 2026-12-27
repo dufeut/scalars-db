@@ -39,8 +39,9 @@ type fill struct {
 // NOT NULL.
 func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, error) {
 	if p.origins == nil {
-		p.origins = originsOf(before)
+		p.origins, p.holding = originsOf(before), holdingOf(before)
 	}
+	p.holding = p.holding.follow(h) // the keys of after, as in d.b
 	d := &differ{p: p, b: h.remap(before), a: after, h: h, from: p.origins, droppedFK: map[string]bool{}}
 	p.origins = p.origins.follow(h, after)
 	p.last = after
@@ -60,6 +61,7 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 	d.dropTables()
 	d.dropEnums()
 	d.addConstraints()
+	p.holding.keep(after)
 	if err := d.backfills(); err != nil {
 		return nil, err
 	}
@@ -266,7 +268,9 @@ func (d *differ) changeColumn(bt, at *physical.Table, bc, ac *physical.Column) {
 	}
 	sameType := bc.Type == ac.Type || (bc.Enum != "" && bc.Enum == ac.Enum)
 	if !sameType {
-		d.p.destructive = true
+		if d.p.holding.column(at.Key, ac.Key) {
+			d.p.destructive = true
+		}
 		d.add("ALTER TABLE %s ALTER COLUMN %s TYPE %s USING %s", t, c, ac.Type, using(bc, ac))
 		d.rewrites(d.p.cat.ChangeRewrites(bc.Type, ac.Type), at, ac)
 	}
