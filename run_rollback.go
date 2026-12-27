@@ -20,7 +20,7 @@ func (r *runner) rollback(ctx context.Context) (*Result, error) {
 	}
 	defer release()
 
-	units, err := r.rollbackUnits(st)
+	units, err := r.rollbackUnits(ctx, st)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +69,7 @@ func (r *runner) planRollback(ctx context.Context) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	units, err := r.rollbackUnits(st)
+	units, err := r.rollbackUnits(ctx, st)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func (r *runner) planRollback(ctx context.Context) (*Result, error) {
 // rollbackUnits returns the applied revisions in (To, current], newest
 // first, planned down, or the refusal Rollback gives; none when nothing is
 // above To.
-func (r *runner) rollbackUnits(st *history.State) ([]*unit, error) {
+func (r *runner) rollbackUnits(ctx context.Context, st *history.State) ([]*unit, error) {
 	to, start := *r.job.To, r.b.Start()
 	if to < start.Version {
 		return nil, coded(errs.RollbackBeyondBundle, to, "this bundle starts at version %d; it cannot roll back to %d", start.Version, to)
@@ -120,7 +120,7 @@ func (r *runner) rollbackUnits(st *history.State) ([]*unit, error) {
 		}
 		units = append(units, &unit{version: rev.Version, revision: rev.Revision, name: rev.Name, checksum: rev.Checksum, rev: rev})
 	}
-	if err := r.planUnits(units, true); err != nil {
+	if err := r.planUnits(ctx, units, true); err != nil {
 		return nil, err
 	}
 	return units, nil

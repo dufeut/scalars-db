@@ -94,7 +94,7 @@ func (r *runner) apply(ctx context.Context) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := r.planUnits(units, false); err != nil {
+	if err := r.planUnits(ctx, units, false); err != nil {
 		return nil, err
 	}
 	if !r.job.ConfirmDestroy {
@@ -203,7 +203,7 @@ func (r *runner) plan(ctx context.Context) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := r.planUnits(units, false); err != nil {
+	if err := r.planUnits(ctx, units, false); err != nil {
 		return nil, err
 	}
 	res := &Result{Action: Plan, Current: current(st)}

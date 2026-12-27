@@ -26,7 +26,6 @@ and set the entry's status to fixed.
 
 | Issue | Severity | Summary |
 | --- | --- | --- |
-| [SDB-R11](SDB-R11.md) | Low | Planning cost grows between n^2 and n^3 with the steps of a revision, and ignores the context |
 | [GUI-R01](GUI-R01.md) | Low | Studio exports bundles with half an emoji, which never verify |
 
 ## Fixed
@@ -42,6 +41,7 @@ and set the entry's status to fixed.
 | [SDB-R10](SDB-R10.md) | Medium | Text with a NUL passes Check and fails halfway through a run |
 | [SDB-R04](SDB-R04.md) | Low | Two bundles with one checksum can write different numbers |
 | [SDB-R08](SDB-R08.md) | Low | `LockTimeout` does not cover waiting for a pool connection |
+| [SDB-R11](SDB-R11.md) | Low | Planning cost grows between n^2 and n^3 with the steps of a revision, and ignores the context |
 
 ## Known before this work
 

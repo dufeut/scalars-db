@@ -15,6 +15,10 @@
   the same as 0.10.0's apart from the version.
 - Changed: a role's or URL's `statement_timeout` and `transaction_timeout` no
   longer cut a run short.
+- Changed: a run of steps that only add is planned as one: a new table is one
+  `CREATE TABLE` with its columns in the models' order, not an `ALTER TABLE` per field.
+  The schema is the same. Planning large revisions takes milliseconds, not
+  seconds, and stops when its context ends.
 - Added: `--version`.
 - Added: binaries for Linux, macOS and Windows, and the image
   `ghcr.io/dufeut/scalars-db`, with each release.

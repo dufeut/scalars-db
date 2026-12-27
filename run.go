@@ -229,10 +229,13 @@ func coded(code errs.Code, version int, format string, args ...any) *errs.Error 
 }
 
 // planUnits plans every unit in direction down, before anything runs.
-func (r *runner) planUnits(units []*unit, down bool) error {
+func (r *runner) planUnits(ctx context.Context, units []*unit, down bool) error {
 	for _, u := range units {
-		p, err := sqlplan.PlanRevision(r.b, u.version, down, r.cat)
+		p, err := sqlplan.PlanRevision(ctx, r.b, u.version, down, r.cat)
 		if err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("planning revision %d: %w", u.version, ctx.Err())
+			}
 			return err
 		}
 		if u.done > len(p.Segments) {

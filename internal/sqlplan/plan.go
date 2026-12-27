@@ -5,6 +5,7 @@
 package sqlplan
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -75,13 +76,15 @@ type planner struct {
 	destructive bool
 	origins     origins // nil until the first diff
 	probes      []Probe
+	built       *physical.Schema // of the models file builtOf: the next step starts from it
+	builtOf     *jsonx.Object
 }
 
 // PlanSteps is the SQL that takes a database from the models file start
 // through steps.
 func PlanSteps(start *jsonx.Object, steps []models.Step, cat *catalog.Catalog) ([]Segment, error) {
 	p := &planner{cat: cat}
-	return p.steps(start, steps)
+	return p.steps(context.Background(), start, steps)
 }
 
 // PlanBase is the SQL that builds the models file base on an empty database.
@@ -98,33 +101,82 @@ func (p *planner) base(base *jsonx.Object) ([]Segment, error) {
 	return p.diff(&physical.Schema{}, after, identity())
 }
 
-func (p *planner) steps(start *jsonx.Object, steps []models.Step) ([]Segment, error) {
+// steps plans the steps one by one, but a run of plain adds as one step: that
+// gives a CREATE TABLE with its columns instead of an ALTER TABLE for each.
+// Such a run is only DDL outside batches, so the segments split where they
+// would for single steps, and a revision left partial can still resume.
+func (p *planner) steps(ctx context.Context, start *jsonx.Object, steps []models.Step) ([]Segment, error) {
 	state := start
 	var out []Segment
-	for i, s := range steps {
-		next, err := models.ApplyStep(state, s)
-		if err != nil {
-			return nil, stepErr(i, s, err)
+	for i := 0; i < len(steps); {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		segs, err := p.step(state, next, s)
+		n := 1
+		if plainAdd(steps[i]) {
+			for i+n < len(steps) && plainAdd(steps[i+n]) {
+				n++
+			}
+		}
+		run := steps[i : i+n]
+		next, at, err := models.ApplyRun(state, run)
 		if err != nil {
-			return nil, stepErr(i, s, err)
+			return nil, stepErr(i+at, run[at], err)
+		}
+		segs, err := p.step(state, next, run[0])
+		if err != nil {
+			at := p.blame(state, run, err)
+			return nil, stepErr(i+at, run[at], err)
 		}
 		out = appendSegments(out, segs...)
 		state = next
+		i += n
 	}
 	return out, nil
 }
 
+// plainAdd reports a step that only adds, with no rows to fill.
+func plainAdd(s models.Step) bool {
+	switch s.Kind {
+	case "add_domain", "add_model":
+		return true
+	case "add_field":
+		return !s.HasBackfill
+	}
+	return false
+}
+
+// blame is the index of the first step of run after which the models file
+// cannot be built for the reason err gives; the last one when none matches.
+func (p *planner) blame(state *jsonx.Object, run []models.Step, err error) int {
+	for i := range run[:len(run)-1] {
+		next, applyErr := models.ApplyStep(state, run[i])
+		if applyErr != nil {
+			break
+		}
+		if _, buildErr := physical.Build(next, p.cat); buildErr != nil && buildErr.Error() == err.Error() {
+			return i
+		}
+		state = next
+	}
+	return len(run) - 1
+}
+
+// step plans the change from before to after; s is the step between them, or
+// the first of a run of plain adds.
 func (p *planner) step(before, after *jsonx.Object, s models.Step) ([]Segment, error) {
-	bs, err := physical.Build(before, p.cat)
-	if err != nil {
-		return nil, err
+	bs := p.built
+	if p.builtOf != before {
+		var err error
+		if bs, err = physical.Build(before, p.cat); err != nil {
+			return nil, err
+		}
 	}
 	as, err := physical.Build(after, p.cat)
 	if err != nil {
 		return nil, err
 	}
+	p.built, p.builtOf = as, after
 	h, err := hintFor(s, before, after, p.cat)
 	if err != nil {
 		return nil, err
@@ -161,8 +213,8 @@ func appendSegments(out []Segment, segs ...Segment) []Segment {
 // PlanRevision is the SQL of revision version of b, up or down. Up starts
 // from the previous revision's snapshot (Base for the first); down starts
 // from the revision's own snapshot. The baseline version of a checkpoint
-// bundle plans Base from empty.
-func PlanRevision(b *bundle.Bundle, version int, down bool, cat *catalog.Catalog) (*RevisionPlan, error) {
+// bundle plans Base from empty. It stops with ctx's error when ctx ends.
+func PlanRevision(ctx context.Context, b *bundle.Bundle, version int, down bool, cat *catalog.Catalog) (*RevisionPlan, error) {
 	p := &planner{cat: cat}
 	if b.Baseline != nil && version == b.Baseline.Version {
 		if down {
@@ -188,7 +240,7 @@ func PlanRevision(b *bundle.Bundle, version int, down bool, cat *catalog.Catalog
 		if start == nil {
 			return nil, errs.New(errs.InvalidBundle, "revision %d: no models file to start from", version)
 		}
-		segs, err := p.steps(start, steps)
+		segs, err := p.steps(ctx, start, steps)
 		if err != nil {
 			if e, ok := err.(*errs.Error); ok {
 				e.Version = version

@@ -115,5 +115,8 @@ such as `01890a5d-ac96-774b-bcce-b302099a8057`.
 - A `change_field` to required on a value object stored as columns fills
   only its required leaves; nullable leaves stay NULL, since filling them
   would overwrite real NULLs.
+- A run of plain adds is planned as one step (`plainAdd`, `sqlplan/plan.go`).
+  Only steps that never need a batch or a segment of their own may join it:
+  partial revisions resume by segment.
 - Renames that share a namespace go through `ordered` (`sqlplan/renames.go`)
   so that chained renames cannot collide.

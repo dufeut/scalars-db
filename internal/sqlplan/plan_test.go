@@ -1,6 +1,7 @@
 package sqlplan_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -89,7 +90,7 @@ func inOrder(t *testing.T, sql string, parts ...string) {
 const v2 = `{"auth": {"account": {"email": "email"}}, "shop": {"address": {"$value": true, "street": "string", "city": "string"}, "order": {"buyer": {"type": "link", "to": "auth:account", "$db": {"on_delete": "cascade"}}, "ship_to": {"type": "address", "$db": {"store": "columns"}}, "status": {"type": "enum", "values": ["new", "paid"]}, "total": {"type": "decimal", "precision": 12, "scale": 2}}}, "$db": {"tables": "schema"}}`
 
 func TestRenameModelIsRename(t *testing.T) {
-	p, err := sqlplan.PlanRevision(sample(t, "shop-v0-v4"), 2, false, catalog.Default())
+	p, err := sqlplan.PlanRevision(t.Context(), sample(t, "shop-v0-v4"), 2, false, catalog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +276,7 @@ func TestUUIDv7NeedsServer(t *testing.T) {
 	}
 	b := sample(t, "shop-v0-v4")
 	for v := 1; v <= 4; v++ {
-		p, err := sqlplan.PlanRevision(b, v, false, catalog.Default())
+		p, err := sqlplan.PlanRevision(t.Context(), b, v, false, catalog.Default())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -285,7 +286,7 @@ func TestUUIDv7NeedsServer(t *testing.T) {
 	}
 	// A revision that turns on uuidv7 needs Postgres 18.
 	rb := revisionBundle(t, `{"auth": {"user": {}}}`, `[{"kind": "set_db", "target": {"level": "project"}, "key": "id_default", "to": "uuidv7"}]`)
-	p, err := sqlplan.PlanRevision(rb, 1, false, catalog.Default())
+	p, err := sqlplan.PlanRevision(t.Context(), rb, 1, false, catalog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,8 +298,8 @@ func TestUUIDv7NeedsServer(t *testing.T) {
 func TestDeterministic(t *testing.T) {
 	b := sample(t, "shop-v0-v4")
 	for v := 1; v <= 4; v++ {
-		p1, _ := sqlplan.PlanRevision(b, v, false, catalog.Default())
-		p2, _ := sqlplan.PlanRevision(b, v, false, catalog.Default())
+		p1, _ := sqlplan.PlanRevision(t.Context(), b, v, false, catalog.Default())
+		p2, _ := sqlplan.PlanRevision(t.Context(), b, v, false, catalog.Default())
 		if sqlplan.Text(p1.Segments) != sqlplan.Text(p2.Segments) {
 			t.Errorf("revision %d differs between runs", v)
 		}
@@ -307,14 +308,14 @@ func TestDeterministic(t *testing.T) {
 
 func TestBaselinePlan(t *testing.T) {
 	b := sample(t, "shop-checkpoint-v2-v4")
-	p, err := sqlplan.PlanRevision(b, 2, false, catalog.Default())
+	p, err := sqlplan.PlanRevision(t.Context(), b, 2, false, catalog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !p.Baseline || p.Version != 2 || p.Checksum != b.Baseline.Checksum {
 		t.Errorf("baseline plan: %+v", p)
 	}
-	if _, err := sqlplan.PlanRevision(b, 2, true, catalog.Default()); err == nil {
+	if _, err := sqlplan.PlanRevision(t.Context(), b, 2, true, catalog.Default()); err == nil {
 		t.Error("rolling back the baseline must be refused")
 	}
 }
@@ -366,7 +367,7 @@ func TestDestructiveMatchesMarks(t *testing.T) {
 		b := sample(t, name)
 		for _, r := range b.Revisions {
 			for _, down := range []bool{false, true} {
-				p, err := sqlplan.PlanRevision(b, r.Version, down, catalog.Default())
+				p, err := sqlplan.PlanRevision(t.Context(), b, r.Version, down, catalog.Default())
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -380,7 +381,7 @@ func TestDestructiveMatchesMarks(t *testing.T) {
 
 func TestDestructivePlans(t *testing.T) {
 	b := sample(t, "shop-v0-v4")
-	p, err := sqlplan.PlanRevision(b, 1, false, catalog.Default())
+	p, err := sqlplan.PlanRevision(t.Context(), b, 1, false, catalog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,4 +440,40 @@ func TestNestedPlacesLimited(t *testing.T) {
 	}
 	b.WriteString(`, "order": {"v": "m29"}}}`)
 	planErr(t, b.String(), `[{"kind": "rename_field", "domain": "shop", "model": "leaf", "from": "x", "to": "y", "rewrites": []}]`, errs.UnsupportedChange)
+}
+
+func TestPlainAddsPlannedTogether(t *testing.T) {
+	sql := sqlplan.Text(plan(t, `{}`, `[
+		{"kind": "add_domain", "name": "app", "contents": {}},
+		{"kind": "add_model", "domain": "app", "name": "a", "definition": {}, "index": 0},
+		{"kind": "add_field", "domain": "app", "model": "a", "name": "x", "definition": "string", "index": 0},
+		{"kind": "add_field", "domain": "app", "model": "a", "name": "y", "definition": "int", "index": 1}]`))
+	if strings.Contains(sql, "ALTER TABLE") || strings.Count(sql, "CREATE TABLE") != 1 {
+		t.Errorf("want one CREATE TABLE with its columns, got:\n%s", sql)
+	}
+}
+
+// An error in a run of adds still names its own step, not the run's first or last.
+func TestPlainAddsErrorNamesItsStep(t *testing.T) {
+	for _, bad := range []string{
+		`{"kind": "add_field", "domain": "app", "model": "none", "name": "x", "definition": "string", "index": 0}`,
+		`{"kind": "add_field", "domain": "app", "model": "a", "name": "x", "definition": "no_such_type", "index": 0}`,
+	} {
+		_, err := sqlplan.PlanSteps(obj(t, `{}`), parseSteps(t, `[
+			{"kind": "add_domain", "name": "app", "contents": {}},
+			{"kind": "add_model", "domain": "app", "name": "a", "definition": {}, "index": 0},
+			`+bad+`,
+			{"kind": "add_model", "domain": "app", "name": "b", "definition": {}, "index": 1}]`), catalog.Default())
+		if err == nil || !strings.Contains(err.Error(), "step 3 (add_field)") {
+			t.Errorf("want step 3 (add_field), got %v", err)
+		}
+	}
+}
+
+func TestPlanStopsWithContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := sqlplan.PlanRevision(ctx, sample(t, "shop-v0-v4"), 1, false, catalog.Default()); !errors.Is(err, context.Canceled) {
+		t.Errorf("want context.Canceled, got %v", err)
+	}
 }

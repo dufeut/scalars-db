@@ -1,18 +1,18 @@
+CREATE TYPE "shop_order_status" AS ENUM ('new', 'paid');
 CREATE TABLE "auth_user" (
   "id" scalars.uuid_v7 NOT NULL,
+  "email" scalars.email NOT NULL,
   CONSTRAINT "auth_user_pkey" PRIMARY KEY ("id")
 );
-ALTER TABLE "auth_user" ADD COLUMN "email" scalars.email NOT NULL;
 CREATE TABLE "shop_order" (
   "id" scalars.uuid_v7 NOT NULL,
+  "customer_id" scalars.uuid_v7 NOT NULL,
+  "ship_to" jsonb NOT NULL CONSTRAINT "shop_order_ship_to_check" CHECK (jsonb_typeof("ship_to") = 'object'),
+  "status" "shop_order_status" NOT NULL,
   CONSTRAINT "shop_order_pkey" PRIMARY KEY ("id")
 );
-ALTER TABLE "shop_order" ADD COLUMN "customer_id" scalars.uuid_v7 NOT NULL;
 ALTER TABLE "shop_order" ADD CONSTRAINT "shop_order_customer_id_fkey" FOREIGN KEY ("customer_id") REFERENCES "auth_user" ("id") ON DELETE NO ACTION;
 CREATE INDEX "shop_order_customer_id_idx" ON "shop_order" ("customer_id");
-ALTER TABLE "shop_order" ADD COLUMN "ship_to" jsonb NOT NULL CONSTRAINT "shop_order_ship_to_check" CHECK (jsonb_typeof("ship_to") = 'object');
-CREATE TYPE "shop_order_status" AS ENUM ('new', 'paid');
-ALTER TABLE "shop_order" ADD COLUMN "status" "shop_order_status" NOT NULL;
 CREATE SCHEMA IF NOT EXISTS "auth";
 CREATE SCHEMA IF NOT EXISTS "shop";
 ALTER TABLE "auth_user" SET SCHEMA "auth";

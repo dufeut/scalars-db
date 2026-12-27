@@ -14,6 +14,8 @@ type Schema struct {
 	Schemas []string
 	Enums   []*Enum
 	Tables  []*Table
+
+	byKey map[string]*Table // Tables by key, made by Table
 }
 
 // Table is one table.
@@ -57,14 +59,15 @@ type Enum struct {
 	Values            []string
 }
 
-// Table finds a table by key, or nil.
+// Table finds a table by key, or nil. Not for use by several goroutines.
 func (s *Schema) Table(key string) *Table {
-	for _, t := range s.Tables {
-		if t.Key == key {
-			return t
+	if len(s.byKey) != len(s.Tables) {
+		s.byKey = make(map[string]*Table, len(s.Tables))
+		for _, t := range s.Tables {
+			s.byKey[t.Key] = t
 		}
 	}
-	return nil
+	return s.byKey[key]
 }
 
 // Enum finds an enum by key, or nil.

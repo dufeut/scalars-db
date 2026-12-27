@@ -93,28 +93,33 @@ func namesOf(v any) []string {
 
 // ApplyStep returns f with the step applied. It never changes f.
 func ApplyStep(f *jsonx.Object, s Step) (*jsonx.Object, error) {
-	out := f.Clone()
-	if err := applyInPlace(out, s); err != nil {
-		return nil, err
-	}
-	return out, nil
+	out, _, err := ApplyRun(f, []Step{s})
+	return out, err
 }
 
-// ApplySteps applies the steps in order. The error names the failing step.
-func ApplySteps(f *jsonx.Object, steps []Step) (*jsonx.Object, error) {
-	cur := f
+// ApplyRun returns f with the steps applied in order, or the index of the
+// step that fails and its error. It never changes f.
+func ApplyRun(f *jsonx.Object, steps []Step) (*jsonx.Object, int, error) {
+	out := f.Clone()
 	for i, s := range steps {
-		next, err := ApplyStep(cur, s)
-		if err != nil {
-			e := &errs.Error{Code: errs.InvalidBundle, Message: fmt.Sprintf("step %d (%s): %s", i+1, s.Kind, messageOf(err)), Err: err}
-			if ee, ok := err.(*errs.Error); ok {
-				e.Code = ee.Code
-			}
-			return nil, e
+		if err := applyInPlace(out, s); err != nil {
+			return nil, i, err
 		}
-		cur = next
 	}
-	return cur.Clone(), nil
+	return out, 0, nil
+}
+
+// ApplySteps is ApplyRun with an error that names the failing step.
+func ApplySteps(f *jsonx.Object, steps []Step) (*jsonx.Object, error) {
+	out, i, err := ApplyRun(f, steps)
+	if err != nil {
+		e := &errs.Error{Code: errs.InvalidBundle, Message: fmt.Sprintf("step %d (%s): %s", i+1, steps[i].Kind, messageOf(err)), Err: err}
+		if ee, ok := err.(*errs.Error); ok {
+			e.Code = ee.Code
+		}
+		return nil, e
+	}
+	return out, nil
 }
 
 func messageOf(err error) string {

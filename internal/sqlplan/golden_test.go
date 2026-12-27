@@ -57,7 +57,7 @@ func TestGolden(t *testing.T) {
 			}
 			for _, r := range b.Revisions {
 				for _, down := range []bool{false, true} {
-					p, err := sqlplan.PlanRevision(b, r.Version, down, cat)
+					p, err := sqlplan.PlanRevision(t.Context(), b, r.Version, down, cat)
 					if err != nil {
 						t.Fatalf("revision %d (down %v): %v", r.Version, down, err)
 					}

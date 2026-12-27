@@ -108,7 +108,6 @@ func TestStressCopyChain(t *testing.T) {
 // a revision that adds n models costs between n^2 and n^3, and nothing
 // checks the context meanwhile.
 func TestStressPlanManySteps(t *testing.T) {
-	chaos.Known(t, "SDB-R11")
 	const n = 800
 	up := []string{`{"kind":"add_domain","name":"app","contents":{}}`}
 	var down, snap []string
