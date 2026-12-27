@@ -100,7 +100,7 @@ func TestCheckSnapshotMismatch(t *testing.T) {
 }
 
 func TestCheckScalarsTooOld(t *testing.T) {
-	raw := strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.10.0"`, `"scalarsVersion": "0.11.0"`, 1)
+	raw := strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.10.0"`, `"scalarsVersion": "99.0.0"`, 1)
 	wantCode(t, checkEdited(t, raw, true), errs.ScalarsTooOld)
 	raw = strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.10.0"`, `"scalarsVersion": "0.9.9"`, 1)
 	if err := checkEdited(t, raw, true); err != nil {

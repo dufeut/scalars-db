@@ -11,6 +11,8 @@
 - Changed: tables without a schema of their own always go to `public`; before,
   the connection's `search_path` decided. A database whose tables an earlier
   version put elsewhere needs them moved to `public` first.
+- Changed: installs scalars 0.11.0 and accepts bundles made with it. The SQL is
+  the same as 0.10.0's apart from the version.
 - Added: `--version`.
 - Fixed: SIGTERM (`docker stop`) cancels the run cleanly, as Ctrl-C does.
 
