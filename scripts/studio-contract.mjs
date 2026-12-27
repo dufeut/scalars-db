@@ -54,8 +54,8 @@ try {
     "quotes in enum values": { values: ["it's", "a\"b", "back\\slash", "$1", "$$"] },
     "keys that mean something to js": { field: "constructor" },
     "a long message": { message: "x".repeat(100_000) },
-    "lone surrogate in the message": { message: "cut \ud83d", issue: "GUI-R01" },
-    "lone surrogate in a value": { values: ["ok", "\udc00"], issue: "GUI-R01" },
+    "lone surrogate in the message": { message: "cut \ud83d" },
+    "lone surrogate in a value": { values: ["ok", "\udc00"] },
     "NUL in a value": { values: ["ok", "a\u0000b"], refuse: true },
   }
   for (const [name, c] of Object.entries(cases)) {
