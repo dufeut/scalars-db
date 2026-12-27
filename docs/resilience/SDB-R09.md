@@ -1,7 +1,7 @@
 # SDB-R09: A `transaction_timeout` on the role or database ends migrations (Postgres 17+)
 
 - **Severity:** Medium. Same family as SDB-K02, with a different setting: fixing only `statement_timeout` leaves it. It ends the session, so the run also loses its lock.
-- **Status:** open, reproduced.
+- **Status:** fixed on `main` at 463ba80; reproduced on this branch, which starts at 8ca05ad. After merging, delete the `known` value of this case in the test.
 - **Regression test:** `TestStressRoleSettings/transaction_timeout`, skipped until `STRESS_KNOWN=1` or the fix.
 
 ## Root cause

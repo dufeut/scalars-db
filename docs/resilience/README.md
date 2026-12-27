@@ -32,7 +32,6 @@ and set the entry's status to fixed.
 | [SDB-R05](SDB-R05.md) | Medium | The step that sets NOT NULL deadlocks with ordinary app transactions |
 | [SDB-R06](SDB-R06.md) | Medium | A backfill never ends when a trigger turns the value back into NULL |
 | [SDB-R07](SDB-R07.md) | Medium | A function in `public` can run inside the migration with its rights |
-| [SDB-R09](SDB-R09.md) | Medium | A `transaction_timeout` on the role or database ends migrations (Postgres 17+) |
 | [SDB-R10](SDB-R10.md) | Medium | Text with a NUL passes Check and fails halfway through a run |
 | [SDB-R11](SDB-R11.md) | Low | Planning cost grows between n^2 and n^3 with the steps of a revision, and ignores the context |
 | [SDB-R04](SDB-R04.md) | Low | Two bundles with one checksum can write different numbers |
@@ -41,13 +40,15 @@ and set the entry's status to fixed.
 
 ## Known before this work
 
-Being fixed on their own branch; not investigated here.
+Fixed on `main` at 463ba80 in another session, not investigated here. Merged with
+that commit, the tests for SDB-K02 and [SDB-R09](SDB-R09.md)
+(`transaction_timeout`) pass and all the open issues above still fail.
 
 | Issue | Summary |
 | --- | --- |
-| SDB-K01 | A bad backfill value leaves a revision partial; apply, rollback and a corrected bundle are then all refused |
+| SDB-K01 | (fix not checked) A bad backfill value leaves a revision partial; apply, rollback and a corrected bundle are then all refused |
 | SDB-K02 | A `statement_timeout` on the role or URL cancels migrations. Test: `TestStressRoleSettings/statement_timeout` |
-| SDB-K03 | Resuming a partial revision after a tool upgrade compares only the segment count, not the plan |
+| SDB-K03 | (fix not checked) Resuming a partial revision after a tool upgrade compares only the segment count, not the plan |
 
 ## Held up
 
