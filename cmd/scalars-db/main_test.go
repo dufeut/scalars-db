@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	scalarsdb "github.com/dufeut/scalars-db"
 )
 
 const sample = "../../contract/examples/shop-v2-v4.migrations.json"
@@ -131,5 +133,29 @@ func TestPlanMarksDestructive(t *testing.T) {
 	}
 	if !strings.Contains(out, "-- revision 1 create_shop\n") {
 		t.Errorf("revision 1 marked or missing:\n%s", out)
+	}
+}
+
+func TestRewriteText(t *testing.T) {
+	for want, x := range map[string]scalarsdb.Rewrite{
+		`rewrites table "a" for column "b"; its reads and writes wait meanwhile`:                      {Table: `"a"`, Column: `"b"`, Rows: scalarsdb.UnknownRows},
+		`rewrites table "a" (10000 rows) for column "b c"; its reads and writes wait meanwhile`:       {Table: `"a"`, Column: "\"b\nc\"", Rows: 10000},
+		`rewrites table "a" (about 1000000 rows) for column "b"; its reads and writes wait meanwhile`: {Table: `"a"`, Column: `"b"`, Rows: 1000000, Estimated: true},
+	} {
+		if got := rewriteText(x); got != want {
+			t.Errorf("want %s, got %s", want, got)
+		}
+	}
+}
+
+// Only a table that is large, or may be, is worth a warning.
+func TestPlanWarnsOfRewrites(t *testing.T) {
+	for rows, warns := range map[int64]bool{scalarsdb.UnknownRows: true, 0: false, 9999: false, 10000: true} {
+		var out bytes.Buffer
+		printResult(&out, &scalarsdb.Result{Action: scalarsdb.Plan, Revisions: []scalarsdb.RevisionResult{
+			{Version: 1, SQL: "SELECT 1;", Rewrites: []scalarsdb.Rewrite{{Table: `"a"`, Column: `"b"`, Rows: rows}}}}})
+		if got := strings.Contains(out.String(), "\n-- rewrites table"); got != warns {
+			t.Errorf("%d rows: warns %t, want %t", rows, got, warns)
+		}
 	}
 }

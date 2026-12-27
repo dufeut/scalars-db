@@ -39,7 +39,9 @@ With Go:
 `plan` and `plan-rollback` mark each revision that needs `--confirm-destroy`
 with ` (destructive)` after its name, and say below it which tables and columns
 go with their data and how many rows the table has now (an estimate, "about",
-above 10,000). Neither takes the lock or writes anything.
+above 10,000). They also say which tables are rewritten, with reads and writes
+waiting, if the table has 10,000 rows or more or the number is not known (see
+Large tables). Neither takes the lock or writes anything.
 
 `drift` compares the tables with the models at the version the database is at,
 and exits 1 when something is missing, extra or changed:
@@ -67,11 +69,13 @@ Flags:
 | `--json` | print the result as JSON on stdout |
 
 `--json` prints `{"action", "current", "revisions": [{"version", "revision",
-"name", "state", "sql", "destructive", "drops", "duration_ms"}]}`; `duration_ms` is an
+"name", "state", "sql", "destructive", "drops", "rewrites", "duration_ms"}]}`; `duration_ms` is an
 integer, `destructive` is true when running the revision in that direction
 needs `--confirm-destroy`, and `revisions` is `[]`, never `null`, when empty.
 `drops`, only in plans that drop data, is `[{"table", "column", "rows",
 "estimated"}]`: no `column` when the whole table goes, `rows` -1 when unknown.
+`rewrites`, only in plans that rewrite a table there is already, has the same
+form, for a table of any size.
 `drift` adds `"differences": [{"state", "kind", "table", "name", "want",
 "have"}]`, also `[]` when empty.
 
@@ -147,9 +151,15 @@ proportion to the table, with the app's writes (often reads too) waiting:
 - Adding a column whose type is a scalars domain with a check, such as
   `scalars.email`: Postgres rewrites the whole table, even when the column is
   nullable and has no backfill. `$db.domains: "false"` avoids the rewrite; the
-  check then only scans the table.
-- Changing a column's type.
+  check then only scans the table. Choose it when a project starts: set later,
+  it changes the type of every such column there is.
+- Changing a column's type, unless the values are stored the same and need no
+  check, such as `email` to `text`.
 - Making a column required, and adding a link, a unique or an index.
+
+`plan` and `plan-rollback` name the tables of the first two, which are the
+slowest: with the domain, a million short rows took 1.3 s, against 0.2 s for a
+link's index.
 
 `--table-lock-timeout` does not bound this: it limits the wait for a lock, not
 how long a statement holds it. Time the bundle on a copy of the database, and

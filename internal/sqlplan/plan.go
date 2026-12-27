@@ -33,6 +33,16 @@ type Statement struct {
 	SQL     string
 	Args    []any
 	Batched bool
+	// Rewrites is the column whose change makes Postgres rewrite its table, nil
+	// for most statements. A table the revision itself makes does not count.
+	Rewrites *Rewrite
+}
+
+// Rewrite is a column that is added, or changes type, by rewriting its whole
+// table, with the app's reads and writes waiting. The names are quoted: the
+// table's from before the revision, the column's from after the statement.
+type Rewrite struct {
+	Table, Column string
 }
 
 // Segment is a run of statements: one transaction, or, when Batched, batches

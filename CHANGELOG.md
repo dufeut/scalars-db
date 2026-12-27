@@ -24,6 +24,8 @@
   1 when something differs.
 - Added: `plan` and `plan-rollback` say which tables and columns go with their
   data, and how many rows the table has now.
+- Added: `plan` and `plan-rollback` warn of a column that is added or changed by
+  rewriting its whole table, with the app's reads and writes waiting.
 - Added: `--version`.
 - Added: binaries for Linux, macOS and Windows, and the image
   `ghcr.io/dufeut/scalars-db`, with each release.

@@ -206,7 +206,7 @@ func (r *runner) plan(ctx context.Context) (*Result, error) {
 	if err := r.planUnits(ctx, units, false); err != nil {
 		return nil, err
 	}
-	drops, err := r.drops(ctx, units)
+	impacts, err := r.impacts(ctx, units)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +217,7 @@ func (r *runner) plan(ctx context.Context) (*Result, error) {
 			state = StatePartial
 		}
 		res.Revisions = append(res.Revisions, RevisionResult{Version: u.version, Revision: u.revision, Name: unitName(u),
-			State: state, SQL: sqlplan.Text(u.plan.Segments[u.done:]), Destructive: needsConfirm(u, false), Drops: drops[i]})
+			State: state, SQL: sqlplan.Text(u.plan.Segments[u.done:]), Destructive: needsConfirm(u, false), Drops: impacts[i].drops, Rewrites: impacts[i].rewrites})
 	}
 	return res, nil
 }

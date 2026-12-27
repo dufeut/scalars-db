@@ -148,6 +148,17 @@ type Drop struct {
 	Estimated bool   `json:"estimated,omitempty"`
 }
 
+// Rewrite is a column that a revision adds, or changes the type of, by
+// rewriting its whole table: the app's reads and writes on the table wait
+// meanwhile, longer the larger it is. Column is its name afterwards; the rest
+// is as in Drop.
+type Rewrite struct {
+	Table     string `json:"table"`
+	Column    string `json:"column"`
+	Rows      int64  `json:"rows"`
+	Estimated bool   `json:"estimated,omitempty"`
+}
+
 // MarshalJSON writes revisions as [] when there are none, never null.
 func (r Result) MarshalJSON() ([]byte, error) {
 	type plain Result
@@ -180,26 +191,30 @@ type RevisionResult struct {
 	// ConfirmDestroy; set by Plan, PlanRollback, Apply and Rollback.
 	Destructive bool `json:"destructive"`
 	// Drops is what goes with its data; set by Plan and PlanRollback.
-	Drops    []Drop        `json:"-"`
+	Drops []Drop `json:"-"`
+	// Rewrites is what rewrites a table there is already; set by Plan and
+	// PlanRollback.
+	Rewrites []Rewrite     `json:"-"`
 	Duration time.Duration `json:"-"`
 }
 
 // revisionJSON is the stable JSON form of a RevisionResult: snake_case keys
 // and the duration as integer milliseconds.
 type revisionJSON struct {
-	Version     int    `json:"version"`
-	Revision    string `json:"revision"`
-	Name        string `json:"name"`
-	State       string `json:"state"`
-	SQL         string `json:"sql"`
-	Destructive bool   `json:"destructive"`
-	Drops       []Drop `json:"drops,omitempty"`
-	DurationMS  int64  `json:"duration_ms"`
+	Version     int       `json:"version"`
+	Revision    string    `json:"revision"`
+	Name        string    `json:"name"`
+	State       string    `json:"state"`
+	SQL         string    `json:"sql"`
+	Destructive bool      `json:"destructive"`
+	Drops       []Drop    `json:"drops,omitempty"`
+	Rewrites    []Rewrite `json:"rewrites,omitempty"`
+	DurationMS  int64     `json:"duration_ms"`
 }
 
 // MarshalJSON writes the stable JSON form (duration_ms is whole milliseconds).
 func (r RevisionResult) MarshalJSON() ([]byte, error) {
-	return json.Marshal(revisionJSON{r.Version, r.Revision, r.Name, r.State, r.SQL, r.Destructive, r.Drops, r.Duration.Milliseconds()})
+	return json.Marshal(revisionJSON{r.Version, r.Revision, r.Name, r.State, r.SQL, r.Destructive, r.Drops, r.Rewrites, r.Duration.Milliseconds()})
 }
 
 // UnmarshalJSON reads the form MarshalJSON writes.
@@ -208,6 +223,6 @@ func (r *RevisionResult) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &j); err != nil {
 		return err
 	}
-	*r = RevisionResult{j.Version, j.Revision, j.Name, j.State, j.SQL, j.Destructive, j.Drops, time.Duration(j.DurationMS) * time.Millisecond}
+	*r = RevisionResult{j.Version, j.Revision, j.Name, j.State, j.SQL, j.Destructive, j.Drops, j.Rewrites, time.Duration(j.DurationMS) * time.Millisecond}
 	return nil
 }

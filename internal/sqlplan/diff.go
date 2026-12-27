@@ -76,6 +76,14 @@ func (d *differ) add(format string, args ...any) {
 	d.pre = append(d.pre, Statement{SQL: fmt.Sprintf(format, args...)})
 }
 
+// rewrites records, when yes, that the last statement rewrites table t for
+// column c.
+func (d *differ) rewrites(yes bool, t *physical.Table, c *physical.Column) {
+	if o := d.from[t.Key]; yes && o != nil {
+		d.pre[len(d.pre)-1].Rewrites = &Rewrite{Table: o.name, Column: physical.Quote(c.Name)}
+	}
+}
+
 // tq is the quoted, qualified name of a table.
 func tq(t *physical.Table) string { return physical.QName(t.Schema, t.Name) }
 
@@ -260,6 +268,7 @@ func (d *differ) changeColumn(bt, at *physical.Table, bc, ac *physical.Column) {
 	if !sameType {
 		d.p.destructive = true
 		d.add("ALTER TABLE %s ALTER COLUMN %s TYPE %s USING %s", t, c, ac.Type, using(bc, ac))
+		d.rewrites(d.p.cat.ChangeRewrites(bc.Type, ac.Type), at, ac)
 	}
 	if bc.NotNull != ac.NotNull {
 		switch {

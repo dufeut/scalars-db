@@ -220,6 +220,11 @@ func printResult(w io.Writer, res *scalarsdb.Result) {
 			for _, d := range r.Drops {
 				fmt.Fprintf(w, "-- %s\n", dropText(d))
 			}
+			for _, x := range r.Rewrites {
+				if x.Rows == scalarsdb.UnknownRows || x.Rows >= slowRows {
+					fmt.Fprintf(w, "-- %s\n", rewriteText(x))
+				}
+			}
 			fmt.Fprint(w, r.SQL)
 			if !strings.HasSuffix(r.SQL, "\n") {
 				fmt.Fprintln(w)
@@ -269,17 +274,31 @@ func dropText(d scalarsdb.Drop) string {
 	if d.Column != "" {
 		s = "drops column " + d.Column + " of " + d.Table
 	}
-	switch {
-	case d.Rows == scalarsdb.UnknownRows:
-	case d.Estimated:
-		s += fmt.Sprintf(" (about %d rows)", d.Rows)
-	case d.Rows == 1:
-		s += " (1 row)"
-	default:
-		s += fmt.Sprintf(" (%d rows)", d.Rows)
-	}
-	return strings.NewReplacer("\n", " ", "\r", " ").Replace(s)
+	return oneLine(s + rowsText(d.Rows, d.Estimated))
 }
+
+// slowRows is from how many rows a rewrite is worth a warning; a smaller
+// table takes milliseconds.
+const slowRows = 10000
+
+// rewriteText warns of a table rewrite, on one line.
+func rewriteText(x scalarsdb.Rewrite) string {
+	return oneLine("rewrites table " + x.Table + rowsText(x.Rows, x.Estimated) + " for column " + x.Column + "; its reads and writes wait meanwhile")
+}
+
+func rowsText(n int64, estimated bool) string {
+	switch {
+	case n == scalarsdb.UnknownRows:
+		return ""
+	case estimated:
+		return fmt.Sprintf(" (about %d rows)", n)
+	case n == 1:
+		return " (1 row)"
+	}
+	return fmt.Sprintf(" (%d rows)", n)
+}
+
+func oneLine(s string) string { return strings.NewReplacer("\n", " ", "\r", " ").Replace(s) }
 
 func printError(w io.Writer, err error) {
 	var e *scalarsdb.Error

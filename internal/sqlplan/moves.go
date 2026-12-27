@@ -39,6 +39,7 @@ func (d *differ) addColumns() error {
 				d.fillNullable(at, ac)
 			}
 			d.add("ALTER TABLE %s ADD COLUMN %s", tq(at), d.columnDef(at, ac, nn))
+			d.rewrites(d.p.cat.AddRewrites(ac.Type), at, ac)
 		}
 		if len(sets) > 0 {
 			d.add("UPDATE %s SET %s", tq(at), strings.Join(sets, ", "))

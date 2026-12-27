@@ -96,26 +96,54 @@ func rollbackTx(tx pgx.Tx) {
 	_ = tx.Rollback(ctx)
 }
 
-// drops says, for each of units (in the order they would run), what it drops
-// with its data and how many rows the tables have now.
-func (r *runner) drops(ctx context.Context, units []*unit) ([][]Drop, error) {
-	out := make([][]Drop, len(units))
+// impact is what a plan says of one unit besides its SQL.
+type impact struct {
+	drops    []Drop
+	rewrites []Rewrite
+}
+
+// impacts says, for each of units (in the order they would run), what it
+// drops with its data and which tables it rewrites, and how many rows those
+// tables have now.
+func (r *runner) impacts(ctx context.Context, units []*unit) ([]impact, error) {
+	out := make([]impact, len(units))
 	counted := map[string]Drop{}
+	// rows counts the table named table before unit i.
+	rows := func(i int, table string) (int64, bool, error) {
+		name := nameNow(units[:i], table)
+		if r.pool == nil || name == "" || units[i].partial || units[0].partial {
+			return UnknownRows, false, nil
+		}
+		c, ok := counted[name]
+		if !ok {
+			c = r.countRows(ctx, name)
+			if ctx.Err() != nil {
+				return 0, false, fmt.Errorf("scalarsdb: count the rows of %s: %w", name, ctx.Err())
+			}
+			counted[name] = c
+		}
+		return c.Rows, c.Estimated, nil
+	}
 	for i, u := range units {
 		for _, l := range u.plan.Losses {
-			d := Drop{Table: l.Table, Column: l.Column, Rows: UnknownRows}
-			if name := nameNow(units[:i], l.Table); r.pool != nil && name != "" && !u.partial && !units[0].partial {
-				c, ok := counted[name]
-				if !ok {
-					c = r.countRows(ctx, name)
-					if ctx.Err() != nil {
-						return nil, fmt.Errorf("scalarsdb: count the rows of %s: %w", name, ctx.Err())
-					}
-					counted[name] = c
-				}
-				d.Rows, d.Estimated = c.Rows, c.Estimated
+			n, est, err := rows(i, l.Table)
+			if err != nil {
+				return nil, err
 			}
-			out[i] = append(out[i], d)
+			out[i].drops = append(out[i].drops, Drop{Table: l.Table, Column: l.Column, Rows: n, Estimated: est})
+		}
+		for _, seg := range u.plan.Segments[u.done:] {
+			for _, st := range seg.Statements {
+				w := st.Rewrites
+				if w == nil || nameNow(units[:i], w.Table) == "" { // a table made by an earlier unit has no rows yet
+					continue
+				}
+				n, est, err := rows(i, w.Table)
+				if err != nil {
+					return nil, err
+				}
+				out[i].rewrites = append(out[i].rewrites, Rewrite{Table: w.Table, Column: w.Column, Rows: n, Estimated: est})
+			}
 		}
 	}
 	return out, nil
