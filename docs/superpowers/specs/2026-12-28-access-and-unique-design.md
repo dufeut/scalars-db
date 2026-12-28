@@ -2,44 +2,45 @@
 
 Date: 2026-12-28. Status: `scalars` 0.12.0 and `unique` are built. **The part about
 access was revised on 2026-12-28 after research
-(`docs/research/2026-12-28-multi-tenant-access.md`) and waits for the owner's review.**
-What changed is listed under "Revision". Nothing of access is built.
+(`docs/research/2026-12-28-multi-tenant-access.md` and `2026-12-28-access-contract.md`)
+and waits for the owner's last review.** What changed is listed under "Revision". Nothing
+of access is built.
 
 Three repositories change: `scalars` (emails, kinds of models, files with `$db`),
 `scalars-gui` (Studio: the settings) and `scalars-db` (everything in the database).
 
-**Two parts below will change if the owner agrees to
-`docs/research/2026-12-28-access-contract.md`:** workspaces instead of companies, and a
-contract for any gateway instead of "The gateway in front".
-
 ## Why
 
 The owner wants to turn models into complete APIs with the least effort, for
-their own apps, with strong separation between the companies that use them.
+their own apps, with strong separation between the customers who use them.
 PostgREST makes an API from tables without code per app, but is only as safe as
 the rules inside Postgres. Written by hand, one forgotten rule shows one
-company's data to another. So they are generated from one choice per model.
+customer's data to another. So they are generated from one choice per model.
 
 ## Revision
 
 After the research, asked for by the owner:
 
-1. The company boundary is a wall of its own, which no other rule can open.
-2. A company's row is known by company and id together.
-3. Enums are stored as text with a check in projects with access.
-4. Old versions of Postgres are refused.
-5. Nothing gets into the API by accident, and `drift` reports what did.
-6. PostgREST accepts only passes of our own gateway, not Zitadel's tokens.
-7. The attack test is built before the rules.
-8. "Only my own rows" has its place in the roles file, but is not built yet.
-9. Who changed members and roles is recorded from the start.
+1. **Workspaces instead of companies.** A workspace holds the data and is the wall. An org
+   groups people and workspaces, and is who pays.
+2. The wall is a rule of its own, which no other rule can open.
+3. A row is known by workspace and id together.
+4. Enums are stored as text with a check in projects with access.
+5. Old versions of Postgres are refused.
+6. Nothing gets into the API by accident, and `drift` reports what did.
+7. **Any gateway can stand in front.** What it must do is a contract, `scalars-access/1`, with
+   a test. Our own gateway is one that follows it.
+8. The attack test is built before the rules.
+9. "Only my own rows" has its place in the roles file, but is not built yet.
+10. Who changed members and roles is recorded from the start.
 
 ## Goals
 
 - One choice per model says who may reach it. Leaving it out is safe.
-- No company can read, change or link to another company's rows, or learn of
-  them from an error.
-- A field, or several together, can be unique: per company where there are any.
+- Nobody can read, change or link to the rows of a workspace they aren't in, or learn of
+  them from an error. Also not between two workspaces of one org.
+- Works behind any gateway that follows the contract, and without one.
+- A field, or several together, can be unique: per workspace where there are any.
 - Emails are always lowercase.
 - Roles are the author's own, and change without a migration.
 - Projects that don't use this keep the same SQL and checksums.
@@ -48,10 +49,13 @@ After the research, asked for by the owner:
 
 - Customers' databases in Studio (`scalars-backend`). The owner's own apps only.
 - Turning access rules on, or changing a model's choice, once its table has rows.
-- Roles that each company defines for itself, rules per row ("only my own
+- Roles that each org defines for itself, rules per row ("only my own
   tickets") or per field. The first two are prepared, see "Roles".
 - History of changes, except to members and roles. Limits on requests, backups,
-  company single sign-on.
+  single sign-on per customer, invitations by email.
+- Data that all workspaces of an org share (`access: org`). It can come later without
+  changing existing rows.
+- Libraries or plug-ins for gateways, several identity providers for one app.
 - Running PostgREST or creating passwords.
 
 ## Anti-goals
@@ -72,18 +76,29 @@ does now. A default is never written. New settings, such as `index`, get a name 
 
 | Level | Key | Values, default first |
 | --- | --- | --- |
-| project | `access` | `none`, `company` |
-| **model (new level)** | `access` | `company`, `shared`, `private`, `companies`, `members` |
+| project | `access` | `none`, `workspace` |
+| **model (new level)** | `access` | `workspace`, `shared`, `private`, `orgs`, `org_members`, `workspaces`, `members` |
 | **model (new level)** | `unique` | a list; each entry is a field, or a list of fields that are unique together |
 
 ```json
 {
-  "$db": { "access": "company", "id_default": "uuidv7" },
-  "org": {
-    "company": { "$db": { "access": "companies" }, "name": "string" },
+  "$db": { "access": "workspace", "id_default": "uuidv7" },
+  "identity": {
+    "org": { "$db": { "access": "orgs" }, "name": "string" },
+    "org_member": {
+      "$db": { "access": "org_members" },
+      "org": { "type": "link", "to": "org", "$db": { "on_delete": "cascade" } },
+      "user_id": "string",
+      "role": { "type": "enum", "values": ["owner", "admin", "member"] }
+    },
+    "workspace": {
+      "$db": { "access": "workspaces" },
+      "org": { "type": "link", "to": "org", "$db": { "on_delete": "cascade" } },
+      "name": "string"
+    },
     "member": {
       "$db": { "access": "members" },
-      "company": { "type": "link", "to": "company", "$db": { "on_delete": "cascade" } },
+      "workspace": { "type": "link", "to": "workspace", "$db": { "on_delete": "cascade" } },
       "user_id": "string",
       "roles": { "type": "array", "items": "string", "$db": { "store": "array" } }
     }
@@ -105,25 +120,54 @@ does now. A default is never written. New settings, such as `index`, get a name 
 
 | Choice | Who gets in |
 | --- | --- |
-| `company` | members of the company, as far as their roles allow |
+| `workspace` | members of the workspace, as far as their roles allow |
 | `shared` | everybody signed in reads; nobody changes |
 | `private` | nobody |
-| `companies` | one sees the companies one is in; changing the name takes a role; new ones through `create_company`; nobody deletes |
-| `members` | as `company`, with the extra rules under "Handing out roles" |
+| `orgs`, `org_members`, `workspaces`, `members` | see "Orgs and workspaces" |
 
 "Nobody" is about the API. The owner's own login does everything, as today.
 
-With the project's `access` at `company`, `check` refuses:
+With the project's `access` at `workspace`, `check` refuses:
 
-- not exactly one `companies` and one `members` model
-- a `companies` model without a `name`, or with another required field
-- a `members` model without a required link to it named `company`, a required
-  `user_id` string and required `roles` as above, or with another required field
-- a field whose column would be named `org_id`
+- not exactly one model each for `orgs`, `org_members`, `workspaces` and `members`. Studio
+  adds all four.
+- one of them without the fields shown above, or with another required field
+- a field whose column would be named `workspace_id`, except the link of `members`; and
+  `org_id` on `members`
 - a model `access` while the project's is `none`, or on a model that is not a table
-- a link that would leak or can't be checked: from `shared` to anything but
-  `shared`, from `company` to `private` or `companies`, from `private` to `company`
-  or `members` (a private row has no company, and an id alone no longer names a row)
+- a link that would leak or can't be checked. A `workspace` model links to `workspace`,
+  `shared` and `members`; `shared` only to `shared`; `private` to anything but `workspace`
+  and `members` (it has no workspace, and an id alone no longer names a row). The four links
+  of the four models to each other are fixed.
+- a link to `members` with `restrict`, also as the default: one record would keep a person
+  from being removed. It must say `set_null` or `cascade`. Who must know later who did
+  something stores the `user_id` as well.
+
+### Orgs and workspaces
+
+As in the owner's other apps (`backend-template`):
+
+- A person is in orgs, an org has workspaces, and the data is in a workspace.
+- **A member of a workspace is always a member of its org.** The database holds this with a
+  link, so leaving the org is leaving all its workspaces at once.
+- In an org there are three fixed roles: `owner`, `admin`, `member`. They are about people and
+  workspaces, never about data. **An org's owner doesn't see what is in a workspace without
+  being in it.** They can add themselves, and that is recorded.
+- In a workspace the roles are those of the author's file, below.
+- `create_org(name)` makes the org, a first workspace of the same name, and the caller owner
+  of both. So who needs only one never sees the word.
+
+| | sees | adds and changes | removes |
+| --- | --- | --- | --- |
+| org | its members | the name: owner, admin | nobody |
+| org member | the org's members | owner; admin, but nothing about an owner | the same; anybody themselves |
+| workspace | its members; the org's owner and admin | the org's owner and admin; the name also with the right on `workspaces` | nobody |
+| member | the workspace's members; the org's owner and admin | the org's owner and admin; others with the right on `members` | the same; anybody themselves |
+
+- **An org always has an owner.** The last one can't leave or step down, also when two try at
+  the same moment.
+- A person is in an org once, and in a workspace once.
+- Orgs and workspaces are deleted with the owner's login only, since all data goes with them.
 
 ### Roles
 
@@ -140,7 +184,7 @@ The author keeps it in a file beside the bundle:
     "manager":    { "*": "full" },
     "sales":      { "sales:*": "write", "stock:product": "read" },
     "sales_lead": { "sales:*": "full" },
-    "hr":         { "hr:*": "full", "org:member": "full" },
+    "hr":         { "hr:*": "full", "identity:member": "full" },
     "viewer":     { "*": "read" }
   }
 }
@@ -152,10 +196,10 @@ The author keeps it in a file beside the bundle:
 - `read`; `write` is read, add and change; `full` is also delete. Or a list, such as
   `["read", "add"]` for somebody who reports but never edits.
 - The closest line counts: `sales:invoice`, then `sales:*`, then `*`.
-- `*` leaves out `companies` and `members`, so nobody hands out roles by accident.
-  They must be named.
+- `*` leaves out the four models of "Orgs and workspaces", so nobody hands out roles by accident.
+  `members` and `workspaces` can be named; `orgs` and `org_members` can't, their roles are fixed.
 - **`owner` always exists, may do everything, and can't be changed.** Whoever makes a
-  company gets it.
+  workspace gets it.
 - **A person can have several roles** and may do what any of them allows. A sales
   person who also does the wages has `sales` and `hr`.
 - What no role names, only owners can do. So a new model starts closed, and `roles`
@@ -170,21 +214,26 @@ Until it is built, `roles` refuses the word `own` with a message that says so. T
 row belongs is decided with the first app that needs it. It becomes one more condition
 in the rule for the roles; the wall stays as it is.
 
-**Handing out roles** needs the right on `members`, and then:
+**Handing out roles in a workspace** needs the right on `members`, and then:
 
 - one gives only roles whose every right one has. HR can't make a sales lead,
   nor touch the row of one.
 - only an owner makes or changes an owner.
-- nobody changes their own row, so one owner alone can't leave a company without any.
+- nobody changes their own row, except to leave.
+
+These don't bind the org's owner and admin: they may give any role in its workspaces, also to
+themselves. So a workspace without an owner can be put right. **It also means that they can
+get at its data whenever they want; what protects a workspace from them is the record, not a
+wall.**
 
 **Every change of a member is recorded**, whoever makes it, also by the owner's login:
-when, in which company, by whom, whose row, and the roles before and after. It is written
+when, in which org and workspace, by whom, whose row, and the roles before and after. It is written
 by a trigger in the same transaction into `scalars_api.member_log`. The API can't read,
-change or delete it, and it stays when the company is deleted. It holds user ids, no
+change or delete it, and it stays when the org is deleted. It holds user ids, no
 names or emails. How long it is kept, and a screen to read it, come with the first app.
 
-**Later, without changing any rule:** roles that each company defines for itself. The
-table with the rights then gets a company, empty for the author's own roles. And a
+**Later, without changing any rule:** roles that each org defines for itself. The
+table with the rights then gets an org, empty for the author's own roles. And a
 screen in Studio that writes the file.
 
 ### Unique
@@ -198,7 +247,7 @@ screen in Studio that writes the file.
 - **Renaming a field renames it in the list, in the same step,** in Studio and when
   `scalars-db` replays the steps. Removing a field that is in the list is refused by
   Studio until the entry is changed, since fewer fields make it stricter.
-- Per company on `company` models, over the whole table elsewhere.
+- Per workspace on `workspace` models, over the whole table elsewhere.
 - Rows with an empty value never clash, as is usual in Postgres.
 - For plain types, enums and single links. Refused on lists, embedded values,
   types stored as `jsonb`, and links with `one`, which are unique already.
@@ -218,12 +267,12 @@ screen in Studio that writes the file.
    whatever calls the API.
 2. In Hasura's settings. Live updates, but a second set of rules to keep in step,
    that covers only what goes through Hasura.
-3. A database per company. The strongest, but every migration and API runs once
-   per company. Remains possible for one large customer, with the same models.
+3. A database per customer. The strongest, but every migration and API runs once
+   per customer. Remains possible for one large customer, with the same models.
 
 **How `scalars-db` makes them**
 
-1. **As a part of the physical schema (chosen):** `org_id`, links, uniques and
+1. **As a part of the physical schema (chosen):** `workspace_id`, links, uniques and
    rules are built in `internal/physical` beside columns, so the existing diff,
    plan, rollback, `drift` and resume see them, in the same transaction.
 2. A separate script after each migration. The trial did this. A link added by a
@@ -243,13 +292,25 @@ screen in Studio that writes the file.
 **Roles**
 
 1. **Rights as data, asked for by every rule (chosen).** Changes at once, and roles
-   per company are possible later.
+   per org are possible later.
 2. Fixed roles written into the rules. A little faster, but every change is a
    migration of every table.
 3. Rights in the models file, as `$db`. One file less, but every change is a new
    version of the models.
 4. Roles in Zitadel's tokens. A change arrives when the token ends, and there they
-   don't differ by company.
+   don't differ by workspace.
+
+**Who holds the wall**
+
+1. **The workspace (chosen by the owner).** Fits companies with branches or clients that must
+   not see each other, and is how the owner's other apps work.
+2. The company alone. One level less, but such a company would need several accounts.
+
+**What stands in front**
+
+1. **A contract that any gateway can follow (chosen by the owner).** Costs a page of rules and
+   a test, and is a promise that is hard to change.
+2. Our own gateway as a part of the platform. Less to write, but everybody has to use it.
 
 **Emails in lowercase** are not a setting but a rule of the type, about one value, so
 they belong in `scalars`. `country` has the same with capital letters.
@@ -302,42 +363,50 @@ Errors: `not_value` becomes `not_embedded`, `not_entity` becomes `not_table`, an
 
 ## What is generated
 
-With `access: company`, for each `company` model:
+With `access: workspace`, for each `workspace` model:
 
-1. `org_id uuid NOT NULL`, linked to the companies table with `ON DELETE CASCADE`,
-   default `scalars_api.org()`, so a client never sends it.
-2. `PRIMARY KEY (org_id, id)`, and no second index. The same id can exist in two
-   companies, so "duplicate" tells nothing about another one. Later, tables can be split
-   by company without changing any row.
-3. Links to another `company` model, and to `members`, hold the company too:
-   `FOREIGN KEY (org_id, customer_id) REFERENCES ... (org_id, id)`. **Needed:
+1. `workspace_id uuid NOT NULL`, linked to the workspaces table with `ON DELETE CASCADE`,
+   default `scalars_api.workspace()`, so a client never sends it.
+2. `PRIMARY KEY (workspace_id, id)`, and no second index. The same id can exist in two
+   workspaces, so "duplicate" tells nothing about another one. Later, tables can be split
+   by workspace without changing any row.
+3. Links to another `workspace` model, and to `members`, hold the workspace too:
+   `FOREIGN KEY (workspace_id, customer_id) REFERENCES ... (workspace_id, id)`. **Needed:
    Postgres doesn't apply row rules when it checks a link.** With `set_null`:
-   `ON DELETE SET NULL (customer_id)`, or it would empty `org_id`. `members` has
-   `PRIMARY KEY (company_id, id)` for this, and `UNIQUE (company_id, user_id)`: a person is
-   in a company once.
+   `ON DELETE SET NULL (customer_id)`, or it would empty `workspace_id`. `members` has
+   `PRIMARY KEY (workspace_id, id)` for this, and `UNIQUE (workspace_id, user_id)`: a person is
+   in a workspace once.
 4. Row rules on, of two sorts:
-   - **the wall**, one `RESTRICTIVE` rule for everything: `org_id = (SELECT scalars_api.org())`
+   - **the wall**, one `RESTRICTIVE` rule for everything: `workspace_id = (SELECT scalars_api.workspace())`
    - **the roles**, one ordinary rule for each of read, add, change and delete:
-     `org_id = (SELECT scalars_api.org_can('sales:customer', 'change'))`
+     `workspace_id = (SELECT scalars_api.can('sales:customer', 'change'))`
 
    Ordinary rules are added up with OR, so a careless one opens the table. The wall must
    hold as well, whatever else there is. In brackets, so that each runs once for each
    statement, not once for each row.
 5. Rights for the signed-in role: to read and delete, and to add and change the
-   author's columns only. Never `org_id`, and `id` only when adding. **So "add or change"
+   author's columns only. Never `workspace_id`, and `id` only when adding. **So "add or change"
    in one request (upsert, `PUT`) is refused**: PostgREST would need to change `id`.
 6. **Enums as text with a check** of the values. Beside row rules Postgres uses no index
    for a filter on an enum: 18 ms against 0.3 ms among 200,000 rows. A new value changes
    the check. Projects without access keep enum types.
 
-**`org()` checks that the person is a member.** Comparing with the header alone is no wall:
-in a test, a careless rule and the id of another company in the header showed that
-company's rows. With the check it was a 403.
+**`workspace()` checks that the person is a member.** Comparing with the header alone is no wall:
+in a test, a careless rule and the id of another workspace in the header showed that
+workspace's rows. With the check it was a 403.
 
-`companies` and `members` get a wall too, on `id` and `company_id`: the companies one is in.
+**The four models of "Orgs and workspaces"** get a wall too. As one asks for them before
+choosing a workspace, it doesn't look at the header but at the row: is it of an org or a
+workspace that the person is in, or whose org they manage?
+
+- `org_members` has `UNIQUE (org_id, user_id)`.
+- `members` gets a column `org_id` that no client can write, filled from the workspace by a
+  trigger. With it, two links hold "in the workspace, so in the org":
+  `(workspace_id, org_id)` to `workspaces`, and `(org_id, user_id)` to `org_members` with
+  `ON DELETE CASCADE`.
 
 **The table of a `many` link** gets all of this too, with links that hold the
-company on both sides. Who may change the record may change its links. Not in the
+workspace on both sides. Who may change the record may change its links. Not in the
 trial, so it needs tests of its own.
 
 **Every table gets row rules on,** also `private` ones, in the transaction that
@@ -351,18 +420,22 @@ and `roles` of `members` are the exception, and those can't change.
 
 In a schema `scalars_api`, installed like `scalars` and not in the API:
 
-- `sub()`: the user, from the token's claims
-- `org()`: the company in the header `X-Org-Id`, if the user is a member. A company that
-  doesn't exist and one that the user isn't in give the same answer.
-- `org_can(model, action)`: the same, if one of the user's roles there allows this.
-  For both, otherwise **an error, never nothing or everything**:
-  `sign_in` (401), `choose_company` (400), `not_allowed_in_company` (403). It
-  looks in `members` each time, so removing somebody works at once.
-- `may_give(roles)`: the rules under "Handing out roles"
-- `my_orgs()`
+- `sub()`: the user, from the checked claims. **It also compares issuer and audience** with
+  what `apply` was told, since PostgREST checks no issuer and accepts a token without an
+  audience. Without a user, or if they differ: `sign_in` (401).
+- `workspace()`: the one in the header `X-Workspace-Id`, if the user is a member. Without the
+  header, or if it is no id: `choose_workspace` (400). Not a member, or there is no such
+  workspace: `not_allowed_in_workspace` (403), the same answer.
+- `can(model, action)`: the same, if one of the user's roles there allows this. Otherwise
+  `not_allowed` (403).
 
-And `create_company(name)` in `public`, in the API: makes a company with the
-caller as owner. Functions with the owner's rights set an empty `search_path`,
+  All three give **an error, never nothing or everything**, and look in `members` each time,
+  so removing somebody works at once.
+- `may_give(roles)`: the rules under "Handing out roles"
+- `my_orgs()`, `my_workspaces()` and `my_managed_orgs()`, for the four models
+
+And in `public`, in the API: `create_org(name)` and `create_workspace(org, name)`, which make
+the caller an owner. Functions with the owner's rights set an empty `search_path`,
 and only the signed-in role may run them.
 
 ### The server and its roles
@@ -388,49 +461,49 @@ or when the signed-in role is a superuser, has `BYPASSRLS`, or owns a table.
 **`drift` reports what the models don't know:** rules, tables, views, functions and
 rights that let the signed-in role in.
 
+**Who is trusted:** `apply` takes `--issuer` and `--audience` the first time, keeps them in
+`scalars_db`, and refuses with `api_identity_missing` when they are not there. Giving them again
+changes them, without a migration.
+
 **The rules trust whoever logs in as PostgREST to say who the user is.** Someone
 with that login can claim to be anybody, so its password is as secret as the
 database owner's, and no app may use it.
 
-### The gateway in front
+### What stands in front: the contract
 
-Nobody reaches PostgREST directly. `api-gateway`, which exists, stands before it:
+`contract/scalars-access-1.md` says what each part must do, so that each can be replaced:
 
-    browser or phone → api-gateway → PostgREST → Postgres
-                       who is it?                what may they do here?
+    identity provider → gateway → API engine → database
+    Zitadel, others     any       PostgREST,    the rules
+                                  own programs
 
-**The gateway says who somebody is; the database decides what they may do.** The gateway
-doesn't look at companies or roles, so a mistake in it can't mix up two companies for an
-honest user, and rights are always read together with the data.
+- **A gateway says who somebody is.** It hands on a signed token: its own, or that of the
+  identity provider. There may be none at all.
+- **The API engine checks the signature** and sets three values for the transaction: the
+  role, the claims and the headers.
+- **The database decides everything about workspaces and rights,** and trusts no other part
+  with it.
 
-It already signs people in, keeps the sessions, notices closed accounts within about 5
-minutes, checks the tokens of phones, and lets nobody call themselves someone else.
-Missing, and to be designed and built **in that repository**:
+In a test, one set of rules gave the same answers behind three fronts: a token signed as by a
+gateway, plain Caddy forwarding a sign-in token, and a program without PostgREST. The tokens
+came from a script, not from a real gateway or Zitadel.
 
-1. **A pass of its own.** For an app that asks for it, the gateway puts a signed token on
-   each request: the user's id, this app, the signed-in role, valid for one minute.
-   PostgREST knows only the gateway's public key. In a test it refused a token signed by
-   another key, a pass for another app, and one that had ended.
-2. **Requests from other sites.** Browsers now sign in with a cookie, which a browser also
-   sends for a page on a neighbouring address. So a change with a cookie must come from
-   the app's own address, or is refused.
-3. **Changing its key** without a pause: PostgREST knows the old and the next one at once
-   (tested).
-4. Limits on requests, by person and by company. Later.
+**A test for the front,** which knows only an address:
 
-This replaces three things of the first design: the signed-in role named like the
-issuer, checking the audience ourselves, and a job for Zitadel's keys.
+    scalars-db front <address> --token <good token> --workspace <id>
 
-What it costs: when the gateway is down, so is the API, so two of them run with their
-sessions in Postgres. And whoever has its key can be anybody, as with PostgREST's login.
+It tries tokens that are changed or have no signature, the workspace header twice, and headers
+that claim to be somebody. What needs other tokens (ended, without audience, of another issuer)
+it reads from a file, since only who issues them can make them. **Where a cookie signs in**, a
+change sent from another site as well.
 
-The database only needs the user's id in a checked token. So the rules don't depend on the
-gateway, and the attack test runs without it.
+The contract stays a **draft until two fronts pass**: Caddy with Zitadel, and `api-gateway`.
+`api-gateway` gets no special treatment. What it lacks (a token of its own, refusing changes
+from other sites, changing its key) has a design of its own, in that repository.
 
-**Where companies live:** in each app's database, as models. `api-gateway/DRAFT.md` puts
-companies and members in the gateway, and `docs/vision/` there in a service of their own.
-Rules in the database need them beside the data. If one list for all apps is wanted later,
-that service writes into these two tables, and the rules stay as they are.
+**Where orgs live:** in each app's database, as models, because the rules need them beside the
+data. If one list for all apps is wanted later, a service writes into these tables, and the
+rules stay as they are. This settles what `api-gateway/DRAFT.md` and its `docs/vision/` left open.
 
 ### PostgREST
 
@@ -438,12 +511,13 @@ A page in `docs/` with the settings from the trial (version 18):
 
 - `db-schemas = public` with `$db.tables: prefix`. PostgREST follows no links
   between schemas, so `check` warns about `schema`.
-- the public keys of the gateway as `jwt-secret`, and `jwt-aud` with the name of the app.
-  A token *without* an audience is accepted by PostgREST, so only the gateway's keys may
-  be in there, never Zitadel's.
-- reachable only from the gateway, on a private network
+- the public keys of the issuer as `jwt-secret`, and `jwt-aud` with the name of the app
+- the role: the claim `role` where a gateway of ours signs. A provider's token has none, so
+  there `jwt-role-claim-key = $.iss`, and a role named like the issuer, member of the
+  signed-in role (tested).
+- not reachable around the gateway, where there is one that signs people in
 - `db-max-rows`, and a `statement_timeout` on the signed-in role
-- how to give it the gateway's next key: it doesn't fetch keys
+- how to give it the issuer's next key: it doesn't fetch keys
 
 `apply` ends with `NOTIFY pgrst, 'reload schema'` when the project has access
 rules.
@@ -476,7 +550,7 @@ stay refused, so a typing mistake is noticed.
 - `$db` values can be lists, not only text: in the steps, the bundle's schema and
   Studio's catalogue. Only `unique` uses it.
 - `$db` no longer has to be taken out before `scalars` sees a file.
-- Project settings: "Companies". Turning it on offers to add the two models.
+- Project settings: "Workspaces". Turning it on adds the four models.
 - On a model: who may reach it, as three choices with a sentence each.
 - Three kinds of models: "Model", "Embedded" and "Virtual", instead of "entity" and
   "value", also in the steps (`set_model_kind`).
@@ -499,12 +573,12 @@ before they change anything. `contract/` and Studio's copy change together.
 | `access` of the project or a model, table empty | works |
 | the same with rows | refused before anything is changed: `access_needs_empty_table` |
 
-The last needs an answer to "which company do these rows belong to?", so it waits
+The last needs an answer to "which workspace do these rows belong to?", so it waits
 for the first app that needs it.
 
 ## How we know that it works
 
-**The attack test.** From the trial: two companies with rows in every table, and
+**The attack test.** Two orgs, one of them with two workspaces, with rows in every table, and
 one tries everything on the other's.
 
     scalars-db attack <bundle> --db <url>
@@ -512,7 +586,7 @@ one tries everything on the other's.
 It runs at an empty test database that is at the bundle's version, and refuses one
 with rows. It makes rows from the examples that `scalars` has for each type, acts
 as each role in the file, tries what it may and may not do, and compares every row
-of the other company before and after. It
+of the other workspaces before and after. It
 exits 1 if one thing gets through. Every app runs it in its CI. It also fails for
 everything that `drift` and `apply` look for, above.
 
@@ -522,11 +596,15 @@ done when it passes.
 **In this repository's own tests**, besides:
 
 - over HTTP, with a real PostgREST: expired, unsigned and changed passes, passes for
-  another app, Zitadel's own tokens, wrong and double company headers
-- **a careless rule** (`USING (true)`) on every table, with the id of the other company in
+  another app or of another issuer, wrong and double workspace headers
+- **a careless rule** (`USING (true)`) on every table, with the id of the other workspace in
   the header: still nothing gets through
-- one connection used by two companies in turn, and a member removed between two requests
-- whether estimated counts tell something about another company
+- one connection used by two workspaces in turn, and a member removed between two requests
+- the org's owner, who is not in the workspace, gets none of its rows
+- leaving the org ends every workspace of it at once, and two last owners who leave at the
+  same moment leave one
+- somebody whom records link to can be removed
+- whether estimated counts tell something about another workspace
 - a filter on an enum uses its index
 - **the 16 deliberate breaks of the trial**, each of which the attack must notice
 - one break counts double: a rule for adding that lets everything through was
@@ -537,6 +615,8 @@ done when it passes.
 - golden SQL for projects without `access` stays byte for byte the same
 
 ## What the trial showed (2026-12-28)
+
+It had companies, one level, where there are now workspaces.
 
 Throwaway code, PostgREST 18.0, Postgres 18, a ticket app of 7 models, made by
 Studio's own code into a bundle:
@@ -558,13 +638,13 @@ Not tried: a real Zitadel, `many` links, tables that have rows already, Postgres
 ## Limits we accept
 
 - A filter on a decimal uses no index beside row rules, so it reads all rows of the
-  company. The same for searching inside a text.
-- A private model can't link to a company's rows in the first version.
+  workspace. The same for searching inside a text.
+- A private model can't link to a workspace's rows in the first version.
 - A request that is running when somebody is removed ends normally; the time limit
   bounds it.
-- A hole in Postgres or in the generator reaches all companies at once. Before companies
+- A hole in Postgres or in the generator reaches all customers at once. Before customers
   that the owner doesn't know come in, somebody from outside tries to break it.
-- One company alone can't be restored from a backup. That needs an export per company,
+- One org alone can't be restored from a backup. That needs an export per org,
   before the first one that pays.
 - A function written by hand can go around the rules if it has the owner's rights.
   The attack test names it; checking it is up to its author.
@@ -584,10 +664,10 @@ Each part works alone, and gets its own plan and approval.
    Done.
 3. **Access,** in this order: the attack test, failing; the rules until it passes; roles
    and the record of members; Studio.
-4. **The gateway's pass** and requests from other sites, in `api-gateway`, with a design of
-   its own. Can be done beside 3.
-5. **The PostgREST page,** with a test through all of it: a real Zitadel, the gateway,
-   PostgREST. No app goes live before this.
+4. **The PostgREST page and the test of the front,** passed with Caddy and a real Zitadel. No app
+   goes live before this.
+5. **`api-gateway` follows the contract,** with a design of its own, there. Can be done beside 3.
+   When it passes, the contract is no longer a draft.
 
 Then one real, small app, to see whether this is faster than `backend-template`.
 
@@ -599,19 +679,21 @@ Then one real, small app, to see whether this is faster than `backend-template`.
 - roles that can be configured later
 - `$kind`: `table` (writing it is optional), `embedded`, and `virtual` for models that are only checked
 - for the owner's own apps
-- the changes 1 to 5 and 7 to 9 under "Revision" (2026-12-28)
-
-**Waits for the owner:** the gateway in front (6), and companies in each app's database.
+- everything under "Revision": the changes after the research, workspaces instead of
+  companies, and a contract instead of our own gateway (2026-12-28)
 
 ## Calls made here, not by the owner
 
 1. Only the role `owner` is built in. Everything else about roles is in the author's file.
 2. One gives only rights one has.
-3. The list of companies and their members are models of the author's, marked as such.
+3. Orgs, workspaces and their members are models of the author's, marked as such.
 4. `access` can't change on a table with rows in the first version.
 5. A virtual model can't be stored in any way, also not by copying one field.
-6. A person is in a company once, and private models don't link to a company's rows.
-7. The names: `org_id`, `X-Org-Id`, `scalars_api`, `attack`.
+6. Private models don't link to a workspace's rows.
+7. The fixed roles in an org, and who may do what there, taken from `backend-template` without
+   its `viewer`.
+8. The API deletes no org and no workspace, unlike `backend-template`.
+9. The names: `workspace_id`, `X-Workspace-Id`, `scalars_api`, `attack`, `front`.
 
 ## Left to the builder
 

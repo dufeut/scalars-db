@@ -1,0 +1,85 @@
+# scalars-access/1
+
+**Draft, 2026-12-28. Nothing here is built, and it can still change.** It stays a draft until two
+different fronts pass the test in F. Why it is as it is: `docs/research/2026-12-28-access-contract.md`.
+
+What each part between a user and the data must do, so that each can be replaced. MUST, SHOULD
+and MAY as in RFC 2119.
+
+    identity provider → gateway → API engine → database
+
+| Part | Decides | Must not decide |
+| --- | --- | --- |
+| Gateway, may be left out | who is it? | workspaces, roles, rights |
+| API engine | is the token good? | rights |
+| Database | is this person in this workspace, and what may they do? | |
+
+## A. Who it is: gateway → API engine
+
+A signed token in `Authorization: Bearer`.
+
+| | |
+| --- | --- |
+| Signature | MUST be asymmetric (ES256, RS256 or EdDSA), with a `kid`. Never `none`, never a shared secret |
+| `iss`, `aud`, `sub`, `exp` | MUST be there. `aud` names this app. `sub` never changes and is never given to another person |
+| Lifetime | SHOULD be a minute when a gateway makes it; MUST NOT be over an hour |
+| Keys | MUST be published as a JWK Set. Old and next key overlap during a change |
+| Roles, rights, workspaces in the token | MAY be there, and are ignored |
+| Issuers | exactly one per app. With two, the same `sub` could be two people |
+
+Who makes the token is open. **Two ways fulfil it:**
+
+- **Issuing:** the gateway signs people in and signs a token of its own. For browsers with a
+  cookie. Ours would do this.
+- **Forwarding:** the token of the identity provider passes through. Any proxy can do it, or none.
+  The client then holds the token itself, and closed accounts work until it ends.
+
+A gateway that signs people in with a cookie MUST also refuse changes that come from other sites.
+
+## B. Where: which workspace
+
+`X-Workspace-Id`, an id, once. **It is a wish, never proof.** The gateway MUST refuse it twice
+and MUST NOT need to know whether the person is a member.
+
+## C. What reaches the database: API engine → Postgres
+
+In each transaction, and only for it (`SET LOCAL`):
+
+| Setting | Holds |
+| --- | --- |
+| `role` | the signed-in role, with no rights of its own beyond the rules |
+| `request.jwt.claims` | the checked claims, as JSON |
+| `request.headers` | the headers, as JSON, names in small letters |
+
+These are PostgREST's names, so it needs no adapter. A program of our own sets the three and is
+under the same rules. The engine MUST have checked the token: the database can't check signatures.
+
+**The database checks `iss` and `aud` again**, against what was set at `apply`. PostgREST checks no
+issuer, and accepts a token without an audience.
+
+## D. What they may do
+
+- Each model's `access`, in the bundle.
+- The rights of each role, in `scalars-roles/1`. The actions are `read`, `add`, `change`, `delete`.
+- Closed unless allowed. The wall holds whatever the roles say.
+
+## E. Answers
+
+| Code | HTTP | When |
+| --- | --- | --- |
+| `sign_in` | 401 | no user, or issuer or audience are wrong |
+| `choose_workspace` | 400 | no workspace, or it is not an id |
+| `not_allowed_in_workspace` | 403 | not a member, or it doesn't exist: the same answer |
+| `not_allowed` | 403 | a member, without the right |
+
+## F. How one proves it
+
+A contract that nobody can test is only advice. Two tests, usable on their own:
+
+1. **The database:** `scalars-db attack`.
+2. **The front:** `scalars-db front`, a test that is pointed at an address and tries bad tokens, missing audience,
+   wrong issuer, double headers, a header that claims to be somebody, a change from another site,
+   and a key change. It knows nothing of the gateway behind the address.
+
+As in Kubernetes' Gateway API: a small core that everybody must pass, extras named apart, and
+a result that counts for one version of the contract.

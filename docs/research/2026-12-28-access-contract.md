@@ -1,6 +1,6 @@
 # Access as a contract, not as a part of our gateway
 
-Date: 2026-12-28. Status: **proposal for the owner, nothing decided or built.** It comes
+Date: 2026-12-28. Status: **approved by the owner on 2026-12-28, nothing built.** It comes
 from two questions: can access work with any gateway, and why companies and not workspaces?
 
 **Measured** = tried here with Postgres 18, PostgREST 18.0 and Caddy 2.11.9 in throwaway
@@ -30,81 +30,9 @@ containers. The rest is from the sources at the end, or marked as our own judgem
 The database is the only place that decides about rights. So any part before it can be
 replaced, and a mistake there isn't a way into other workspaces for an honest user.
 
-## The contract: `scalars-access/1` (draft)
+## The contract
 
-MUST, SHOULD and MAY as in RFC 2119.
-
-### A. Who it is: gateway → API engine
-
-A signed token in `Authorization: Bearer`.
-
-| | |
-| --- | --- |
-| Signature | MUST be asymmetric (ES256, RS256 or EdDSA), with a `kid`. Never `none`, never a shared secret |
-| `iss`, `aud`, `sub`, `exp` | MUST be there. `aud` names this app. `sub` never changes and is never given to another person |
-| Lifetime | SHOULD be a minute when a gateway makes it; MUST NOT be over an hour |
-| Keys | MUST be published as a JWK Set. Old and next key overlap during a change |
-| Roles, rights, workspaces in the token | MAY be there, and are ignored |
-| Issuers | exactly one per app. With two, the same `sub` could be two people |
-
-Who makes the token is open. **Two ways fulfil it:**
-
-- **Issuing:** the gateway signs people in and signs a token of its own. For browsers with a
-  cookie. Ours would do this.
-- **Forwarding:** the token of the identity provider passes through. Any proxy can do it, or none.
-  The client then holds the token itself, and closed accounts work until it ends.
-
-A gateway that signs people in with a cookie MUST also refuse changes that come from other sites.
-
-### B. Where: which workspace
-
-`X-Workspace-Id`, an id, once. **It is a wish, never proof.** The gateway MUST refuse it twice
-and MUST NOT need to know whether the person is a member.
-
-### C. What reaches the database: API engine → Postgres
-
-In each transaction, and only for it (`SET LOCAL`):
-
-| Setting | Holds |
-| --- | --- |
-| `role` | the signed-in role, with no rights of its own beyond the rules |
-| `request.jwt.claims` | the checked claims, as JSON |
-| `request.headers` | the headers, as JSON, names in small letters |
-
-These are PostgREST's names, so it needs no adapter. A program of our own sets the three and is
-under the same rules. The engine MUST have checked the token: the database can't check signatures.
-
-**The database checks `iss` and `aud` again**, against what was set at `apply`. PostgREST checks no
-issuer, and accepts a token without an audience.
-
-### D. What they may do
-
-- Each model's `access`, in the bundle.
-- The rights of each role, in `scalars-roles/1`. The actions are `read`, `add`, `change`, `delete`.
-- Closed unless allowed. The wall holds whatever the roles say.
-
-### E. Answers
-
-| Code | HTTP | When |
-| --- | --- | --- |
-| `sign_in` | 401 | no user, or issuer or audience are wrong |
-| `choose_workspace` | 400 | no workspace, or it is not an id |
-| `not_allowed_in_workspace` | 403 | not a member, or it doesn't exist: the same answer |
-| `not_allowed` | 403 | a member, without the right |
-
-### F. How one proves it
-
-A contract that nobody can test is only advice. Two tests, usable on their own:
-
-1. **The database:** `scalars-db attack`, as designed.
-2. **The front:** a test that is pointed at an address and tries bad tokens, missing audience,
-   wrong issuer, double headers, a header that claims to be somebody, a change from another site,
-   and a key change. It knows nothing of the gateway behind the address.
-
-As in Kubernetes' Gateway API: a small core that everybody must pass, extras named apart, and
-a result that counts for one version of the contract.
-
-**Our own gateway gets no special treatment.** It is done when it passes the same test.
+It is now `contract/scalars-access-1.md`. "Rule B" below is its section B.
 
 ## Measured: one set of rules, three fronts
 
