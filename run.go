@@ -428,16 +428,39 @@ func (r *runner) probe(ctx context.Context, u *unit) error {
 		if n == 0 {
 			continue
 		}
-		var ok bool
-		if err := r.db.QueryRow(ctx, p.Valid, arg...).Scan(&ok); err != nil {
-			return stmtErr(ctx, u.version, sqlplan.Statement{SQL: p.Valid}, err)
-		}
-		if !ok {
-			return refuse("it breaks the column's check, or links to a row that does not exist")
+		if p.Valid != "" {
+			var ok bool
+			if err := r.db.QueryRow(ctx, p.Valid, arg...).Scan(&ok); err != nil {
+				return stmtErr(ctx, u.version, sqlplan.Statement{SQL: p.Valid}, err)
+			}
+			if !ok {
+				return refuse("it breaks the column's check, or links to a row that does not exist")
+			}
 		}
 		if p.OneRow && n > 1 {
 			return refuse("the column is unique and more than one row needs a value")
 		}
+	}
+	return nil
+}
+
+// duplicates refuses a revision, in either direction, that makes fields unique
+// which more than one row shares, before it changes anything. The message never
+// holds the values.
+func (r *runner) duplicates(ctx context.Context, u *unit) error {
+	for _, d := range u.plan.Duplicates {
+		var n int64
+		if err := r.db.QueryRow(ctx, d.SQL, bindArgs(d.Args)...).Scan(&n); err != nil {
+			return stmtErr(ctx, u.version, sqlplan.Statement{SQL: d.SQL}, err)
+		}
+		if n == 0 {
+			continue
+		}
+		many := fmt.Sprintf("%d values are", n)
+		if n == 1 {
+			many = "1 value is"
+		}
+		return coded(errs.DuplicateValues, u.version, "revision %d makes %s unique in %s, but %s in more than one row; change those rows first; nothing of the revision was applied", u.version, strings.Join(d.Fields, " with "), d.Model, many)
 	}
 	return nil
 }
@@ -487,6 +510,12 @@ func stmtErr(ctx context.Context, version int, st sqlplan.Statement, err error) 
 	if errors.As(err, &pg) && pg.Code == "23502" && strings.Contains(st.SQL, " ADD COLUMN ") && strings.Contains(st.SQL, " NOT NULL") {
 		return &errs.Error{Code: errs.BackfillRequired, Version: version, Err: err,
 			Message: fmt.Sprintf("revision %d adds a required column to a table that has rows, and the step gives no backfill value (%s): %s", version, pg.Message, st.SQL)}
+	}
+	if errors.As(err, &pg) && pg.Code == "23505" && strings.Contains(st.SQL, " ADD CONSTRAINT ") {
+		// Written after the check for duplicates. Postgres's message has only
+		// the constraint's name; the value is in its detail, which is left out.
+		return &errs.Error{Code: errs.DuplicateValues, Version: version, Err: err,
+			Message: fmt.Sprintf("revision %d: two rows got the same value while it ran; change one and run again: %s", version, st.SQL)}
 	}
 	if failCode(err) == errs.TableLocked {
 		return &errs.Error{Code: errs.TableLocked, Version: version, Err: err,

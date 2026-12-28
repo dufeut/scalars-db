@@ -19,6 +19,12 @@ import (
 // model after v2.
 func filled(t *testing.T, up, down, person string) []byte {
 	t.Helper()
+	return filledFrom(t, `{"name":"string","alias":{"type":"string","nullable":true}}`, up, down, person)
+}
+
+// filledFrom is filled with v1 as the person model of the first version.
+func filledFrom(t *testing.T, v1, up, down, person string) []byte {
+	t.Helper()
 	marks := func(steps string) []any {
 		out := []any{}
 		for range js(t, steps).([]any) {
@@ -26,7 +32,6 @@ func filled(t *testing.T, up, down, person string) []byte {
 		}
 		return out
 	}
-	const v1 = `{"name":"string","alias":{"type":"string","nullable":true}}`
 	return genesis(t, "filled",
 		map[string]any{
 			"up":       js(t, `[{"kind":"add_domain","name":"app","contents":{"team":{"title":"string"},"person":`+v1+`}}]`),

@@ -144,6 +144,9 @@ func (r *runner) applyUnit(ctx context.Context, u *unit) (RevisionResult, error)
 		if err := r.probe(ctx, u); err != nil {
 			return RevisionResult{}, err
 		}
+		if err := r.duplicates(ctx, u); err != nil {
+			return RevisionResult{}, err
+		}
 	}
 	if u.done == len(segs) { // nothing to run: only the record
 		if err := r.inTx(ctx, func(tx pgx.Tx) error { return record(tx, len(segs)) }); err != nil {

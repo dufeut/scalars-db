@@ -24,6 +24,7 @@ const (
 	PartialRevision         Code = "partial_revision"
 	DestructiveNotConfirmed Code = "destructive_not_confirmed"
 	BackfillRequired        Code = "backfill_required"
+	DuplicateValues         Code = "duplicate_values"
 	EnumValueRemoved        Code = "enum_value_removed"
 	UnsupportedServer       Code = "unsupported_server"
 	LockTimeout             Code = "lock_timeout"

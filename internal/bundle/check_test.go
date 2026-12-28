@@ -330,3 +330,31 @@ func TestCheckWrittenTableKind(t *testing.T) {
 		}
 	}
 }
+
+// unique is set, follows a rename and is cleared, up and down.
+func TestCheckUnique(t *testing.T) {
+	const rest = `"risk":{"up":[[]],"down":[[]]},"hasProblems":false,"createdAt":"2026-01-01T00:00:00.000Z","scalarsVersion":"0.12.0","checksum":""`
+	const set = `{"kind":"set_db","target":{"level":"model","domain":"d","model":"m"},"key":"unique",`
+	raw := `{"format":"scalars-migrations/1","project":{"id":"p","name":"P"},"from":null,"to":{"version":4,"checksum":""},"base":{},"revisions":[
+		{"revision":"001","version":1,"name":"a","message":"a",` + rest + `,
+		 "up":[{"kind":"add_domain","name":"d","contents":{"m":{"x":"string","y":"string"}}}],
+		 "down":[{"kind":"remove_domain","name":"d","contents":{"m":{"x":"string","y":"string"}}}],
+		 "snapshot":{"d":{"m":{"x":"string","y":"string"}}}},
+		{"revision":"002","version":2,"name":"b","message":"b",` + rest + `,
+		 "up":[` + set + `"to":["x",["y","x"]]}],"down":[` + set + `"from":["x",["y","x"]]}],
+		 "snapshot":{"d":{"m":{"$db":{"unique":["x",["y","x"]]},"x":"string","y":"string"}}}},
+		{"revision":"003","version":3,"name":"c","message":"c",` + rest + `,
+		 "up":[{"kind":"rename_field","domain":"d","model":"m","from":"x","to":"z","rewrites":[]}],
+		 "down":[{"kind":"rename_field","domain":"d","model":"m","from":"z","to":"x","rewrites":[],"reversed":true}],
+		 "snapshot":{"d":{"m":{"$db":{"unique":["z",["y","z"]]},"z":"string","y":"string"}}}},
+		{"revision":"004","version":4,"name":"d","message":"d",` + rest + `,
+		 "up":[` + set + `"from":["z",["y","z"]]}],"down":[` + set + `"to":["z",["y","z"]]}],
+		 "snapshot":{"d":{"m":{"z":"string","y":"string"}}}}]}`
+	if err := checkEdited(t, raw, true); err != nil {
+		t.Fatal(err)
+	}
+	bad := replaceLast(t, raw, `["z",["y","z"]]},"z"`, `["x",["y","x"]]},"z"`)
+	if e := wantCode(t, checkEdited(t, bad, true), errs.SnapshotMismatch); e.Version != 3 {
+		t.Errorf("version = %d", e.Version)
+	}
+}

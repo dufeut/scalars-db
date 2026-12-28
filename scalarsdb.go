@@ -37,6 +37,7 @@ const (
 	PartialRevision         = errs.PartialRevision
 	DestructiveNotConfirmed = errs.DestructiveNotConfirmed
 	BackfillRequired        = errs.BackfillRequired
+	DuplicateValues         = errs.DuplicateValues
 	EnumValueRemoved        = errs.EnumValueRemoved
 	UnsupportedServer       = errs.UnsupportedServer
 	LockTimeout             = errs.LockTimeout

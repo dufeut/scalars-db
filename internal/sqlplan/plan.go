@@ -68,7 +68,8 @@ type RevisionPlan struct {
 	Segments                 []Segment
 	NeedsServer              int
 	Destructive              bool
-	Probes                   []Probe // to check before the first segment
+	Probes                   []Probe      // to check before the first segment
+	Duplicates               []Duplicates // to check after Probes, also before a rollback
 	Losses                   []Loss
 	// Before maps each table there is after the revision, and was before it,
 	// to its name then. nil when the revision changes no table.
@@ -99,6 +100,7 @@ type planner struct {
 	origins     origins // nil until the first diff
 	holding     holding // nil until the first diff
 	probes      []Probe
+	duplicates  []Duplicates
 	losses      []Loss
 	last        *physical.Schema // after the last diff
 	built       *physical.Schema // of the models file builtOf: the next step starts from it
@@ -282,7 +284,7 @@ func (p *planner) result(rp *RevisionPlan) *RevisionPlan {
 		rp.NeedsServer = uuidv7Server
 	}
 	rp.Destructive = p.destructive
-	rp.Probes = p.probes
+	rp.Probes, rp.Duplicates = p.probes, p.duplicates
 	// A table that goes takes its columns with it, also those dropped first.
 	for _, l := range p.losses {
 		if l.Column == "" || !slices.Contains(p.losses, Loss{Table: l.Table}) {

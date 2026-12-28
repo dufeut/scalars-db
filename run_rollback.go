@@ -136,6 +136,9 @@ func (r *runner) rollbackUnit(ctx context.Context, u *unit) (RevisionResult, err
 	r.log.Info("rolling back revision", "version", u.version, "revision", u.revision)
 	r.emit(Event{Kind: RevisionStarted, Version: u.version, Revision: u.revision})
 	t0 := time.Now()
+	if err := r.duplicates(ctx, u); err != nil {
+		return RevisionResult{}, err
+	}
 	var stmtFail error
 	// One transaction is safe: a down-direction ADD VALUE only arises when the up step removed an enum value, which is refused.
 	err := r.inTx(ctx, func(tx pgx.Tx) error {

@@ -20,6 +20,7 @@ type differ struct {
 	pre, batch, post []Statement
 	droppedFK        map[string]bool // table key + "\x00" + column key
 	fills            []fill
+	touched          map[string]bool // as droppedFK: columns whose values the step changes
 }
 
 // fill is a column added or changed nullable, to be backfilled then set NOT
@@ -42,7 +43,7 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 		p.origins, p.holding = originsOf(before), holdingOf(before)
 	}
 	p.holding = p.holding.follow(h) // the keys of after, as in d.b
-	d := &differ{p: p, b: h.remap(before), a: after, h: h, from: p.origins, droppedFK: map[string]bool{}}
+	d := &differ{p: p, b: h.remap(before), a: after, h: h, from: p.origins, droppedFK: map[string]bool{}, touched: map[string]bool{}}
 	p.origins = p.origins.follow(h, after)
 	p.last = after
 	d.schemas()
@@ -65,6 +66,7 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 	if err := d.backfills(); err != nil {
 		return nil, err
 	}
+	d.duplicates()
 	// A new enum value cannot be used in the transaction that adds it, so
 	// the ADD VALUEs commit first, in a segment nothing is merged into.
 	segs := appendSegments(nil, Segment{Statements: d.enumAdds, sealed: true})
@@ -272,6 +274,7 @@ func (d *differ) changeColumn(bt, at *physical.Table, bc, ac *physical.Column) {
 			d.p.destructive = true
 		}
 		d.add("ALTER TABLE %s ALTER COLUMN %s TYPE %s USING %s", t, c, ac.Type, using(bc, ac))
+		d.convert(at, bc, ac)
 		d.rewrites(d.p.cat.ChangeRewrites(bc.Type, ac.Type), at, ac)
 	}
 	if bc.NotNull != ac.NotNull {
@@ -297,7 +300,10 @@ func (d *differ) changeColumn(bt, at *physical.Table, bc, ac *physical.Column) {
 
 // using is the USING expression that converts a column to its new type.
 func using(bc, ac *physical.Column) string {
-	c := physical.Quote(ac.Name)
+	return convertSQL(physical.Quote(ac.Name), bc, ac)
+}
+
+func convertSQL(c string, bc, ac *physical.Column) string {
 	switch {
 	case bc.Type == "jsonb" && strings.HasSuffix(ac.Type, "[]"):
 		return "ARRAY(SELECT pg_catalog.jsonb_array_elements_text(" + c + "))::" + ac.Type

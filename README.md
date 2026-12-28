@@ -115,6 +115,22 @@ run, 2 bad usage.
 
 (Progress lines go to stderr, the rest to stdout; `...` marks lines left out.)
 
+## Unique fields
+
+`"$db": { "unique": ["code", ["year", "number"]] }` on a model makes `code`
+unique, and `year` with `number` together. Plain types, enums and single links
+can be unique; lists, embedded models and what is stored as `jsonb` cannot.
+
+- Rows with an empty value never clash. Capital letters count.
+- `apply` and `rollback` look for duplicates before a revision changes anything,
+  also those its own backfill or a change of type would make. They stop with
+  `duplicate_values`: the fields and how many values, never the values.
+- A duplicate written while the revision runs stops it too. Change the row and run
+  it again.
+- Adding one locks the table while Postgres builds the index.
+- Postgres can't index a very long text (about 2,700 bytes and up): it then
+  refuses the row.
+
 ## Errors
 
 Errors print as `error[<code>]: <message>`, with `  --> revision <n>` on a
@@ -124,7 +140,7 @@ second line when the error belongs to a revision. Codes: `invalid_bundle`,
 `scalars_too_old`, `scalars_missing`, `project_mismatch`, `behind_bundle`,
 `ahead_of_bundle`, `ahead_of_target`, `rollback_beyond_bundle`,
 `partial_revision`, `destructive_not_confirmed`, `backfill_required`,
-`enum_value_removed`, `unsupported_server`, `lock_timeout`,
+`duplicate_values`, `enum_value_removed`, `unsupported_server`, `lock_timeout`,
 `table_locked`, `sql_failed`.
 
 `table_locked` means the app or another session was using the table, or that

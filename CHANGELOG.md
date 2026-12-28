@@ -7,6 +7,11 @@
   checked and never stored. `set_model_kind` uses the same three words. Bundles
   with `$value`, or any other unknown `$` key on a model, are refused
   (`invalid_bundle`).
+- Added: `unique` in the `$db` of a model, for one field and for several
+  together. `apply` and `rollback` look for duplicates before a revision
+  changes anything (`duplicate_values`). This holds for `one` links too, which
+  failed half-way before (`sql_failed`).
+- Added: `set_db` with the level `model`, whose values are lists.
 - Changed: installs scalars 0.12.0. An `email` column refuses capitals.
 - Fixed: a revision that changes or drops something it added itself, such as a
   field whose type changed before the first commit, no longer needs

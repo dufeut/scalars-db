@@ -24,6 +24,7 @@ func (d *differ) backfills() error {
 		if err := d.probe(f, expr, arg); err != nil {
 			return err
 		}
+		d.filled(f, expr, arg)
 		t, c := tq(f.t), physical.Quote(f.c.Name)
 		d.batch = append(d.batch, Statement{
 			SQL:     fmt.Sprintf("UPDATE %s SET %s = %s WHERE ctid IN (SELECT ctid FROM %s WHERE %s IS NULL LIMIT %d) RETURNING %s IS NULL", t, c, expr, t, c, BatchSize, c),

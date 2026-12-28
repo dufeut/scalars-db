@@ -38,6 +38,9 @@ Postgres generator are recorded in
 - Models files keep `$db`, the storage settings. Keys and values come from the
   Studio's catalogue (`src/core/db.ts`). A consumer should refuse a setting it
   doesn't support rather than ignore it.
+- `$db` of a model has `unique`, a list. Each entry is a field, or a list of
+  fields that are unique together. `rename_field` also renames in it, without
+  a rewrite listed; removing a field that is in it is refused.
 - `backfill` on `add_field` and `change_field` is the value for rows that
   already exist. scalars has already checked it against the field's type.
 

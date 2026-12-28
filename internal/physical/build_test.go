@@ -488,3 +488,26 @@ func TestVirtualModelsBuildNothing(t *testing.T) {
 	buildErr(t, `{"a": {"v": {"$kind": "virtual", "x": "string"}, "m": {"f": {"type": "list", "items": "v"}}}}`, errs.InvalidBundle, "a:m.f")
 	buildErr(t, `{"a": {"v": {"$kind": "virtual"}, "m": {"f": {"type": "link", "to": "v"}}}}`, errs.InvalidBundle, "a:m.f")
 }
+
+func TestUniques(t *testing.T) {
+	const model = `"code":"string","year":"int32","state":{"type":"enum","values":["a"]},"buyer":{"type":"link","to":"user"},"boss":{"type":"link","to":"user","one":true}`
+	sc := build(t, `{"sales":{"user":{"name":"string"},"invoice":{"$db":{"unique":["code",["year","buyer"],"state"]},`+model+`}}}`)
+	var got []string
+	for _, u := range table(t, sc, "sales:invoice").Uniques {
+		got = append(got, u.Name+" "+strings.Join(u.Columns, ","))
+	}
+	eq(t, "uniques", got, []string{
+		"sales_invoice_boss_id_key boss",
+		"sales_invoice_code_key code",
+		"sales_invoice_year_buyer_id_key year,buyer",
+		"sales_invoice_state_key state",
+	})
+
+	long := strings.Repeat("a", 40)
+	sc = build(t, `{"sales":{"invoice":{"$db":{"unique":[["`+long+`","`+long+`b"]]},"`+long+`":"string","`+long+`b":"string"}}}`)
+	if n := table(t, sc, "sales:invoice").Uniques[0].Name; len(n) != 63 || n != physical.Ident("sales_invoice_"+long+"_"+long+"b_key") {
+		t.Errorf("name = %q", n)
+	}
+	buildErr(t, `{"d":{"m":{"$db":{"unique":[["a_b","c"],["a","b_c"]]},"a_b":"string","c":"string","a":"string","b_c":"string"}}}`, errs.InvalidBundle, "both need the name")
+	buildErr(t, `{"d":{"m":{"$db":{"unique":["nope"]},"a":"string"}}}`, errs.UnsupportedSetting, "nope")
+}

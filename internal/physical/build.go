@@ -212,8 +212,30 @@ func (b *builder) entity(d, m string, model *jsonx.Object) error {
 	if err := tb.fields(d, m, model, "", "", false, nil); err != nil {
 		return err
 	}
+	if err := tb.uniques(model); err != nil {
+		return err
+	}
 	b.out.Tables = append(b.out.Tables, t)
 	b.out.Tables = append(b.out.Tables, tb.joins...)
+	return nil
+}
+
+// uniques adds what the model's $db says is unique, in its order.
+func (tb *tableBuilder) uniques(model *jsonx.Object) error {
+	if err := models.CheckUnique(tb.f, tb.domain, tb.model, tb.cat); err != nil {
+		return err
+	}
+	entries, err := models.Uniques(model)
+	if err != nil {
+		return err
+	}
+	for _, fields := range entries {
+		names := make([]string, len(fields))
+		for i, f := range fields {
+			names[i] = tb.t.Column(f).Name // CheckUnique: each is one column
+		}
+		tb.t.Uniques = append(tb.t.Uniques, &Unique{Name: constraintName(tb.t.Name, strings.Join(names, "_"), "key"), Columns: fields})
+	}
 	return nil
 }
 
