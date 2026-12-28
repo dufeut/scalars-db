@@ -1,0 +1,575 @@
+{
+  "format": "scalars-migrations/1",
+  "project": {
+    "id": "id-1",
+    "name": "Invoices"
+  },
+  "from": null,
+  "to": {
+    "version": 4,
+    "checksum": "80c8d9a6d30ec714da3ec32613dea0694b97351a324ad6b3ec429d60c4125ecc"
+  },
+  "base": {},
+  "revisions": [
+    {
+      "revision": "001",
+      "version": 1,
+      "name": "create_sales",
+      "message": "Create sales",
+      "createdAt": "2026-01-01T00:00:12.000Z",
+      "scalarsVersion": "0.12.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "add_domain",
+          "name": "sales",
+          "contents": {}
+        },
+        {
+          "kind": "add_model",
+          "domain": "sales",
+          "name": "customer",
+          "definition": {},
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "sales",
+          "model": "customer",
+          "name": "email",
+          "definition": "email",
+          "index": 0
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "sales",
+            "model": "customer"
+          },
+          "key": "unique",
+          "to": [
+            "email"
+          ]
+        },
+        {
+          "kind": "add_model",
+          "domain": "sales",
+          "name": "invoice",
+          "definition": {},
+          "index": 1
+        },
+        {
+          "kind": "add_field",
+          "domain": "sales",
+          "model": "invoice",
+          "name": "code",
+          "definition": "string",
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "sales",
+          "model": "invoice",
+          "name": "year",
+          "definition": "int32",
+          "index": 1
+        },
+        {
+          "kind": "add_field",
+          "domain": "sales",
+          "model": "invoice",
+          "name": "number",
+          "definition": "int32",
+          "index": 2
+        },
+        {
+          "kind": "add_field",
+          "domain": "sales",
+          "model": "invoice",
+          "name": "customer",
+          "definition": {
+            "type": "link",
+            "to": "customer"
+          },
+          "index": 3
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "sales",
+            "model": "invoice"
+          },
+          "key": "unique",
+          "to": [
+            "code",
+            [
+              "year",
+              "number"
+            ]
+          ]
+        }
+      ],
+      "down": [
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "sales",
+            "model": "invoice"
+          },
+          "key": "unique",
+          "from": [
+            "code",
+            [
+              "year",
+              "number"
+            ]
+          ]
+        },
+        {
+          "kind": "remove_field",
+          "domain": "sales",
+          "model": "invoice",
+          "name": "customer",
+          "definition": {
+            "type": "link",
+            "to": "customer"
+          },
+          "index": 3
+        },
+        {
+          "kind": "remove_field",
+          "domain": "sales",
+          "model": "invoice",
+          "name": "number",
+          "definition": "int32",
+          "index": 2
+        },
+        {
+          "kind": "remove_field",
+          "domain": "sales",
+          "model": "invoice",
+          "name": "year",
+          "definition": "int32",
+          "index": 1
+        },
+        {
+          "kind": "remove_field",
+          "domain": "sales",
+          "model": "invoice",
+          "name": "code",
+          "definition": "string",
+          "index": 0
+        },
+        {
+          "kind": "remove_model",
+          "domain": "sales",
+          "name": "invoice",
+          "definition": {},
+          "index": 1
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "sales",
+            "model": "customer"
+          },
+          "key": "unique",
+          "from": [
+            "email"
+          ]
+        },
+        {
+          "kind": "remove_field",
+          "domain": "sales",
+          "model": "customer",
+          "name": "email",
+          "definition": "email",
+          "index": 0
+        },
+        {
+          "kind": "remove_model",
+          "domain": "sales",
+          "name": "customer",
+          "definition": {},
+          "index": 0
+        },
+        {
+          "kind": "remove_domain",
+          "name": "sales",
+          "contents": {}
+        }
+      ],
+      "risk": {
+        "up": [
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          []
+        ],
+        "down": [
+          [],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          []
+        ]
+      },
+      "snapshot": {
+        "sales": {
+          "customer": {
+            "$db": {
+              "unique": [
+                "email"
+              ]
+            },
+            "email": "email"
+          },
+          "invoice": {
+            "$db": {
+              "unique": [
+                "code",
+                [
+                  "year",
+                  "number"
+                ]
+              ]
+            },
+            "code": "string",
+            "year": "int32",
+            "number": "int32",
+            "customer": {
+              "type": "link",
+              "to": "customer"
+            }
+          }
+        }
+      },
+      "checksum": "8ca5e0498969ee9a3281b9105d8d06072de2db3eb0bf57aca43b52eb906f88e4"
+    },
+    {
+      "revision": "002",
+      "version": 2,
+      "name": "rename_code_to_reference",
+      "message": "Rename code to reference",
+      "createdAt": "2026-01-01T00:00:14.000Z",
+      "scalarsVersion": "0.12.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "rename_field",
+          "domain": "sales",
+          "model": "invoice",
+          "from": "code",
+          "to": "reference",
+          "rewrites": []
+        }
+      ],
+      "down": [
+        {
+          "kind": "rename_field",
+          "domain": "sales",
+          "model": "invoice",
+          "from": "reference",
+          "to": "code",
+          "rewrites": [],
+          "reversed": true
+        }
+      ],
+      "risk": {
+        "up": [
+          []
+        ],
+        "down": [
+          []
+        ]
+      },
+      "snapshot": {
+        "sales": {
+          "customer": {
+            "$db": {
+              "unique": [
+                "email"
+              ]
+            },
+            "email": "email"
+          },
+          "invoice": {
+            "$db": {
+              "unique": [
+                "reference",
+                [
+                  "year",
+                  "number"
+                ]
+              ]
+            },
+            "reference": "string",
+            "year": "int32",
+            "number": "int32",
+            "customer": {
+              "type": "link",
+              "to": "customer"
+            }
+          }
+        }
+      },
+      "checksum": "c55af14b885fd7664a81ef27b6fddfbc5cfde17c88c4b8c6f71a599195ef877f"
+    },
+    {
+      "revision": "003",
+      "version": 3,
+      "name": "allow_copies",
+      "message": "Allow copies",
+      "createdAt": "2026-01-01T00:00:17.000Z",
+      "scalarsVersion": "0.12.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "add_field",
+          "domain": "sales",
+          "model": "invoice",
+          "name": "copy_no",
+          "definition": "int32",
+          "index": 4,
+          "backfill": 1
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "sales",
+            "model": "invoice"
+          },
+          "key": "unique",
+          "from": [
+            "reference",
+            [
+              "year",
+              "number"
+            ]
+          ],
+          "to": [
+            "reference",
+            [
+              "year",
+              "number",
+              "copy_no"
+            ],
+            [
+              "customer",
+              "reference"
+            ]
+          ]
+        }
+      ],
+      "down": [
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "sales",
+            "model": "invoice"
+          },
+          "key": "unique",
+          "from": [
+            "reference",
+            [
+              "year",
+              "number",
+              "copy_no"
+            ],
+            [
+              "customer",
+              "reference"
+            ]
+          ],
+          "to": [
+            "reference",
+            [
+              "year",
+              "number"
+            ]
+          ]
+        },
+        {
+          "kind": "remove_field",
+          "domain": "sales",
+          "model": "invoice",
+          "name": "copy_no",
+          "definition": "int32",
+          "index": 4
+        }
+      ],
+      "risk": {
+        "up": [
+          [],
+          [
+            "review"
+          ]
+        ],
+        "down": [
+          [
+            "review"
+          ],
+          [
+            "destructive"
+          ]
+        ]
+      },
+      "snapshot": {
+        "sales": {
+          "customer": {
+            "$db": {
+              "unique": [
+                "email"
+              ]
+            },
+            "email": "email"
+          },
+          "invoice": {
+            "$db": {
+              "unique": [
+                "reference",
+                [
+                  "year",
+                  "number",
+                  "copy_no"
+                ],
+                [
+                  "customer",
+                  "reference"
+                ]
+              ]
+            },
+            "reference": "string",
+            "year": "int32",
+            "number": "int32",
+            "customer": {
+              "type": "link",
+              "to": "customer"
+            },
+            "copy_no": "int32"
+          }
+        }
+      },
+      "checksum": "54edec6a0d5712e928bd8172389f74825bc6799a4e03720bfd604ace12c0c024"
+    },
+    {
+      "revision": "004",
+      "version": 4,
+      "name": "nothing_unique_in_invoices",
+      "message": "Nothing unique in invoices",
+      "createdAt": "2026-01-01T00:00:19.000Z",
+      "scalarsVersion": "0.12.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "sales",
+            "model": "invoice"
+          },
+          "key": "unique",
+          "from": [
+            "reference",
+            [
+              "year",
+              "number",
+              "copy_no"
+            ],
+            [
+              "customer",
+              "reference"
+            ]
+          ]
+        }
+      ],
+      "down": [
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "sales",
+            "model": "invoice"
+          },
+          "key": "unique",
+          "to": [
+            "reference",
+            [
+              "year",
+              "number",
+              "copy_no"
+            ],
+            [
+              "customer",
+              "reference"
+            ]
+          ]
+        }
+      ],
+      "risk": {
+        "up": [
+          []
+        ],
+        "down": [
+          [
+            "review"
+          ]
+        ]
+      },
+      "snapshot": {
+        "sales": {
+          "customer": {
+            "$db": {
+              "unique": [
+                "email"
+              ]
+            },
+            "email": "email"
+          },
+          "invoice": {
+            "reference": "string",
+            "year": "int32",
+            "number": "int32",
+            "customer": {
+              "type": "link",
+              "to": "customer"
+            },
+            "copy_no": "int32"
+          }
+        }
+      },
+      "checksum": "80c8d9a6d30ec714da3ec32613dea0694b97351a324ad6b3ec429d60c4125ecc"
+    }
+  ]
+}

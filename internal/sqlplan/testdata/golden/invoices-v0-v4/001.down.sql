@@ -1,0 +1,12 @@
+ALTER TABLE "sales_invoice" DROP CONSTRAINT "sales_invoice_code_key";
+ALTER TABLE "sales_invoice" DROP CONSTRAINT "sales_invoice_year_number_key";
+ALTER TABLE "sales_invoice" DROP CONSTRAINT "sales_invoice_customer_id_fkey";
+DROP INDEX "sales_invoice_customer_id_idx";
+ALTER TABLE "sales_invoice" DROP COLUMN "customer_id";
+ALTER TABLE "sales_invoice" DROP COLUMN "number";
+ALTER TABLE "sales_invoice" DROP COLUMN "year";
+ALTER TABLE "sales_invoice" DROP COLUMN "code";
+DROP TABLE "sales_invoice";
+ALTER TABLE "sales_customer" DROP CONSTRAINT "sales_customer_email_key";
+ALTER TABLE "sales_customer" DROP COLUMN "email";
+DROP TABLE "sales_customer";
