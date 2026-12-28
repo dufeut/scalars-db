@@ -4,6 +4,9 @@
     "id_default": ["app", "uuidv7"],
     "domains": ["true", "false"]
   },
+  "model": {
+    "unique": "fields"
+  },
   "field": {
     "store": { "value": ["jsonb", "columns"], "list_of_plain": ["jsonb", "array"] },
     "on_delete": { "link": ["no_action", "restrict", "cascade"], "nullable_link": ["no_action", "restrict", "cascade", "set_null"] }

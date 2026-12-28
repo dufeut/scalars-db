@@ -34,7 +34,8 @@ type Rewrite struct {
 	From, To             string
 }
 
-// DBTarget is where a set_db step applies.
+// DBTarget is where a set_db step applies: the project, a model (Field is
+// empty) or a field.
 type DBTarget struct {
 	Project              bool
 	Domain, Model, Field string
@@ -212,6 +213,12 @@ func (r *reader) target() DBTarget {
 	switch lv, _ := t.Get("level"); lv {
 	case "project":
 		return DBTarget{Project: true}
+	case "model":
+		out := DBTarget{Domain: tr.str("domain"), Model: tr.str("model")}
+		if tr.err != nil {
+			r.err = tr.err
+		}
+		return out
 	case "field":
 		out := DBTarget{Domain: tr.str("domain"), Model: tr.str("model"), Field: tr.str("field")}
 		if tr.err != nil {
@@ -219,7 +226,7 @@ func (r *reader) target() DBTarget {
 		}
 		return out
 	}
-	r.fail("target.level", "project or field")
+	r.fail("target.level", "project, model or field")
 	return DBTarget{}
 }
 
@@ -263,6 +270,14 @@ func ParseStep(o *jsonx.Object) (Step, error) {
 			set *bool
 		}{{"from", &s.From, &s.FromSet}, {"to", &s.To, &s.ToSet}} {
 			if v, ok := o.Get(side.k); ok {
+				if s.Target.Model != "" && s.Target.Field == "" {
+					if _, isList := readUnique(v); !isList {
+						r.fail(side.k, "a list of fields, or of lists of two or more")
+						break
+					}
+					*side.dst, *side.set = v, true
+					continue
+				}
 				str, isStr := v.(string)
 				if !isStr {
 					r.fail(side.k, "a string")

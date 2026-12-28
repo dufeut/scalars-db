@@ -217,6 +217,11 @@ func applyInPlace(f *jsonx.Object, s Step) error {
 		if !jsonx.Equal(cur, s.Definition) {
 			return bad("Field \"%s.%s\" differs from the step", s.Model, s.Name)
 		}
+		if used, err := inUnique(def, s.Name); err != nil {
+			return err
+		} else if used {
+			return bad("\"%s:%s.%s\" is unique; change that first", s.Domain, s.Model, s.Name)
+		}
 		def.Delete(s.Name)
 	case "rename_field":
 		if _, err := modelOf(f, s.Domain, s.Model); err != nil {
@@ -231,7 +236,10 @@ func applyInPlace(f *jsonx.Object, s Step) error {
 			if err != nil {
 				return err
 			}
-			return renameKey(def, from, to)
+			if err := renameKey(def, from, to); err != nil {
+				return err
+			}
+			return renameInUnique(def, from, to)
 		})
 	case "change_field":
 		def, err := modelOf(f, s.Domain, s.Model)

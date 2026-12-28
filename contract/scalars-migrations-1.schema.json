@@ -140,7 +140,7 @@
       "type": "object",
       "properties": {
         "$kind": { "$ref": "#/$defs/modelKind" },
-        "$db": { "$ref": "#/$defs/dbSettings" }
+        "$db": { "$ref": "#/$defs/modelDbSettings" }
       },
       "patternProperties": { "^\\$": true },
       "additionalProperties": { "$ref": "#/$defs/fieldDef" }
@@ -163,6 +163,29 @@
       "description": "Settings that affect only storage. A setting at its default is never written. Keys and values come from Studio's catalogue; a consumer should refuse what it does not support.",
       "type": "object",
       "additionalProperties": { "type": "string" }
+    },
+    "modelDbSettings": {
+      "description": "Settings of a model. A consumer should refuse what it does not support.",
+      "type": "object",
+      "properties": { "unique": { "$ref": "#/$defs/uniqueList" } }
+    },
+    "uniqueList": {
+      "description": "What no two rows may share. Each entry is a field, or a list of fields that are unique together, in the order of the index. Rows with an empty value never clash. A renamed field is renamed here by the same step.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/name" },
+          {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 32,
+            "uniqueItems": true,
+            "items": { "$ref": "#/$defs/name" }
+          }
+        ]
+      }
     },
 
     "name": { "type": "string", "minLength": 1 },
@@ -198,12 +221,25 @@
       "description": "Present on the inverse of a rename: undo the rewrites first, then rename.",
       "const": true
     },
+    "dbValue": {
+      "description": "Text for the project and for a field; a list for `unique` of a model.",
+      "oneOf": [{ "type": "string" }, { "$ref": "#/$defs/uniqueList" }]
+    },
     "dbTarget": {
       "oneOf": [
         {
           "type": "object",
           "required": ["level"],
           "properties": { "level": { "const": "project" } }
+        },
+        {
+          "type": "object",
+          "required": ["level", "domain", "model"],
+          "properties": {
+            "level": { "const": "model" },
+            "domain": { "$ref": "#/$defs/name" },
+            "model": { "$ref": "#/$defs/name" }
+          }
         },
         {
           "type": "object",
@@ -389,8 +425,8 @@
             "properties": {
               "target": { "$ref": "#/$defs/dbTarget" },
               "key": { "$ref": "#/$defs/name" },
-              "from": { "type": "string" },
-              "to": { "type": "string" }
+              "from": { "$ref": "#/$defs/dbValue" },
+              "to": { "$ref": "#/$defs/dbValue" }
             }
           }
         }

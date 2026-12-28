@@ -13,6 +13,7 @@ import (
 
 type dbCatalogue struct {
 	Project map[string][]string            `json:"project"`
+	Model   map[string]string              `json:"model"` // key: what its value is
 	Field   map[string]map[string][]string `json:"field"`
 }
 
@@ -64,7 +65,7 @@ func storedMatches(stored *jsonx.Object, key string, want any, wantSet bool) boo
 	if !wantSet {
 		return !ok
 	}
-	return ok && got == want
+	return ok && jsonx.Equal(got, want)
 }
 
 // applySetDB is structure-only: it never asks the catalogue for allowed
@@ -91,6 +92,9 @@ func applySetDB(f *jsonx.Object, s Step) error {
 			f.Delete(dbKey)
 		}
 		return nil
+	}
+	if s.Target.Field == "" {
+		return applySetModelDB(f, s)
 	}
 	t := s.Target
 	def, err := modelOf(f, t.Domain, t.Model)
@@ -193,7 +197,7 @@ func mustMarshalValue(v any) string {
 }
 
 // CheckDB refuses any $db key or value the catalogue does not allow for its
-// place: the project, a model (none are allowed) or a field. A virtual model is
+// place: the project, a model or a field. A virtual model is
 // never stored, so its fields take none.
 func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 	for _, d := range f.Keys() {
@@ -221,9 +225,18 @@ func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 				continue
 			}
 			if v, ok := model.Get(dbKey); ok {
-				if db, isDB := v.(*jsonx.Object); !isDB || db.Len() > 0 {
+				db, isDB := v.(*jsonx.Object)
+				if !isDB {
 					return unsupported(d+":"+m, dbKey, mustMarshalValue(v))
 				}
+				for _, key := range db.Keys() {
+					if _, known := settings().Model[key]; !known {
+						return unsupported(d+":"+m, key, mustMarshalValue(mustGet(db, key)))
+					}
+				}
+			}
+			if err := CheckUnique(f, d, m, cat); err != nil {
+				return err
 			}
 			kind, _ := KindOf(model)
 			virtual := kind == KindVirtual
