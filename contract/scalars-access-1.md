@@ -63,6 +63,23 @@ issuer, and accepts a token without an audience.
 - The rights of each role, in `scalars-roles/1`. The actions are `read`, `add`, `change`, `delete`.
 - Closed unless allowed. The wall holds whatever the roles say.
 
+## Who is in which workspace
+
+Four tables in the schema `scalars_access`: `orgs`, `org_members`, `workspaces`, `members`. They are
+in the app's own database, and the same in every app. One source manages them:
+
+- **`local`:** the app, through its API. The default.
+- **`external`** (described, not built): a central service. The API then only reads them.
+
+An external service MUST:
+
+- write with a login of its own that reaches these four tables and nothing else
+- write what belongs together in one transaction, orgs and org members before workspaces and members
+- repeat until it succeeded, in the order the changes were made. Writing the same twice changes nothing
+- count a person as removed only when every app has it. Until then they still get in there
+
+It MUST NOT be asked by the app for each request. So an app works while the service is down.
+
 ## E. Answers
 
 | Code | HTTP | When |
