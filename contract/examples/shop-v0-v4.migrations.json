@@ -7,7 +7,7 @@
   "from": null,
   "to": {
     "version": 4,
-    "checksum": "98c833a6990bc6f8620ec5f94d4961a608d8384b193275700c50ac8cf7e984a2"
+    "checksum": "3b412a7bc23ebbff420e0feed62125d0c6bc60f7b43feb32142500d62369b329"
   },
   "base": {},
   "revisions": [
@@ -16,7 +16,7 @@
       "version": 1,
       "name": "create_shop",
       "message": "Create shop",
-      "createdAt": "2026-01-01T00:00:16.000Z",
+      "createdAt": "2026-01-01T00:00:19.000Z",
       "scalarsVersion": "0.12.0",
       "hasProblems": false,
       "up": [
@@ -109,6 +109,31 @@
             ]
           },
           "index": 2
+        },
+        {
+          "kind": "add_model",
+          "domain": "shop",
+          "name": "contact_form",
+          "definition": {
+            "$kind": "virtual"
+          },
+          "index": 2
+        },
+        {
+          "kind": "add_field",
+          "domain": "shop",
+          "model": "contact_form",
+          "name": "email",
+          "definition": "auth:user.email",
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "shop",
+          "model": "contact_form",
+          "name": "body",
+          "definition": "text",
+          "index": 1
         },
         {
           "kind": "set_db",
@@ -175,6 +200,31 @@
         {
           "kind": "remove_field",
           "domain": "shop",
+          "model": "contact_form",
+          "name": "body",
+          "definition": "text",
+          "index": 1
+        },
+        {
+          "kind": "remove_field",
+          "domain": "shop",
+          "model": "contact_form",
+          "name": "email",
+          "definition": "auth:user.email",
+          "index": 0
+        },
+        {
+          "kind": "remove_model",
+          "domain": "shop",
+          "name": "contact_form",
+          "definition": {
+            "$kind": "virtual"
+          },
+          "index": 2
+        },
+        {
+          "kind": "remove_field",
+          "domain": "shop",
           "model": "order",
           "name": "status",
           "definition": {
@@ -277,6 +327,9 @@
           [],
           [],
           [],
+          [],
+          [],
+          [],
           [
             "review"
           ],
@@ -287,6 +340,9 @@
           [
             "review"
           ],
+          [],
+          [],
+          [],
           [],
           [
             "destructive"
@@ -346,20 +402,25 @@
                 "paid"
               ]
             }
+          },
+          "contact_form": {
+            "$kind": "virtual",
+            "email": "auth:user.email",
+            "body": "text"
           }
         },
         "$db": {
           "tables": "schema"
         }
       },
-      "checksum": "36917711b5d00e1f0d55f8830b2ce85e31a702e12cee24d00d3bff397619e7d8"
+      "checksum": "8c5c93613e0a1ed53edf15cd6fe37ce089178f4efcac27f77eacefd82d48424f"
     },
     {
       "revision": "002",
       "version": 2,
       "name": "rename_user_to_account_add_total",
       "message": "Rename user to account, add total",
-      "createdAt": "2026-01-01T00:00:20.000Z",
+      "createdAt": "2026-01-01T00:00:23.000Z",
       "scalarsVersion": "0.12.0",
       "hasProblems": false,
       "up": [
@@ -380,6 +441,16 @@
               },
               "from": "auth:user",
               "to": "auth:account"
+            },
+            {
+              "at": {
+                "domain": "shop",
+                "model": "contact_form",
+                "field": "email",
+                "path": []
+              },
+              "from": "auth:user.email",
+              "to": "auth:account.email"
             }
           ]
         },
@@ -444,6 +515,16 @@
               },
               "from": "auth:user",
               "to": "auth:account"
+            },
+            {
+              "at": {
+                "domain": "shop",
+                "model": "contact_form",
+                "field": "email",
+                "path": []
+              },
+              "from": "auth:user.email",
+              "to": "auth:account.email"
             }
           ],
           "reversed": true
@@ -501,20 +582,25 @@
               "precision": 12,
               "scale": 2
             }
+          },
+          "contact_form": {
+            "$kind": "virtual",
+            "email": "auth:account.email",
+            "body": "text"
           }
         },
         "$db": {
           "tables": "schema"
         }
       },
-      "checksum": "bddadaa55b92c7e64b2b57e7da58bacf5291532643198a065b7ca49874af6177"
+      "checksum": "d5eb764dcd0e0e11d6e60761a620204a61acd8df7639f4d90b8c1b8b521c65e7"
     },
     {
       "revision": "003",
       "version": 3,
       "name": "drop_status_add_note",
       "message": "Drop status, add note",
-      "createdAt": "2026-01-01T00:00:25.000Z",
+      "createdAt": "2026-01-01T00:00:28.000Z",
       "scalarsVersion": "0.12.0",
       "hasProblems": false,
       "up": [
@@ -689,20 +775,25 @@
               "type": "text",
               "nullable": true
             }
+          },
+          "contact_form": {
+            "$kind": "virtual",
+            "email": "auth:account.email",
+            "body": "text"
           }
         },
         "$db": {
           "tables": "schema"
         }
       },
-      "checksum": "15acfed2206113c9e1b77754c9f6561f4d03051630ccb2031687c0755976d603"
+      "checksum": "c448b9c71d5e32fe193a292fe5e52b51617b5dd46f2e02bc1b74355026c653c9"
     },
     {
       "revision": "004",
       "version": 4,
       "name": "restore_v2",
       "message": "Restore v2",
-      "createdAt": "2026-01-01T00:00:27.000Z",
+      "createdAt": "2026-01-01T00:00:30.000Z",
       "scalarsVersion": "0.12.0",
       "hasProblems": false,
       "up": [
@@ -877,13 +968,18 @@
               "precision": 12,
               "scale": 2
             }
+          },
+          "contact_form": {
+            "$kind": "virtual",
+            "email": "auth:account.email",
+            "body": "text"
           }
         },
         "$db": {
           "tables": "schema"
         }
       },
-      "checksum": "98c833a6990bc6f8620ec5f94d4961a608d8384b193275700c50ac8cf7e984a2"
+      "checksum": "3b412a7bc23ebbff420e0feed62125d0c6bc60f7b43feb32142500d62369b329"
     }
   ]
 }

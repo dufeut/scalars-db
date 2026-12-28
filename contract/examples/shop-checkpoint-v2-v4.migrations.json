@@ -7,11 +7,11 @@
   "from": null,
   "to": {
     "version": 4,
-    "checksum": "98c833a6990bc6f8620ec5f94d4961a608d8384b193275700c50ac8cf7e984a2"
+    "checksum": "3b412a7bc23ebbff420e0feed62125d0c6bc60f7b43feb32142500d62369b329"
   },
   "baseline": {
     "version": 2,
-    "checksum": "bddadaa55b92c7e64b2b57e7da58bacf5291532643198a065b7ca49874af6177"
+    "checksum": "d5eb764dcd0e0e11d6e60761a620204a61acd8df7639f4d90b8c1b8b521c65e7"
   },
   "base": {
     "auth": {
@@ -51,6 +51,11 @@
           "precision": 12,
           "scale": 2
         }
+      },
+      "contact_form": {
+        "$kind": "virtual",
+        "email": "auth:account.email",
+        "body": "text"
       }
     },
     "$db": {
@@ -63,7 +68,7 @@
       "version": 3,
       "name": "drop_status_add_note",
       "message": "Drop status, add note",
-      "createdAt": "2026-01-01T00:00:25.000Z",
+      "createdAt": "2026-01-01T00:00:28.000Z",
       "scalarsVersion": "0.12.0",
       "hasProblems": false,
       "up": [
@@ -238,20 +243,25 @@
               "type": "text",
               "nullable": true
             }
+          },
+          "contact_form": {
+            "$kind": "virtual",
+            "email": "auth:account.email",
+            "body": "text"
           }
         },
         "$db": {
           "tables": "schema"
         }
       },
-      "checksum": "15acfed2206113c9e1b77754c9f6561f4d03051630ccb2031687c0755976d603"
+      "checksum": "c448b9c71d5e32fe193a292fe5e52b51617b5dd46f2e02bc1b74355026c653c9"
     },
     {
       "revision": "004",
       "version": 4,
       "name": "restore_v2",
       "message": "Restore v2",
-      "createdAt": "2026-01-01T00:00:27.000Z",
+      "createdAt": "2026-01-01T00:00:30.000Z",
       "scalarsVersion": "0.12.0",
       "hasProblems": false,
       "up": [
@@ -426,13 +436,18 @@
               "precision": 12,
               "scale": 2
             }
+          },
+          "contact_form": {
+            "$kind": "virtual",
+            "email": "auth:account.email",
+            "body": "text"
           }
         },
         "$db": {
           "tables": "schema"
         }
       },
-      "checksum": "98c833a6990bc6f8620ec5f94d4961a608d8384b193275700c50ac8cf7e984a2"
+      "checksum": "3b412a7bc23ebbff420e0feed62125d0c6bc60f7b43feb32142500d62369b329"
     }
   ]
 }
