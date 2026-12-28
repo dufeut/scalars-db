@@ -277,6 +277,12 @@ func ParseStep(o *jsonx.Object) (Step, error) {
 	if r.err != nil {
 		return Step{}, r.err
 	}
+	switch kind {
+	case "add_domain", "remove_domain":
+		s.Contents = domainWithoutTableKind(s.Contents)
+	case "add_model", "remove_model":
+		s.Definition = withoutTableKind(s.Definition.(*jsonx.Object))
+	}
 	if rv, ok := o.Get("reversed"); ok {
 		switch kind {
 		case "rename_domain", "rename_model", "rename_field":

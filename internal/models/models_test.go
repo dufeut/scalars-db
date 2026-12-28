@@ -606,6 +606,8 @@ func TestCheckKinds(t *testing.T) {
 		"a copy of a copy":           {`{"d":{` + v + `,"w":{"$kind":"virtual","c":"v.s"},"m":{"f":"w.c"}}}`, "d:m.f"},
 		"a link to an embedded":      {`{"d":{` + e + `,"m":{"f":{"type":"link","to":"e"}}}}`, "d:m.f"},
 		"a link to a virtual":        {`{"d":{` + v + `,"m":{"f":{"type":"link","to":"v","many":true}}}}`, "d:m.f"},
+		"a type word beside items":   {`{"d":{` + v + `,"m":{"f":{"type":"v","items":"string"}}}}`, "d:m.f"},
+		"a copy inside a list":       {`{"d":{` + v + `,"m":{"f":{"type":"list","items":"v.s"}}}}`, "d:m.f"},
 		"a virtual's link to itself": {`{"d":{"m":{"$kind":"virtual","f":{"type":"link","to":"m"}}}}`, "d:m.f"},
 	} {
 		t.Run(name, func(t *testing.T) { wantInvalid(t, CheckKinds(obj(t, c.file), cat), c.place) })

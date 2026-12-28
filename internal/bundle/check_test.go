@@ -305,3 +305,28 @@ func TestCheckRefusesUnknownModelKeys(t *testing.T) {
 		}
 	}
 }
+
+// "$kind": "table" says the same as no $kind, so both replay to the same models.
+func TestCheckWrittenTableKind(t *testing.T) {
+	const noRisk = `"risk":{"up":[[]],"down":[[]]},"hasProblems":false,"createdAt":"2026-01-01T00:00:00.000Z","scalarsVersion":"0.12.0","checksum":""`
+	bundle := func(written string) string {
+		return `{"format":"scalars-migrations/1","project":{"id":"p","name":"P"},"from":null,"to":{"version":3,"checksum":""},"base":{},"revisions":[
+			{"revision":"001","version":1,"name":"a","message":"a",` + noRisk + `,
+			 "up":[{"kind":"add_domain","name":"d","contents":{"m":{"$kind":"table","x":"string"}}}],
+			 "down":[{"kind":"remove_domain","name":"d","contents":{"m":{"x":"string"}}}],
+			 "snapshot":{"d":{"m":{` + written + `"x":"string"}}}},
+			{"revision":"002","version":2,"name":"b","message":"b",` + noRisk + `,
+			 "up":[{"kind":"set_model_kind","domain":"d","model":"m","from":"table","to":"virtual"}],
+			 "down":[{"kind":"set_model_kind","domain":"d","model":"m","from":"virtual","to":"table"}],
+			 "snapshot":{"d":{"m":{"$kind":"virtual","x":"string"}}}},
+			{"revision":"003","version":3,"name":"c","message":"c",` + noRisk + `,
+			 "up":[{"kind":"add_model","domain":"d","name":"n","definition":{"$kind":"table"},"index":1}],
+			 "down":[{"kind":"remove_model","domain":"d","name":"n","definition":{"$kind":"table"},"index":1}],
+			 "snapshot":{"d":{"m":{"$kind":"virtual","x":"string"},"n":{}}}}]}`
+	}
+	for _, written := range []string{"", `"$kind":"table",`} {
+		if err := checkEdited(t, bundle(written), true); err != nil {
+			t.Errorf("snapshot with %q: %v", written, err)
+		}
+	}
+}

@@ -112,7 +112,9 @@ func Parse(b []byte) (*Bundle, error) {
 	if to != nil {
 		out.To = *to
 	}
-	out.Base, _ = object(top, "base")
+	if base, ok := object(top, "base"); ok {
+		out.Base = models.WithoutTableKind(base)
+	}
 
 	revs, _ := top.Get("revisions")
 	list, _ := revs.([]any)
@@ -173,7 +175,9 @@ func parseRevision(o *jsonx.Object) (*Revision, error) {
 		r.RiskUp = riskLists(risk, "up")
 		r.RiskDown = riskLists(risk, "down")
 	}
-	r.Snapshot, _ = object(o, "snapshot")
+	if snapshot, ok := object(o, "snapshot"); ok {
+		r.Snapshot = models.WithoutTableKind(snapshot)
+	}
 	return r, nil
 }
 

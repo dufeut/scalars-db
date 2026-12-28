@@ -66,7 +66,7 @@ func CheckKinds(f *jsonx.Object, cat *catalog.Catalog) error {
 			}
 			for _, name := range Fields(model) {
 				def, _ := model.Get(name)
-				if msg := misused(f, d, def, cat, kind != KindVirtual); msg != "" {
+				if msg := misused(f, d, def, cat, kind != KindVirtual, map[string]bool{}); msg != "" {
 					return bad("%s:%s.%s: %s", d, m, name, msg)
 				}
 			}
@@ -75,55 +75,105 @@ func CheckKinds(f *jsonx.Object, cat *catalog.Catalog) error {
 	return nil
 }
 
-// misused says what is wrong with the kind of the model a field uses, looking
-// through lists and copies ("" when nothing is).
-func misused(f *jsonx.Object, domain string, def any, cat *catalog.Catalog, stored bool) string {
-	r := Resolve(f, domain, def, cat)
-	for r.Kind == List && r.Items != nil {
-		r = *r.Items
-	}
-	if r.Kind == Link {
-		if target := getModel(f, r.Domain, r.Model); target != nil && !IsTable(target) {
-			return "links to " + r.Domain + ":" + r.Model + ", which has no table"
-		}
-	}
-	if !stored {
-		return ""
-	}
-	if r.Kind == Virtual {
-		return "a stored model cannot hold the virtual model " + r.Domain + ":" + r.Model
-	}
-	return copiesVirtual(f, domain, def, cat)
-}
-
-// copiesVirtual follows the copies of a definition, at most maxCopies.
-func copiesVirtual(f *jsonx.Object, domain string, def any, cat *catalog.Catalog) string {
-	seen := map[string]bool{}
-	for {
-		if o, ok := def.(*jsonx.Object); ok {
-			if items, has := o.Get("items"); has {
-				def = items
-				continue
+// misused says what is wrong with the kind of the models a field uses, in
+// lists and through at most maxCopies copies ("" when nothing is).
+func misused(f *jsonx.Object, domain string, def any, cat *catalog.Catalog, stored bool, seen map[string]bool) string {
+	if o, ok := def.(*jsonx.Object); ok {
+		if items, has := o.Get("items"); has {
+			if msg := misused(f, domain, items, cat, stored, seen); msg != "" {
+				return msg
 			}
 		}
-		typ := fieldType(def)
-		if _, ok := cat.Lookup(typ); ok || typ == "link" {
-			return ""
-		}
-		r, ok := parseRef(typ)
-		if !ok || r.field == "" {
-			return ""
-		}
-		domain = r.in(domain)
-		key := domain + ":" + r.model + "." + r.field
-		model := getModel(f, domain, r.model)
-		if model == nil || seen[key] || len(seen) == maxCopies {
-			return ""
-		}
-		if kind, _ := KindOf(model); kind == KindVirtual {
-			return "a stored model cannot copy " + key + " from a virtual model"
-		}
-		seen[key] = true
-		def, _ = model.Get(r.field)
 	}
+	typ := fieldType(def)
+	if typ == "link" {
+		to, _ := def.(*jsonx.Object).Get("to")
+		s, _ := to.(string)
+		r, ok := parseRef(s)
+		if !ok || r.field != "" {
+			return ""
+		}
+		target := getModel(f, r.in(domain), r.model)
+		if target == nil {
+			return ""
+		}
+		if kind, err := KindOf(target); err == nil && kind != KindTable {
+			return "links to " + r.in(domain) + ":" + r.model + ", which has no table"
+		}
+		return ""
+	}
+	if _, ok := cat.Lookup(typ); ok || !stored {
+		return ""
+	}
+	r, ok := parseRef(typ)
+	if !ok {
+		return ""
+	}
+	d := r.in(domain)
+	model := getModel(f, d, r.model)
+	if model == nil {
+		return ""
+	}
+	key := d + ":" + r.model
+	if r.field != "" {
+		key += "." + r.field
+	}
+	if kind, _ := KindOf(model); kind == KindVirtual {
+		return "a stored model cannot hold " + key + ", which is virtual"
+	}
+	if r.field == "" || seen[key] || len(seen) == maxCopies {
+		return ""
+	}
+	seen[key] = true
+	src, _ := model.Get(r.field)
+	return misused(f, d, src, cat, stored, seen)
+}
+
+// withoutTableKind is a model without a $kind that says table, which means the
+// same: replayed models are compared with snapshots, and only one form can match.
+func withoutTableKind(model *jsonx.Object) *jsonx.Object {
+	if v, _ := model.Get(kindKey); v != KindTable {
+		return model
+	}
+	out := model.Clone()
+	out.Delete(kindKey)
+	return out
+}
+
+func domainWithoutTableKind(dom *jsonx.Object) *jsonx.Object {
+	out := dom
+	for _, m := range dom.Keys() {
+		v, _ := dom.Get(m)
+		model, ok := v.(*jsonx.Object)
+		if !ok {
+			continue
+		}
+		if n := withoutTableKind(model); n != model {
+			if out == dom {
+				out = dom.Clone()
+			}
+			out.Set(m, n)
+		}
+	}
+	return out
+}
+
+// WithoutTableKind is f with every $kind that says table left out. f itself
+// does not change.
+func WithoutTableKind(f *jsonx.Object) *jsonx.Object {
+	out := f
+	for _, d := range f.Keys() {
+		v, _ := f.Get(d)
+		dom, ok := v.(*jsonx.Object)
+		if isMeta(d) || !ok {
+			continue
+		}
+		if n := domainWithoutTableKind(dom); n != dom {
+			if out == f {
+				out = f.Clone()
+			}
+			out.Set(d, n)
+		}
+	}
+	return out
 }
