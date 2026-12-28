@@ -43,8 +43,9 @@ company's data to another. So they are generated from one choice per model.
 ## What the author sets
 
 **Every setting lives under `$db`, the only key for settings** (decided by the
-owner): on the project, on a model and on a field. `$value` stays where it is. It
-says what a model is, and moving it would change files and checksums that exist.
+owner): on the project, on a model and on a field. `$value` stays outside:
+`scalars` must read it, since it decides about ids and embedding, and skips `$db`.
+The two never meet on one model, because a value has no table of its own.
 
 `scalars` skips `$db`, and `scalars-db` refuses what it doesn't know in it, as it
 does now. A default is never written. New settings, such as `index`, get a name in
@@ -159,7 +160,7 @@ screen in Studio that writes the file.
 
 - All of a model's uniques are in one list, so there is one way to write each. A
   field can be in as many entries as needed: `["code", ["room", "start"], ["room", "code"]]`.
-- Refused: a field that doesn't exist, the same field twice in an entry, the same
+- Refused: any `unique` on a value model, a field that doesn't exist, the same field twice in an entry, the same
   entry twice (whatever the order of its fields), and a list of one field.
 - The order of the fields in an entry is their order in the index.
 - **Renaming a field renames it in the list, in the same step,** in Studio and when
