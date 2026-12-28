@@ -167,7 +167,13 @@
     "modelDbSettings": {
       "description": "Settings of a model. A consumer should refuse what it does not support.",
       "type": "object",
-      "properties": { "unique": { "$ref": "#/$defs/uniqueList" } }
+      "properties": {
+        "access": {
+          "description": "Who reaches the rows, in a project whose $db has access: workspace. Absent means workspace: members of the row's workspace. shared: everybody signed in reads. private: nobody through the API.",
+          "enum": ["workspace", "shared", "private"]
+        },
+        "unique": { "$ref": "#/$defs/uniqueList" }
+      }
     },
     "uniqueList": {
       "description": "What no two rows may share. Each entry is a field, or a list of fields that are unique together, in the order of the index. Rows with an empty value never clash. A renamed field is renamed here by the same step.",
@@ -222,7 +228,7 @@
       "const": true
     },
     "dbValue": {
-      "description": "Text for the project and for a field; a list for `unique` of a model.",
+      "description": "Text for the project, for a field and for `access` of a model; a list for `unique` of a model.",
       "oneOf": [{ "type": "string" }, { "$ref": "#/$defs/uniqueList" }]
     },
     "dbTarget": {

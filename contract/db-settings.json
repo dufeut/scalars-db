@@ -2,13 +2,16 @@
   "project": {
     "tables": ["prefix", "schema"],
     "id_default": ["app", "uuidv7"],
-    "domains": ["true", "false"]
+    "domains": ["true", "false"],
+    "access": ["none", "workspace"]
   },
   "model": {
+    "access": ["workspace", "shared", "private"],
     "unique": "fields"
   },
   "field": {
     "store": { "value": ["jsonb", "columns"], "list_of_plain": ["jsonb", "array"] },
-    "on_delete": { "link": ["no_action", "restrict", "cascade"], "nullable_link": ["no_action", "restrict", "cascade", "set_null"] }
+    "on_delete": { "link": ["no_action", "restrict", "cascade"], "nullable_link": ["no_action", "restrict", "cascade", "set_null"], "person": ["cascade"], "nullable_person": ["set_null", "cascade"] },
+    "person": { "string": ["member"] }
   }
 }

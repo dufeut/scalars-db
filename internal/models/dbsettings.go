@@ -13,7 +13,7 @@ import (
 
 type dbCatalogue struct {
 	Project map[string][]string            `json:"project"`
-	Model   map[string]string              `json:"model"` // key: what its value is
+	Model   map[string]any                 `json:"model"` // key: its values, or a word for what it is
 	Field   map[string]map[string][]string `json:"field"`
 }
 
@@ -30,6 +30,17 @@ func settings() *dbCatalogue {
 		}
 	})
 	return &dbCat
+}
+
+// modelAccess lists what a model's access may be.
+func (c *dbCatalogue) modelAccess() []string {
+	list, _ := c.Model[accessKey].([]any)
+	out := make([]string, 0, len(list))
+	for _, v := range list {
+		s, _ := v.(string)
+		out = append(out, s)
+	}
+	return out
 }
 
 // fieldDB returns a field's $db object, or nil when it has none.
@@ -169,6 +180,16 @@ func fieldValues(f *jsonx.Object, domain string, def any, key string, cat *catal
 			}
 			return rules["link"]
 		}
+		if db, _ := fieldDB(def); db != nil && has(db, personKey) && isText(r) {
+			if IsNullable(f, domain, def, cat) {
+				return rules["nullable_person"]
+			}
+			return rules["person"]
+		}
+	case "person":
+		if isText(r) {
+			return rules["string"]
+		}
 	}
 	return nil
 }
@@ -264,7 +285,7 @@ func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 			}
 		}
 	}
-	return nil
+	return CheckAccess(f, cat)
 }
 
 // nestedDB refuses a $db on a nested definition (items, at any depth):

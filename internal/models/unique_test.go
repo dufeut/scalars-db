@@ -76,7 +76,7 @@ func TestSetDBModel(t *testing.T) {
 	}
 	for part, s := range map[string]string{
 		"not what the step expects": `{"kind":"set_db",` + onInvoice + `,"from":["other"],"to":["code"]}`,
-		"Unknown setting":           `{"kind":"set_db","target":{"level":"model","domain":"sales","model":"invoice"},"key":"access","to":["code"]}`,
+		"Unknown setting":           `{"kind":"set_db","target":{"level":"model","domain":"sales","model":"invoice"},"key":"colour","to":["code"]}`,
 		"No model":                  `{"kind":"set_db","target":{"level":"model","domain":"sales","model":"nope"},"key":"unique","to":["code"]}`,
 	} {
 		_, err := ApplyStep(obj(t, one), step(t, s))

@@ -270,7 +270,7 @@ func ParseStep(o *jsonx.Object) (Step, error) {
 			set *bool
 		}{{"from", &s.From, &s.FromSet}, {"to", &s.To, &s.ToSet}} {
 			if v, ok := o.Get(side.k); ok {
-				if s.Target.Model != "" && s.Target.Field == "" {
+				if s.Target.Model != "" && s.Target.Field == "" && s.Key != accessKey {
 					if _, isList := readUnique(v); !isList {
 						r.fail(side.k, "a list of fields, or of lists of two or more")
 						break

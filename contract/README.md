@@ -41,6 +41,10 @@ Postgres generator are recorded in
 - `$db` of a model has `unique`, a list. Each entry is a field, or a list of
   fields that are unique together. `rename_field` also renames in it, without
   a rewrite listed; removing a field that is in it is refused.
+- `$db` `access`: `workspace` at the project turns access rules on. Each model
+  may then say `shared` or `private`; without it, its rows belong to a
+  workspace. A string field with `person: member` holds the id of a member of
+  the row's workspace. What it means: `scalars-access-1.md`.
 - `backfill` on `add_field` and `change_field` is the value for rows that
   already exist. scalars has already checked it against the field's type.
 
