@@ -50,6 +50,8 @@ const (
 	APIRoleMissing          = errs.APIRoleMissing
 	APIIdentityMissing      = errs.APIIdentityMissing
 	APINotPrepared          = errs.APINotPrepared
+	InvalidRoles            = errs.InvalidRoles
+	RoleInUse               = errs.RoleInUse
 	ServerTooOld            = errs.ServerTooOld
 	AccessNeedsEmptyTable   = errs.AccessNeedsEmptyTable
 	EnumValueRemoved        = errs.EnumValueRemoved

@@ -1,0 +1,9 @@
+{
+  "format": "scalars-roles/1",
+  "roles": {
+    "manager": { "*": "full", "$members": "full", "$workspace": "write" },
+    "agent": { "desk:*": "write", "crm:*": "read" },
+    "reporter": { "desk:ticket": ["read", "add"] },
+    "sales": { "crm:*": "full", "*": "read", "desk:*": "none" }
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scalars.dev/schemas/scalars-roles-1.schema.json",
+  "title": "scalars-roles/1",
+  "description": "What each role may do in a workspace. It is kept beside the bundle and applied by scalars-db roles, without a migration. The role owner is not in it: it may do everything.",
+  "type": "object",
+  "required": ["format", "roles"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "scalars-roles/1" },
+    "$schema": { "type": "string" },
+    "roles": {
+      "description": "Role name to what it may do.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9_]{1,63}$",
+        "not": { "const": "owner" }
+      },
+      "additionalProperties": { "$ref": "#/$defs/rights" }
+    }
+  },
+  "$defs": {
+    "rights": {
+      "description": "Keys are domain:model, domain:* or *, and the closest counts, it alone. $members is who may add people and hand out roles, $workspace who may change its name; * leaves these two out.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^([a-z][a-z0-9_]*:([a-z][a-z0-9_]*|\\*)|\\*|\\$members|\\$workspace)$"
+      },
+      "additionalProperties": { "$ref": "#/$defs/actions" }
+    },
+    "actions": {
+      "description": "read; write is read, add and change; full is also delete; none takes away what a wider key gives. Or a list, in which change and delete need read.",
+      "oneOf": [
+        { "enum": ["read", "write", "full", "none"] },
+        {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["read", "add", "change", "delete"] },
+          "if": {
+            "anyOf": [
+              { "contains": { "const": "change" } },
+              { "contains": { "const": "delete" } }
+            ]
+          },
+          "then": { "contains": { "const": "read" } }
+        }
+      ]
+    }
+  }
+}

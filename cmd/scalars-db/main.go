@@ -156,6 +156,24 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 	roles.Flags().StringVar(&owner, "owner", "", "the login that runs apply")
 	root.AddCommand(roles)
 
+	var check bool
+	setRoles := &cobra.Command{
+		Use:   "roles <file>",
+		Short: "Make the roles those of a scalars-roles/1 file; with --check only show what would change, and exit 1 when something would",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := needDB(cmd, &o, env); err != nil {
+				return err
+			}
+			if err := applyRoles(ctx, args[0], check, &o, stdout); err != nil {
+				return runFailure{err}
+			}
+			return nil
+		},
+	}
+	setRoles.Flags().BoolVar(&check, "check", false, "change nothing")
+	root.AddCommand(setRoles)
+
 	err := root.ExecuteContext(ctx)
 	if err == nil {
 		return exitOK
@@ -167,6 +185,62 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 	}
 	printError(stderr, rf.err)
 	return exitError
+}
+
+// needDB finds the database's URL, or says that there is none.
+func needDB(cmd *cobra.Command, o *options, env func(string) string) error {
+	if !cmd.Flags().Changed("db") {
+		o.db = env("SCALARS_DB_URL")
+	}
+	if o.db == "" {
+		return errors.New("no database: pass --db or set SCALARS_DB_URL")
+	}
+	return nil
+}
+
+func openPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("bad database URL: %w", err)
+	}
+	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+func applyRoles(ctx context.Context, path string, check bool, o *options, stdout io.Writer) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	pool, err := openPool(ctx, o.db)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	res, err := scalarsdb.ApplyRoles(ctx, raw, check, pool)
+	if err != nil {
+		return err
+	}
+	if o.json {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res); err != nil {
+			return err
+		}
+	} else {
+		for _, c := range res.Changes {
+			fmt.Fprintln(stdout, c)
+		}
+		if len(res.Changes) == 0 {
+			fmt.Fprintln(stdout, "nothing to change")
+		}
+		for _, m := range res.Unreached {
+			fmt.Fprintf(stdout, "only owners reach %s\n", m)
+		}
+	}
+	if check && len(res.Changes) > 0 {
+		return fmt.Errorf("the roles differ from the file (%d changes)", len(res.Changes))
+	}
+	return nil
 }
 
 func execute(ctx context.Context, action scalarsdb.Action, path string, useDB bool, o *options, toSet bool, stdout, stderr io.Writer) error {
@@ -192,12 +266,7 @@ func execute(ctx context.Context, action scalarsdb.Action, path string, useDB bo
 	}
 	var pool *pgxpool.Pool
 	if useDB {
-		cfg, err := pgxpool.ParseConfig(o.db)
-		if err != nil {
-			return fmt.Errorf("bad database URL: %w", err)
-		}
-		pool, err = pgxpool.NewWithConfig(ctx, cfg)
-		if err != nil {
+		if pool, err = openPool(ctx, o.db); err != nil {
 			return err
 		}
 		defer pool.Close()
