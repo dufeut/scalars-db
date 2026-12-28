@@ -159,3 +159,19 @@ func TestPlanWarnsOfRewrites(t *testing.T) {
 		}
 	}
 }
+
+func TestAPIRoles(t *testing.T) {
+	none := func(string) string { return "" }
+	var out, errOut strings.Builder
+	if code := run([]string{"api-roles", "--user-role", `app"user`, "--owner", "app_owner"}, &out, &errOut, none); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	for _, part := range []string{`CREATE ROLE "app""user" NOLOGIN`, `FOR ROLE "app_owner" REVOKE EXECUTE`} {
+		if !strings.Contains(out.String(), part) {
+			t.Errorf("no %q in:\n%s", part, out.String())
+		}
+	}
+	if code := run([]string{"api-roles", "--user-role", "x"}, &out, &errOut, none); code != 2 {
+		t.Errorf("without an owner: exit %d", code)
+	}
+}

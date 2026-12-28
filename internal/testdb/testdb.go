@@ -9,12 +9,38 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // New skips the test when envVar is unset; otherwise it creates a fresh
 // database on that server, returns a pool on it, and drops it on cleanup.
 func New(t *testing.T, envVar string) *pgxpool.Pool {
+	t.Helper()
+	pool, _ := create(t, envVar, "")
+	return pool
+}
+
+// NewOwned is New with a database that belongs to the role owner, which must
+// exist, and a pool that works as that role: SET ROLE at each connection, so
+// no password is needed. It also returns a pool with the server's own login.
+func NewOwned(t *testing.T, envVar, owner string) (pool, admin *pgxpool.Pool) {
+	t.Helper()
+	admin, cfg := create(t, envVar, owner)
+	cfg = cfg.Copy()
+	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
+		_, err := c.Exec(ctx, "SET ROLE "+pgx.Identifier{owner}.Sanitize())
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { go pool.Close() }) // create drops the database, which ends its sessions
+	return pool, admin
+}
+
+func create(t *testing.T, envVar, owner string) (*pgxpool.Pool, *pgxpool.Config) {
 	t.Helper()
 	url := os.Getenv(envVar)
 	if url == "" {
@@ -30,7 +56,11 @@ func New(t *testing.T, envVar string) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	name := "t_" + hex.EncodeToString(b)
-	if _, err := admin.Exec(ctx, `CREATE DATABASE "`+name+`"`); err != nil {
+	create := `CREATE DATABASE "` + name + `"`
+	if owner != "" {
+		create += " OWNER " + pgx.Identifier{owner}.Sanitize()
+	}
+	if _, err := admin.Exec(ctx, create); err != nil {
 		admin.Close()
 		t.Fatal(err)
 	}
@@ -61,5 +91,5 @@ func New(t *testing.T, envVar string) *pgxpool.Pool {
 			t.Logf("testdb: pool of %s still has connections acquired; not waiting", name)
 		}
 	})
-	return pool
+	return pool, cfg
 }

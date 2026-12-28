@@ -71,6 +71,9 @@ type options struct {
 	lockTimeout    time.Duration
 	tableLock      time.Duration
 	json           bool
+	userRole       string
+	issuer         string
+	audience       string
 }
 
 func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, env func(string) string) int {
@@ -92,6 +95,9 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 	pf.BoolVar(&o.skipScalars, "skip-scalars", false, "do not install the scalars schema; only check it exists")
 	pf.DurationVar(&o.lockTimeout, "lock-timeout", scalarsdb.DefaultLockTimeout, "how long to wait for another run on the database")
 	pf.DurationVar(&o.tableLock, "table-lock-timeout", scalarsdb.DefaultTableLockTimeout, "how long a statement waits for a table or row lock before the run fails")
+	pf.StringVar(&o.userRole, "user-role", "", "access rules: the signed-in role of the API (the first time)")
+	pf.StringVar(&o.issuer, "issuer", "", "access rules: whose tokens to trust, as in their iss (the first time, or to change it)")
+	pf.StringVar(&o.audience, "audience", "", "access rules: the name of this app in tokens, as in their aud (the first time, or to change it)")
 	pf.BoolVar(&o.json, "json", false, "print the result as JSON on stdout")
 
 	for _, a := range []struct {
@@ -134,6 +140,22 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 		})
 	}
 
+	var owner string
+	roles := &cobra.Command{
+		Use:   "api-roles --user-role <name> --owner <login>",
+		Short: "Print the SQL that prepares a server and a database for access rules; needs no database",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if o.userRole == "" || owner == "" {
+				return errors.New("api-roles needs --user-role, a name for the signed-in role, and --owner, the login that applies")
+			}
+			fmt.Fprint(stdout, scalarsdb.APIRolesSQL(o.userRole, owner))
+			return nil
+		},
+	}
+	roles.Flags().StringVar(&owner, "owner", "", "the login that runs apply")
+	root.AddCommand(roles)
+
 	err := root.ExecuteContext(ctx)
 	if err == nil {
 		return exitOK
@@ -157,6 +179,9 @@ func execute(ctx context.Context, action scalarsdb.Action, path string, useDB bo
 		Bundle:           raw,
 		ConfirmDestroy:   o.confirmDestroy,
 		SkipScalars:      o.skipScalars,
+		UserRole:         o.userRole,
+		Issuer:           o.issuer,
+		Audience:         o.audience,
 		LockTimeout:      o.lockTimeout,
 		TableLockTimeout: o.tableLock,
 		OnEvent:          func(e scalarsdb.Event) { printEvent(stderr, e) },

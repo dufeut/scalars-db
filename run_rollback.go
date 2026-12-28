@@ -19,6 +19,9 @@ func (r *runner) rollback(ctx context.Context) (*Result, error) {
 		return nil, err
 	}
 	defer release()
+	if err := r.loadAccess(ctx, current(st)); err != nil {
+		return nil, err
+	}
 
 	units, err := r.rollbackUnits(ctx, st)
 	if err != nil {
@@ -36,6 +39,9 @@ func (r *runner) rollback(ctx context.Context) (*Result, error) {
 		}
 	}
 	if err := r.checkServer(ctx, units); err != nil {
+		return nil, err
+	}
+	if err := r.accessReady(ctx); err != nil {
 		return nil, err
 	}
 	if err := r.prepare(ctx, st); err != nil {

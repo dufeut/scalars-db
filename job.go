@@ -56,6 +56,11 @@ type Job struct {
 	// SkipScalars leaves installing the scalars schema to the customer; the
 	// run then only checks that a scalars schema exists, not its version.
 	SkipScalars bool
+	// UserRole is the signed-in role of the API, Issuer whose tokens to trust
+	// and Audience what the app is called in them. A project with access rules
+	// needs them the first time; the database remembers them. Later, Issuer and
+	// Audience change what is remembered, and UserRole can't.
+	UserRole, Issuer, Audience string
 	// LockTimeout bounds the wait for a connection of the pool and the
 	// database lock together; 0 means DefaultLockTimeout.
 	LockTimeout time.Duration

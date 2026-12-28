@@ -11,17 +11,22 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// target is the version Apply goes up to.
+func (r *runner) target() int {
+	if r.job.To != nil {
+		return *r.job.To
+	}
+	return r.b.To.Version
+}
+
 // pending compares the state with the bundle and returns the units Apply
 // runs, oldest first, a partial one resuming where it stopped.
 func (r *runner) pending(st *history.State) ([]*unit, error) {
 	b := r.b
 	start := b.Start()
-	target := b.To.Version
-	if r.job.To != nil {
-		target = *r.job.To
-		if target > b.To.Version {
-			return nil, fmt.Errorf("scalarsdb: target version %d is past the bundle's last version %d", target, b.To.Version)
-		}
+	target := r.target()
+	if target > b.To.Version {
+		return nil, fmt.Errorf("scalarsdb: target version %d is past the bundle's last version %d", target, b.To.Version)
 	}
 
 	var units []*unit
@@ -94,6 +99,9 @@ func (r *runner) apply(ctx context.Context) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := r.loadAccess(ctx, r.target()); err != nil {
+		return nil, err
+	}
 	if err := r.planUnits(ctx, units, false); err != nil {
 		return nil, err
 	}
@@ -105,6 +113,9 @@ func (r *runner) apply(ctx context.Context) (*Result, error) {
 		}
 	}
 	if err := r.checkServer(ctx, units); err != nil {
+		return nil, err
+	}
+	if err := r.accessReady(ctx); err != nil {
 		return nil, err
 	}
 	if err := r.prepare(ctx, st); err != nil {

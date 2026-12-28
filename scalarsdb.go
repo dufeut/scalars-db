@@ -9,7 +9,16 @@
 // stopped, and one with nothing to do changes nothing.
 package scalarsdb
 
-import "github.com/dufeut/scalars-db/internal/errs"
+import (
+	"github.com/dufeut/scalars-db/internal/access"
+	"github.com/dufeut/scalars-db/internal/errs"
+)
+
+// APIRolesSQL is the SQL to run once in the database of a project with access
+// rules, with a login that may make roles. userRole is the signed-in role and
+// owner the login that applies. Roles belong to the server, so Run never makes
+// them.
+func APIRolesSQL(userRole, owner string) string { return access.RolesSQL(userRole, owner) }
 
 // Error is a failure with a stable Code, optionally tied to a version and a
 // step. Use errors.As to read it.
@@ -38,6 +47,10 @@ const (
 	DestructiveNotConfirmed = errs.DestructiveNotConfirmed
 	BackfillRequired        = errs.BackfillRequired
 	DuplicateValues         = errs.DuplicateValues
+	APIRoleMissing          = errs.APIRoleMissing
+	APIIdentityMissing      = errs.APIIdentityMissing
+	APINotPrepared          = errs.APINotPrepared
+	ServerTooOld            = errs.ServerTooOld
 	AccessNeedsEmptyTable   = errs.AccessNeedsEmptyTable
 	EnumValueRemoved        = errs.EnumValueRemoved
 	UnsupportedServer       = errs.UnsupportedServer

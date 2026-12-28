@@ -10,10 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dufeut/scalars-db/internal/access"
 	"github.com/dufeut/scalars-db/internal/bundle"
 	"github.com/dufeut/scalars-db/internal/catalog"
 	"github.com/dufeut/scalars-db/internal/errs"
 	"github.com/dufeut/scalars-db/internal/history"
+	"github.com/dufeut/scalars-db/internal/models"
 	"github.com/dufeut/scalars-db/internal/sqlplan"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -85,6 +87,9 @@ type runner struct {
 	b    *bundle.Bundle
 	cat  *catalog.Catalog
 	log  *slog.Logger
+
+	access        *access.Settings // nil when no version up to the target has access rules
+	accessChanges bool             // access is not what the database has
 }
 
 // database is what a run needs of a *pgxpool.Pool or *pgxpool.Conn.
@@ -262,6 +267,56 @@ func needsConfirm(u *unit, down bool) bool {
 // minServer is the oldest server_version_num scalars-db supports.
 const minServer = 160000
 
+// loadAccess finds out whether a version of the bundle up to last has access
+// rules, and joins what the database remembers about them with what the job
+// says. It writes nothing.
+func (r *runner) loadAccess(ctx context.Context, last int) error {
+	wants := models.HasAccess(r.b.Base)
+	for _, rev := range r.b.Revisions {
+		wants = wants || rev.Version <= last && models.HasAccess(rev.Snapshot)
+	}
+	if !wants {
+		return nil
+	}
+	have, err := access.Load(ctx, r.db)
+	if err != nil {
+		return fmt.Errorf("scalarsdb: %w", err)
+	}
+	r.access = &access.Settings{UserRole: r.job.UserRole, Issuer: r.job.Issuer, Audience: r.job.Audience}
+	if have == nil {
+		r.accessChanges = true
+		return nil
+	}
+	if have.Version > access.Version {
+		return errs.New(errs.APINotPrepared, "the database has version %d of the access rules' functions, newer than this build's %d; use a newer scalars-db", have.Version, access.Version)
+	}
+	if r.job.UserRole != "" && r.job.UserRole != have.UserRole {
+		return errs.New(errs.APINotPrepared, "the signed-in role of this database is %q; it can't be changed to %q", have.UserRole, r.job.UserRole)
+	}
+	r.access.UserRole = have.UserRole
+	if r.job.Issuer == "" {
+		r.access.Issuer = have.Issuer
+	}
+	if r.job.Audience == "" {
+		r.access.Audience = have.Audience
+	}
+	r.accessChanges = have.Version < access.Version || r.access.Issuer != have.Issuer || r.access.Audience != have.Audience
+	return nil
+}
+
+// accessReady refuses a database in which access rules would not hold.
+func (r *runner) accessReady(ctx context.Context) error {
+	if r.access == nil {
+		return nil
+	}
+	err := access.Ready(ctx, r.db, *r.access)
+	var coded *errs.Error
+	if err != nil && !errors.As(err, &coded) {
+		return fmt.Errorf("scalarsdb: %w", err)
+	}
+	return err
+}
+
 // checkServer refuses a server older than Postgres 16, and plans that need a
 // newer Postgres than the server.
 func (r *runner) checkServer(ctx context.Context, units []*unit) error {
@@ -279,7 +334,13 @@ func (r *runner) checkServer(ctx context.Context, units []*unit) error {
 	if err != nil {
 		return fmt.Errorf("scalarsdb: server_version_num %q: %w", s, err)
 	}
-	return serverRefusal(have, need, at)
+	if err := serverRefusal(have, need, at); err != nil {
+		return err
+	}
+	if min := access.MinServer(have); r.access != nil && have < min {
+		return errs.New(errs.ServerTooOld, "this Postgres (server_version_num %d) has known holes in its row rules; a project with access rules needs %d or newer", have, min)
+	}
+	return nil
 }
 
 // serverRefusal is the refusal for a server at server_version_num have when
@@ -310,7 +371,7 @@ func (r *runner) prepare(ctx context.Context, st *history.State) error {
 	}
 	project := st.ProjectID != r.b.Project.ID || st.ProjectName != r.b.Project.Name
 	scalars := !r.job.SkipScalars && st.ScalarsVersion != r.cat.Version
-	if !project && !scalars && !st.Outdated {
+	if !project && !scalars && !st.Outdated && !r.accessChanges {
 		return nil
 	}
 	err := r.inTx(ctx, func(tx pgx.Tx) error {
@@ -326,7 +387,17 @@ func (r *runner) prepare(ctx context.Context, st *history.State) error {
 			if _, err := tx.Exec(ctx, catalog.SQL()); err != nil {
 				return fmt.Errorf("install scalars %s: %w", r.cat.Version, err)
 			}
-			return history.SetScalarsVersion(ctx, tx, r.cat.Version)
+			if err := history.SetScalarsVersion(ctx, tx, r.cat.Version); err != nil {
+				return err
+			}
+		}
+		if r.accessChanges {
+			if err := access.Install(ctx, tx, *r.access); err != nil {
+				return err
+			}
+		}
+		if r.access != nil && (scalars || r.accessChanges) {
+			return access.GrantScalars(ctx, tx, r.access.UserRole)
 		}
 		return nil
 	})

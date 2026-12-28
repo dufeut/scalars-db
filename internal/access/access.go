@@ -1,0 +1,178 @@
+// Package access is the part of access rules that is the same in every app:
+// orgs, workspaces, members, and the functions the rules of the models ask.
+package access
+
+import (
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/dufeut/scalars-db/internal/errs"
+	"github.com/jackc/pgx/v5"
+)
+
+//go:embed access.sql
+var accessSQL string
+
+// Version is that of access.sql. A change of the file needs a higher one, or
+// databases that have it already never get the change.
+const Version = 1
+
+// Settings is what a database knows about who may come in: the signed-in role,
+// whose tokens it trusts and for which app they must be.
+type Settings struct {
+	UserRole, Issuer, Audience string
+	Source                     string // who manages orgs and members; only "local"
+	Version                    int    // of access.sql, as installed
+}
+
+// Querier is a pool, a connection or a transaction.
+type Querier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// Load reads the settings, nil when nothing is installed.
+func Load(ctx context.Context, q Querier) (*Settings, error) {
+	var there bool
+	if err := q.QueryRow(ctx, `SELECT pg_catalog.to_regclass('scalars_api.settings') IS NOT NULL`).Scan(&there); err != nil || !there {
+		return nil, wrap("look for the access settings", err)
+	}
+	s := &Settings{}
+	err := q.QueryRow(ctx, `SELECT user_role, issuer, audience, source, version FROM scalars_api.settings`).Scan(&s.UserRole, &s.Issuer, &s.Audience, &s.Source, &s.Version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, wrap("read the access settings", err)
+	}
+	return s, nil
+}
+
+// SQL is access.sql for the signed-in role user.
+func SQL(user string) string {
+	return strings.ReplaceAll(accessSQL, "{{user}}", pgx.Identifier{user}.Sanitize())
+}
+
+// Install brings the database to this version of access.sql and records s.
+// Of what is there already, only the issuer and the audience can change.
+func Install(ctx context.Context, tx pgx.Tx, s Settings) error {
+	have, err := Load(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if have == nil || have.Version < Version {
+		if _, err := tx.Exec(ctx, SQL(s.UserRole)); err != nil {
+			return wrap("install orgs and members", err)
+		}
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO scalars_api.settings (user_role, issuer, audience, version) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (one) DO UPDATE SET issuer = EXCLUDED.issuer, audience = EXCLUDED.audience, version = EXCLUDED.version`,
+		s.UserRole, s.Issuer, s.Audience, Version)
+	return wrap("record the access settings", err)
+}
+
+// GrantScalars lets the signed-in role use the types in the schema scalars:
+// their checks are functions, which it runs when it writes a row.
+func GrantScalars(ctx context.Context, tx pgx.Tx, user string) error {
+	u := pgx.Identifier{user}.Sanitize()
+	_, err := tx.Exec(ctx, `GRANT USAGE ON SCHEMA scalars TO `+u+`; GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA scalars TO `+u)
+	return wrap("let the signed-in role use scalars", err)
+}
+
+// minServers is the first server_version_num of each major version whose row
+// rules have no known hole. It grows with each one found.
+var minServers = map[int]int{16: 160016, 17: 170012, 18: 180007}
+
+// MinServer is the lowest server_version_num of the major version of have that
+// access rules can be trusted on; 0 for a major version not known here.
+func MinServer(have int) int { return minServers[have/10000] }
+
+// notReady lists what is wrong with the signed-in role $1, and with this
+// database, before access rules can hold. The current role is the owner.
+const notReady = `
+WITH u AS (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = $1)
+SELECT pg_catalog.concat_ws('; ',
+  (SELECT 'it is a superuser, or a member of one' FROM u WHERE EXISTS (SELECT FROM pg_catalog.pg_roles r WHERE r.rolsuper AND pg_catalog.pg_has_role(u.oid, r.oid, 'MEMBER'))),
+  (SELECT 'it has BYPASSRLS, or is a member of a role that has' FROM u WHERE EXISTS (SELECT FROM pg_catalog.pg_roles r WHERE r.rolbypassrls AND NOT r.rolsuper AND pg_catalog.pg_has_role(u.oid, r.oid, 'MEMBER'))),
+  (SELECT 'it is a member of ' || pg_catalog.string_agg(r.rolname, ', ') FROM u, pg_catalog.pg_roles r WHERE pg_catalog.starts_with(r.rolname, 'pg_') AND pg_catalog.pg_has_role(u.oid, r.oid, 'MEMBER')
+    AND NOT EXISTS (SELECT FROM pg_catalog.pg_roles s WHERE s.rolsuper AND pg_catalog.pg_has_role(u.oid, s.oid, 'MEMBER')) HAVING count(*) > 0),
+  (SELECT 'it owns ' || pg_catalog.count(*) || ' tables or views, itself or through a role' FROM u, pg_catalog.pg_class c WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND pg_catalog.pg_has_role(u.oid, c.relowner, 'MEMBER')
+    AND NOT EXISTS (SELECT FROM pg_catalog.pg_roles s WHERE s.rolsuper AND pg_catalog.pg_has_role(u.oid, s.oid, 'MEMBER')) HAVING count(*) > 0),
+  (SELECT 'it is a member of the role that applies' FROM u WHERE pg_catalog.pg_has_role(u.oid, pg_catalog.to_regrole(pg_catalog.quote_ident(CURRENT_USER)), 'MEMBER')
+    AND NOT EXISTS (SELECT FROM pg_catalog.pg_roles s WHERE s.rolsuper AND pg_catalog.pg_has_role(u.oid, s.oid, 'MEMBER'))),
+  (SELECT 'it can make temporary tables' FROM u WHERE pg_catalog.has_database_privilege(u.oid, pg_catalog.current_database(), 'TEMPORARY')),
+  (SELECT 'it can make objects in the schema ' || pg_catalog.string_agg(n.nspname, ', ') FROM u, pg_catalog.pg_namespace n WHERE NOT pg_catalog.starts_with(n.nspname, 'pg_') AND pg_catalog.has_schema_privilege(u.oid, n.oid, 'CREATE') HAVING count(*) > 0),
+  (SELECT 'it can make schemas' FROM u WHERE pg_catalog.has_database_privilege(u.oid, pg_catalog.current_database(), 'CREATE')),
+  (SELECT 'everybody may run the functions that ' || CURRENT_USER || ' makes' WHERE NOT EXISTS (
+    SELECT FROM pg_catalog.pg_default_acl d WHERE d.defaclrole = pg_catalog.to_regrole(pg_catalog.quote_ident(CURRENT_USER)) AND d.defaclnamespace = 0 AND d.defaclobjtype = 'f'
+      AND NOT EXISTS (SELECT FROM pg_catalog.aclexplode(d.defaclacl) a WHERE a.grantee = 0))))`
+
+// Ready refuses, before anything changes, a database where the rules could be
+// walked around: no signed-in role or identity, a role that rules don't bind,
+// or the SQL of the command api-roles was not run.
+func Ready(ctx context.Context, q Querier, s Settings) error {
+	if s.UserRole == "" {
+		return errs.New(errs.APIRoleMissing, "the project has access rules, so scalars-db needs the name of the signed-in role; pass it the first time (--user-role), after running the SQL that api-roles prints")
+	}
+	var there bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = $1)`, s.UserRole).Scan(&there); err != nil {
+		return wrap("look for the signed-in role", err)
+	}
+	if !there {
+		return errs.New(errs.APIRoleMissing, "the server has no role %q; run the SQL that api-roles prints, once", s.UserRole)
+	}
+	if s.Issuer == "" || s.Audience == "" {
+		return errs.New(errs.APIIdentityMissing, "the project has access rules, so scalars-db needs to know whose tokens to trust and what this app is called in them; pass both the first time (--issuer, --audience)")
+	}
+	var why string
+	if err := q.QueryRow(ctx, notReady, s.UserRole).Scan(&why); err != nil {
+		return wrap("look at the signed-in role", err)
+	}
+	if why != "" {
+		return errs.New(errs.APINotPrepared, "access rules would not hold for the role %q: %s; the SQL that api-roles prints puts right what it can", s.UserRole, why)
+	}
+	return nil
+}
+
+// RolesSQL is what somebody with the server's own login runs once in each
+// database: roles belong to the server, so scalars-db never makes them.
+func RolesSQL(user, owner string) string {
+	id := func(s string) string { return pgx.Identifier{s}.Sanitize() }
+	lit := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+	return fmt.Sprintf(`-- Run this once in the app's database, with a login that may make roles.
+-- It can run again.
+
+-- The signed-in role, and one without any rights for who isn't signed in.
+DO $do$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = %[3]s) THEN
+    CREATE ROLE %[1]s NOLOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = %[4]s) THEN
+    CREATE ROLE %[5]s NOLOGIN;
+  END IF;
+END $do$;
+
+-- Nobody but the owner gets temporary tables, or functions that aren't theirs.
+DO $do$ BEGIN
+  EXECUTE pg_catalog.format('REVOKE TEMPORARY, CREATE ON DATABASE %%I FROM PUBLIC', pg_catalog.current_database());
+  EXECUTE pg_catalog.format('GRANT TEMPORARY, CREATE ON DATABASE %%I TO %%I', pg_catalog.current_database(), %[6]s);
+END $do$;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+GRANT USAGE, CREATE ON SCHEMA public TO %[2]s;
+ALTER DEFAULT PRIVILEGES FOR ROLE %[2]s REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+
+-- The login of the API engine. Whoever has its password can claim to be
+-- anybody, so it is as secret as the owner's. Choose one, then run:
+--   CREATE ROLE %[7]s LOGIN NOINHERIT PASSWORD '...';
+--   GRANT %[1]s, %[5]s TO %[7]s;
+`, id(user), id(owner), lit(user), lit(user+"_anon"), id(user+"_anon"), lit(owner), id(user+"_login"))
+}
+
+func wrap(what string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("access: %s: %w", what, err)
+}

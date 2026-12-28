@@ -18,9 +18,9 @@ import (
 const shapeSQL = `SELECT string_agg(l, E'\n' ORDER BY l) FROM (
  SELECT 'col '||c.oid::regclass||'.'||a.attname||' '||format_type(a.atttypid,a.atttypmod)||' nn='||a.attnotnull||' def='||coalesce(pg_get_expr(d.adbin,d.adrelid),'') l
  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
- LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum WHERE c.relkind='r' AND n.nspname NOT IN ('pg_catalog','information_schema','scalars','scalars_db')
- UNION ALL SELECT 'con '||conrelid::regclass||' '||conname||' '||pg_get_constraintdef(o.oid) FROM pg_constraint o JOIN pg_class c ON c.oid=conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema','scalars','scalars_db')
- UNION ALL SELECT 'idx '||indexdef FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog','information_schema','scalars','scalars_db')
+ LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum WHERE c.relkind='r' AND n.nspname NOT IN ('pg_catalog','information_schema','scalars','scalars_db', 'scalars_api', 'scalars_access')
+ UNION ALL SELECT 'con '||conrelid::regclass||' '||conname||' '||pg_get_constraintdef(o.oid) FROM pg_constraint o JOIN pg_class c ON c.oid=conrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema','scalars','scalars_db', 'scalars_api', 'scalars_access')
+ UNION ALL SELECT 'idx '||indexdef FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog','information_schema','scalars','scalars_db', 'scalars_api', 'scalars_access')
  UNION ALL SELECT 'enum '||t.oid::regtype||' '||string_agg(enumlabel, ',' ORDER BY enumsortorder) FROM pg_enum e JOIN pg_type t ON t.oid=enumtypid GROUP BY t.oid) x`
 
 func shape(t *testing.T, p *pgxpool.Pool) string {
