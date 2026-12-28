@@ -3,7 +3,7 @@ CREATE TABLE "sales_customer" (
   "email" scalars.email NOT NULL,
   CONSTRAINT "sales_customer_pkey" PRIMARY KEY ("id")
 );
-ALTER TABLE "sales_customer" ADD CONSTRAINT "sales_customer_email_key" UNIQUE ("email");
+ALTER TABLE "sales_customer" ADD CONSTRAINT "sales_customer__email_key" UNIQUE ("email");
 CREATE TABLE "sales_invoice" (
   "id" scalars.uuid_v7 NOT NULL,
   "code" scalars.string NOT NULL,
@@ -14,5 +14,5 @@ CREATE TABLE "sales_invoice" (
 );
 ALTER TABLE "sales_invoice" ADD CONSTRAINT "sales_invoice_customer_id_fkey" FOREIGN KEY ("customer_id") REFERENCES "sales_customer" ("id") ON DELETE NO ACTION;
 CREATE INDEX "sales_invoice_customer_id_idx" ON "sales_invoice" ("customer_id");
-ALTER TABLE "sales_invoice" ADD CONSTRAINT "sales_invoice_code_key" UNIQUE ("code");
-ALTER TABLE "sales_invoice" ADD CONSTRAINT "sales_invoice_year_number_key" UNIQUE ("year", "number");
+ALTER TABLE "sales_invoice" ADD CONSTRAINT "sales_invoice__code_key" UNIQUE ("code");
+ALTER TABLE "sales_invoice" ADD CONSTRAINT "sales_invoice__year__number_key" UNIQUE ("year", "number");

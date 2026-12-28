@@ -46,6 +46,14 @@ func PrimaryKeyName(table string) string { return Ident(table + "_pkey") }
 // CheckName is the name of a column's CHECK: <table>_<column>_check.
 func CheckName(table, column string) string { return constraintName(table, column, "check") }
 
+// UniqueName is the name of a constraint that a model's $db asks for:
+// <table>__<column>__<column>_key. With one "_" between the parts, column
+// item_code of order and code of order_item would need the same name. A name
+// made different only when two are the same would change with other models.
+func UniqueName(table string, columns []string) string {
+	return Ident(table + "__" + strings.Join(columns, "__") + "_key")
+}
+
 func constraintName(table, column, suffix string) string {
 	return Ident(table + "_" + column + "_" + suffix)
 }

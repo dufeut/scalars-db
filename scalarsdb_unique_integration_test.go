@@ -94,7 +94,7 @@ func TestUniqueRefusesDuplicates(t *testing.T) {
 		if _, err := pool.Exec(context.Background(), `INSERT INTO "app_person" ("id","name","alias") VALUES ('01890a5d-ac96-774b-bcce-000000000001','zebra','y')`); err == nil || !strings.Contains(err.Error(), "23505") {
 			t.Errorf("Postgres takes a duplicate: %v", err)
 		}
-		exec(t, pool, `ALTER TABLE "app_person" DROP CONSTRAINT "app_person_name_alias_key"`)
+		exec(t, pool, `ALTER TABLE "app_person" DROP CONSTRAINT "app_person__name__alias_key"`)
 		if d := drift(t, pool, pair); len(d) == 0 {
 			t.Error("drift does not see the dropped constraint")
 		}
@@ -208,6 +208,31 @@ func TestUniqueRollbackRefusesDuplicates(t *testing.T) {
 	})
 }
 
+// A field gets a type that can't be unique, and only then leaves the list. The
+// version applies and rolls back, and duplicates stop the way back.
+func TestUniqueStopsFitting(t *testing.T) {
+	const list = `{"type":"array","items":"string"}`
+	change := func(from, to string) string {
+		return `{"kind":"change_field",` + onPerson + `,"name":"name","from":` + from + `,"to":` + to + `}`
+	}
+	raw := filledFrom(t, `{"$db":{"unique":["name"]},`+personFields+`}`,
+		"["+change(`"string"`, list)+","+uniqueStep(`["name"]`, "")+"]",
+		"["+uniqueStep("", `["name"]`)+","+change(list, `"string"`)+"]",
+		`{"name":`+list+`,"alias":{"type":"string","nullable":true}}`)
+	eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
+		back := scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: raw, To: intp(1), ConfirmDestroy: true}
+		up := apply(raw, nil)
+		up.ConfirmDestroy = true
+		mustRun(t, pool, up)
+		noDrift(t, pool, raw)
+		mustRun(t, pool, back)
+		noDrift(t, pool, raw)
+		mustRun(t, pool, up)
+		addPeople(t, pool, [2]any{`["zebra"]`, nil}, [2]any{`["zebra"]`, nil})
+		wantDuplicates(t, pool, back, "makes name unique in app:person", "zebra")
+	})
+}
+
 // A renamed unique field keeps its index, and rolls back to its old name.
 func TestUniqueRename(t *testing.T) {
 	const with = `{"$db":{"unique":["name",["alias","name"]]},` + personFields + `}`
@@ -215,7 +240,7 @@ func TestUniqueRename(t *testing.T) {
 		`[{"kind":"rename_field",`+onPerson+`,"from":"name","to":"title","rewrites":[]}]`,
 		`[{"kind":"rename_field",`+onPerson+`,"from":"title","to":"name","rewrites":[],"reversed":true}]`,
 		`{"$db":{"unique":["title",["alias","title"]]},"title":"string","alias":{"type":"string","nullable":true}}`)
-	const oid = `SELECT 'app_person_%s_key'::regclass::oid::int`
+	const oid = `SELECT 'app_person__%s_key'::regclass::oid::int`
 	eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
 		mustRun(t, pool, apply(raw, intp(1)))
 		before := count(t, pool, fmt.Sprintf(oid, "name"))

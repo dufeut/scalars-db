@@ -357,4 +357,9 @@ func TestCheckUnique(t *testing.T) {
 	if e := wantCode(t, checkEdited(t, bad, true), errs.SnapshotMismatch); e.Version != 3 {
 		t.Errorf("version = %d", e.Version)
 	}
+	// A list that does not fit is refused, although a step may leave one.
+	list := strings.ReplaceAll(raw, `"y":"string"`, `"y":"any"`)
+	if e := wantCode(t, checkEdited(t, list, true), errs.UnsupportedSetting); e.Version != 2 {
+		t.Errorf("version = %d: %v", e.Version, e)
+	}
 }

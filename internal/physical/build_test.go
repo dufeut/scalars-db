@@ -498,16 +498,18 @@ func TestUniques(t *testing.T) {
 	}
 	eq(t, "uniques", got, []string{
 		"sales_invoice_boss_id_key boss",
-		"sales_invoice_code_key code",
-		"sales_invoice_year_buyer_id_key year,buyer",
-		"sales_invoice_state_key state",
+		"sales_invoice__code_key code",
+		"sales_invoice__year__buyer_id_key year,buyer",
+		"sales_invoice__state_key state",
 	})
 
 	long := strings.Repeat("a", 40)
 	sc = build(t, `{"sales":{"invoice":{"$db":{"unique":[["`+long+`","`+long+`b"]]},"`+long+`":"string","`+long+`b":"string"}}}`)
-	if n := table(t, sc, "sales:invoice").Uniques[0].Name; len(n) != 63 || n != physical.Ident("sales_invoice_"+long+"_"+long+"b_key") {
+	if n := table(t, sc, "sales:invoice").Uniques[0].Name; len(n) != 63 || n != physical.Ident("sales_invoice__"+long+"__"+long+"b_key") {
 		t.Errorf("name = %q", n)
 	}
-	buildErr(t, `{"d":{"m":{"$db":{"unique":[["a_b","c"],["a","b_c"]]},"a_b":"string","c":"string","a":"string","b_c":"string"}}}`, errs.InvalidBundle, "both need the name")
-	buildErr(t, `{"d":{"m":{"$db":{"unique":["nope"]},"a":"string"}}}`, errs.UnsupportedSetting, "nope")
+	buildErr(t, `{"d":{"m":{"$db":{"unique":[["a__b","c"],["a","b__c"]]},"a__b":"string","c":"string","a":"string","b__c":"string"}}}`, errs.InvalidBundle, "both need the name")
+	// What does not fit is left out: a later step of the version may remove it.
+	sc = build(t, `{"d":{"m":{"$db":{"unique":["nope","a",["a","l"]]},"a":"string","l":"any"}}}`)
+	eq(t, "what fits", table(t, sc, "d:m").Uniques, []*physical.Unique{{Name: "d_m__a_key", Columns: []string{"a"}}})
 }

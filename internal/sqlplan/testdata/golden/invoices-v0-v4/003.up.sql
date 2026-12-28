@@ -8,6 +8,6 @@ LOCK TABLE "sales_invoice" IN ACCESS EXCLUSIVE MODE;
 -- $1 = 1
 UPDATE "sales_invoice" SET "copy_no" = $1::scalars.int32 WHERE "copy_no" IS NULL;
 ALTER TABLE "sales_invoice" ALTER COLUMN "copy_no" SET NOT NULL;
-ALTER TABLE "sales_invoice" DROP CONSTRAINT "sales_invoice_year_number_key";
-ALTER TABLE "sales_invoice" ADD CONSTRAINT "sales_invoice_year_number_copy_no_key" UNIQUE ("year", "number", "copy_no");
-ALTER TABLE "sales_invoice" ADD CONSTRAINT "sales_invoice_customer_id_reference_key" UNIQUE ("customer_id", "reference");
+ALTER TABLE "sales_invoice" DROP CONSTRAINT "sales_invoice__year__number_key";
+ALTER TABLE "sales_invoice" ADD CONSTRAINT "sales_invoice__year__number__copy_no_key" UNIQUE ("year", "number", "copy_no");
+ALTER TABLE "sales_invoice" ADD CONSTRAINT "sales_invoice__customer_id__reference_key" UNIQUE ("customer_id", "reference");

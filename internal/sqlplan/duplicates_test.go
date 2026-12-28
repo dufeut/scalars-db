@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/dufeut/scalars-db/internal/catalog"
-	"github.com/dufeut/scalars-db/internal/errs"
 	"github.com/dufeut/scalars-db/internal/sqlplan"
 )
 
@@ -33,12 +32,12 @@ func TestUniquePlans(t *testing.T) {
 		asks              int
 	}{
 		"on": {off, setUnique(`"to":["a",["b","a"]]`),
-			`ALTER TABLE "d_m" ADD CONSTRAINT "d_m_a_key" UNIQUE ("a");
-ALTER TABLE "d_m" ADD CONSTRAINT "d_m_b_a_key" UNIQUE ("b", "a");`, 2},
-		"off": {on(`["a"]`), setUnique(`"from":["a"]`), `ALTER TABLE "d_m" DROP CONSTRAINT "d_m_a_key";`, 0},
+			`ALTER TABLE "d_m" ADD CONSTRAINT "d_m__a_key" UNIQUE ("a");
+ALTER TABLE "d_m" ADD CONSTRAINT "d_m__b__a_key" UNIQUE ("b", "a");`, 2},
+		"off": {on(`["a"]`), setUnique(`"from":["a"]`), `ALTER TABLE "d_m" DROP CONSTRAINT "d_m__a_key";`, 0},
 		"changed": {on(`["a"]`), setUnique(`"from":["a"],"to":["b"]`),
-			`ALTER TABLE "d_m" DROP CONSTRAINT "d_m_a_key";
-ALTER TABLE "d_m" ADD CONSTRAINT "d_m_b_key" UNIQUE ("b");`, 1},
+			`ALTER TABLE "d_m" DROP CONSTRAINT "d_m__a_key";
+ALTER TABLE "d_m" ADD CONSTRAINT "d_m__b_key" UNIQUE ("b");`, 1},
 		"entries in another order": {on(`["a","b"]`), setUnique(`"from":["a","b"],"to":["b","a"]`), ";", 0},
 		"field renamed": {on(`["a",["b","a"]]`), `{"kind":"rename_field","domain":"d","model":"m","from":"a","to":"z","rewrites":[]}`,
 			"", 0},
@@ -63,7 +62,7 @@ ALTER TABLE "d_m" ADD CONSTRAINT "d_m_b_key" UNIQUE ("b");`, 1},
 	}
 	// A new table is empty, and has them from the start.
 	p := revision(t, `{"d":{}}`, `[{"kind":"add_model","domain":"d","name":"m","definition":{"$db":{"unique":["a"]},`+m+`},"index":0}]`)
-	inOrder(t, sqlplan.Text(p.Segments), "CREATE TABLE", `CONSTRAINT "d_m_a_key" UNIQUE ("a")`)
+	inOrder(t, sqlplan.Text(p.Segments), "CREATE TABLE", `CONSTRAINT "d_m__a_key" UNIQUE ("a")`)
 	if len(p.Duplicates) != 0 {
 		t.Errorf("checks on a new table: %+v", p.Duplicates)
 	}
@@ -113,6 +112,45 @@ func TestDuplicatesAsk(t *testing.T) {
 			}
 		})
 	}
-	// A list that no longer fits stops the plan at that step.
-	planErr(t, start, `[`+setUnique(`"to":["a"]`)+`,{"kind":"change_field",`+at+`,"name":"a","from":"string","to":"any"}]`, errs.UnsupportedSetting)
+}
+
+// Steps are planned one by one, and only a whole version has to fit: a person
+// first changes the type, and then takes the field out of the list.
+func TestUniqueThatStopsFittingWithinAVersion(t *testing.T) {
+	const list = `{"type":"array","items":"string"}`
+	field := func(from, to string) string {
+		return `{"kind":"change_field","domain":"d","model":"m","name":"a","from":` + from + `,"to":` + to + `}`
+	}
+	model := func(db, a string) string {
+		return `{"d":{"user":{"name":"string"},"m":{` + db + `"a":` + a + `,"b":"int32"}}}`
+	}
+	const on = `"$db":{"unique":["a",["a","b"]]},`
+	const link, one = `{"type":"link","to":"user"}`, `{"type":"link","to":"user","one":true}`
+	for name, c := range map[string]struct{ before, after string }{
+		"list": {`"string"`, list}, "any": {`"string"`, `"any"`}, "one link": {link, one},
+	} {
+		t.Run(name, func(t *testing.T) {
+			up := revision(t, model(on, c.before), "["+field(c.before, c.after)+","+setUnique(`"from":["a",["a","b"]]`)+"]")
+			sql := sqlplan.Text(up.Segments)
+			inOrder(t, sql, `DROP CONSTRAINT "d_m__a`)
+			if len(up.Duplicates) != 0 && name != "one link" {
+				t.Errorf("checks: %+v", up.Duplicates)
+			}
+			down := revision(t, model("", c.after), "["+setUnique(`"to":["a",["a","b"]]`)+","+field(c.after, c.before)+"]")
+			column := "a"
+			if name == "one link" {
+				column = "a_id"
+			}
+			inOrder(t, sqlplan.Text(down.Segments), `ADD CONSTRAINT "d_m__`+column+`__b_key"`)
+			if len(down.Duplicates) == 0 {
+				t.Error("no check before the fields are unique again")
+			}
+		})
+	}
+}
+
+// Joined with one "_", both would be d_order_item_code_key.
+func TestUniqueNamesStayApart(t *testing.T) {
+	revision(t, `{"d":{"order":{"$db":{"unique":["item_code",["item","code"]]},"item_code":"string","item":"string","code":"string"},
+		"order_item":{"$db":{"unique":["code"]},"code":"string"}}}`, `[{"kind":"add_model","domain":"d","name":"x","definition":{},"index":2}]`)
 }

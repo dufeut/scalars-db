@@ -1,3 +1,3 @@
-ALTER TABLE "sales_invoice" DROP CONSTRAINT "sales_invoice_reference_key";
-ALTER TABLE "sales_invoice" DROP CONSTRAINT "sales_invoice_year_number_copy_no_key";
-ALTER TABLE "sales_invoice" DROP CONSTRAINT "sales_invoice_customer_id_reference_key";
+ALTER TABLE "sales_invoice" DROP CONSTRAINT "sales_invoice__reference_key";
+ALTER TABLE "sales_invoice" DROP CONSTRAINT "sales_invoice__year__number__copy_no_key";
+ALTER TABLE "sales_invoice" DROP CONSTRAINT "sales_invoice__customer_id__reference_key";

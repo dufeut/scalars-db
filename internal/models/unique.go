@@ -75,53 +75,81 @@ func Uniques(model *jsonx.Object) ([][]string, error) {
 
 // CheckUnique refuses a unique list that model d:m cannot have.
 func CheckUnique(f *jsonx.Object, d, m string, cat *catalog.Catalog) error {
+	_, why, err := splitUniques(f, d, m, cat)
+	if err == nil && why != "" {
+		err = errs.New(errs.UnsupportedSetting, "%s:%s: $db %q: %s", d, m, uniqueKey, why)
+	}
+	return err
+}
+
+// FittingUniques lists what is unique in model d:m without what it cannot
+// have. Between two steps of a revision an entry may not fit: its field has a
+// new type, and a later step takes it out. A whole version is checked by
+// CheckUnique.
+func FittingUniques(f *jsonx.Object, d, m string, cat *catalog.Catalog) ([][]string, error) {
+	fit, _, err := splitUniques(f, d, m, cat)
+	return fit, err
+}
+
+// splitUniques returns the entries that fit, and why the first other one
+// does not.
+func splitUniques(f *jsonx.Object, d, m string, cat *catalog.Catalog) (fit [][]string, why string, err error) {
 	model, err := modelOf(f, d, m)
 	if err != nil {
-		return err
-	}
-	refuse := func(format string, args ...any) error {
-		return errs.New(errs.UnsupportedSetting, "%s:%s: $db %q: %s", d, m, uniqueKey, fmt.Sprintf(format, args...))
+		return nil, "", err
 	}
 	entries, err := Uniques(model)
 	if err != nil {
-		return errs.New(errs.UnsupportedSetting, "%s:%s: %s", d, m, messageOf(err))
+		return nil, "", errs.New(errs.UnsupportedSetting, "%s:%s: %s", d, m, messageOf(err))
 	}
 	if entries == nil {
-		return nil
+		return nil, "", nil
 	}
 	if !IsTable(model) {
-		return refuse("the model has no table")
+		return nil, "the model has no table", nil
 	}
 	seen := map[string]bool{}
 	for _, e := range entries {
-		if len(e) > maxTogether {
-			return refuse("%d fields together; Postgres allows %d", len(e), maxTogether)
-		}
 		sorted := slices.Sorted(slices.Values(e))
-		if len(slices.Compact(slices.Clone(sorted))) != len(e) {
-			return refuse("a field is twice in %s", strings.Join(e, ", "))
-		}
-		if key := strings.Join(sorted, "\x00"); seen[key] {
-			return refuse("%s is listed twice", strings.Join(e, ", "))
-		} else {
-			seen[key] = true
+		key := strings.Join(sorted, "\x00")
+		refused := ""
+		switch {
+		case len(e) > maxTogether:
+			refused = fmt.Sprintf("%d fields together; Postgres allows %d", len(e), maxTogether)
+		case len(slices.Compact(sorted)) != len(e):
+			refused = "a field is twice in " + strings.Join(e, ", ")
+		case seen[key]:
+			refused = strings.Join(e, ", ") + " is listed twice"
 		}
 		for _, name := range e {
-			def, ok := model.Get(name)
-			if !ok || isMeta(name) {
-				return refuse("there is no field %q", name)
-			}
-			r := Resolve(f, d, def, cat)
-			switch {
-			case r.Kind == Link && r.One:
-				return refuse("%q links to one, so it is unique already", name)
-			case r.Kind == Link && !r.Many, r.Kind == Plain && r.Type.PG.Type != "jsonb":
-			default:
-				return refuse("%q is not a single value that can be compared", name)
+			if refused == "" {
+				refused = whyNotUnique(f, d, model, name, cat)
 			}
 		}
+		if refused == "" {
+			seen[key] = true
+			fit = append(fit, e)
+		} else if why == "" {
+			why = refused
+		}
 	}
-	return nil
+	return fit, why, nil
+}
+
+// whyNotUnique is why a field cannot be in an entry, or "".
+func whyNotUnique(f *jsonx.Object, d string, model *jsonx.Object, name string, cat *catalog.Catalog) string {
+	def, ok := model.Get(name)
+	if !ok || isMeta(name) {
+		return fmt.Sprintf("there is no field %q", name)
+	}
+	r := Resolve(f, d, def, cat)
+	switch {
+	case r.Kind == Link && r.One:
+		return fmt.Sprintf("%q links to one, so it is unique already", name)
+	case r.Kind == Link && !r.Many, r.Kind == Plain && r.Type.PG.Type != "jsonb":
+		return ""
+	}
+	return fmt.Sprintf("%q is not a single value that can be compared", name)
 }
 
 // inUnique reports whether field is in a unique entry of the model.

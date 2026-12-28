@@ -27,8 +27,20 @@ A version that makes `user` virtual and only then removes the link to it passes
 `check` and is refused by `plan`. Studio's imports order their steps for this; by
 hand, remove the link first.
 
-Next, by the design of 2026-12-28 (access and unique): `unique`, then access with
-roles, then the attack test and the PostgREST page. Each has its own plan.
+**Unique fields (2026-12-28):** `"$db": {"unique": [...]}` on a model
+(`internal/models/unique.go`; README, "Unique fields").
+
+- Between the steps of a version, entries that don't fit are left out
+  (`FittingUniques`); the version itself is checked strictly (`CheckDB`). People
+  change a field's type first and take it out of the list after that.
+- Duplicates are looked for before a revision starts (`internal/sqlplan/duplicates.go`).
+- Names have `__` between the parts (`physical.UniqueName` says why). Two names
+  that themselves hold `__` can still clash: `invalid_bundle`.
+- Known, deferred: a duplicate written *during* a run into a field that was unique
+  already gives `sql_failed`, not `duplicate_values`; when a change of type can't
+  convert a value, the `sql_failed` message holds that value, as before.
+
+Next, by the design of 2026-12-28 (access and unique): access with roles, then the attack test and the PostgREST page. Each has its own plan.
 
 ## Running the tests
 

@@ -127,6 +127,7 @@ can be unique; lists, embedded models and what is stored as `jsonb` cannot.
   `duplicate_values`: the fields and how many values, never the values.
 - A duplicate written while the revision runs stops it too. Change the row and run
   it again.
+- The constraint is called `<table>__<column>__<column>_key`.
 - Adding one locks the table while Postgres builds the index.
 - Postgres can't index a very long text (about 2,700 bytes and up): it then
   refuses the row.
