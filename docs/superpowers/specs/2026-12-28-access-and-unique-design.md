@@ -1,6 +1,9 @@
 # Access rules, unique fields and model settings: design
 
-Date: 2026-12-28. Status: **approved by the owner on 2026-12-28.** Nothing is built.
+Date: 2026-12-28. Status: `scalars` 0.12.0 and `unique` are built. **The part about
+access was revised on 2026-12-28 after research
+(`docs/research/2026-12-28-multi-tenant-access.md`) and waits for the owner's review.**
+What changed is listed under "Revision". Nothing of access is built.
 
 Three repositories change: `scalars` (emails, kinds of models, files with `$db`),
 `scalars-gui` (Studio: the settings) and `scalars-db` (everything in the database).
@@ -12,6 +15,20 @@ their own apps, with strong separation between the companies that use them.
 PostgREST makes an API from tables without code per app, but is only as safe as
 the rules inside Postgres. Written by hand, one forgotten rule shows one
 company's data to another. So they are generated from one choice per model.
+
+## Revision
+
+After the research, asked for by the owner:
+
+1. The company boundary is a wall of its own, which no other rule can open.
+2. A company's row is known by company and id together.
+3. Enums are stored as text with a check in projects with access.
+4. Old versions of Postgres are refused.
+5. Nothing gets into the API by accident, and `drift` reports what did.
+6. PostgREST accepts only passes of our own gateway, not Zitadel's tokens.
+7. The attack test is built before the rules.
+8. "Only my own rows" has its place in the roles file, but is not built yet.
+9. Who changed members and roles is recorded from the start.
 
 ## Goals
 
@@ -28,8 +45,9 @@ company's data to another. So they are generated from one choice per model.
 - Customers' databases in Studio (`scalars-backend`). The owner's own apps only.
 - Turning access rules on, or changing a model's choice, once its table has rows.
 - Roles that each company defines for itself, rules per row ("only my own
-  tickets") or per field. The first is prepared, see "Roles".
-- History of changes, limits on requests, backups, company single sign-on.
+  tickets") or per field. The first two are prepared, see "Roles".
+- History of changes, except to members and roles. Limits on requests, backups,
+  company single sign-on.
 - Running PostgREST or creating passwords.
 
 ## Anti-goals
@@ -100,7 +118,8 @@ With the project's `access` at `company`, `check` refuses:
 - a field whose column would be named `org_id`
 - a model `access` while the project's is `none`, or on a model that is not a table
 - a link that would leak or can't be checked: from `shared` to anything but
-  `shared`, from `company` to `private` or `companies`
+  `shared`, from `company` to `private` or `companies`, from `private` to `company`
+  or `members` (a private row has no company, and an id alone no longer names a row)
 
 ### Roles
 
@@ -142,12 +161,23 @@ The author keeps it in a file beside the bundle:
 - Renaming a model renames it here in the same transaction. The file has to follow;
   until then `roles` refuses the old name.
 
+**"Only my own rows" is prepared.** It will be written `"sales:customer": "write own"`.
+Until it is built, `roles` refuses the word `own` with a message that says so. To whom a
+row belongs is decided with the first app that needs it. It becomes one more condition
+in the rule for the roles; the wall stays as it is.
+
 **Handing out roles** needs the right on `members`, and then:
 
 - one gives only roles whose every right one has. HR can't make a sales lead,
   nor touch the row of one.
 - only an owner makes or changes an owner.
 - nobody changes their own row, so one owner alone can't leave a company without any.
+
+**Every change of a member is recorded**, whoever makes it, also by the owner's login:
+when, in which company, by whom, whose row, and the roles before and after. It is written
+by a trigger in the same transaction into `scalars_api.member_log`. The API can't read,
+change or delete it, and it stays when the company is deleted. It holds user ids, no
+names or emails. How long it is kept, and a screen to read it, come with the first app.
 
 **Later, without changing any rule:** roles that each company defines for itself. The
 table with the rights then gets a company, empty for the author's own roles. And a
@@ -272,17 +302,35 @@ With `access: company`, for each `company` model:
 
 1. `org_id uuid NOT NULL`, linked to the companies table with `ON DELETE CASCADE`,
    default `scalars_api.org()`, so a client never sends it.
-2. `UNIQUE (org_id, id)`, which is also the index that the rules use.
+2. `PRIMARY KEY (org_id, id)`, and no second index. The same id can exist in two
+   companies, so "duplicate" tells nothing about another one. Later, tables can be split
+   by company without changing any row.
 3. Links to another `company` model, and to `members`, hold the company too:
    `FOREIGN KEY (org_id, customer_id) REFERENCES ... (org_id, id)`. **Needed:
    Postgres doesn't apply row rules when it checks a link.** With `set_null`:
-   `ON DELETE SET NULL (customer_id)`, or it would empty `org_id`. `members` gets
-   `UNIQUE (company_id, id)` for this.
-4. Row rules on, one for each of read, add, change and delete:
-   `org_id = (SELECT scalars_api.org_can('sales:customer', 'change'))`. In
-   brackets, so that it runs once for each statement, not once for each row.
+   `ON DELETE SET NULL (customer_id)`, or it would empty `org_id`. `members` has
+   `PRIMARY KEY (company_id, id)` for this, and `UNIQUE (company_id, user_id)`: a person is
+   in a company once.
+4. Row rules on, of two sorts:
+   - **the wall**, one `RESTRICTIVE` rule for everything: `org_id = (SELECT scalars_api.org())`
+   - **the roles**, one ordinary rule for each of read, add, change and delete:
+     `org_id = (SELECT scalars_api.org_can('sales:customer', 'change'))`
+
+   Ordinary rules are added up with OR, so a careless one opens the table. The wall must
+   hold as well, whatever else there is. In brackets, so that each runs once for each
+   statement, not once for each row.
 5. Rights for the signed-in role: to read and delete, and to add and change the
-   author's columns only. Never `org_id`, and `id` only when adding.
+   author's columns only. Never `org_id`, and `id` only when adding. **So "add or change"
+   in one request (upsert, `PUT`) is refused**: PostgREST would need to change `id`.
+6. **Enums as text with a check** of the values. Beside row rules Postgres uses no index
+   for a filter on an enum: 18 ms against 0.3 ms among 200,000 rows. A new value changes
+   the check. Projects without access keep enum types.
+
+**`org()` checks that the person is a member.** Comparing with the header alone is no wall:
+in a test, a careless rule and the id of another company in the header showed that
+company's rows. With the check it was a 403.
+
+`companies` and `members` get a wall too, on `id` and `company_id`: the companies one is in.
 
 **The table of a `many` link** gets all of this too, with links that hold the
 company on both sides. Who may change the record may change its links. Not in the
@@ -300,18 +348,24 @@ and `roles` of `members` are the exception, and those can't change.
 In a schema `scalars_api`, installed like `scalars` and not in the API:
 
 - `sub()`: the user, from the token's claims
-- `org_can(model, action)`: the company in the header `X-Org-Id`, if one of the
-  user's roles there allows this. Otherwise **an error, never nothing or everything**:
+- `org()`: the company in the header `X-Org-Id`, if the user is a member. A company that
+  doesn't exist and one that the user isn't in give the same answer.
+- `org_can(model, action)`: the same, if one of the user's roles there allows this.
+  For both, otherwise **an error, never nothing or everything**:
   `sign_in` (401), `choose_company` (400), `not_allowed_in_company` (403). It
   looks in `members` each time, so removing somebody works at once.
 - `may_give(roles)`: the rules under "Handing out roles"
-- `org()` and `my_orgs()`
+- `my_orgs()`
 
 And `create_company(name)` in `public`, in the API: makes a company with the
 caller as owner. Functions with the owner's rights set an empty `search_path`,
 and only the signed-in role may run them.
 
-### Roles
+### The server and its roles
+
+**Version:** `apply` with access, and `attack`, refuse Postgres older than 18.7, 17.12 or
+16.16 (`server_too_old`), and 15 and below altogether. Older ones have holes in the row
+rules themselves. A table in the code holds the versions, and grows with new holes.
 
 Roles belong to the whole server, so `apply` never makes them. A new command
 prints the SQL to run once, without passwords:
@@ -323,9 +377,56 @@ rights, and says how to make the login for PostgREST. `apply` takes the name wit
 `--user-role` the first time, keeps it in the schema `scalars_db`, and refuses
 with `api_role_missing` when it is not there.
 
+The same SQL takes from everybody the right to run functions made from then on, and to
+make temporary tables in this database. `apply` refuses when that has not been done,
+or when the signed-in role is a superuser, has `BYPASSRLS`, or owns a table.
+
+**`drift` reports what the models don't know:** rules, tables, views, functions and
+rights that let the signed-in role in.
+
 **The rules trust whoever logs in as PostgREST to say who the user is.** Someone
 with that login can claim to be anybody, so its password is as secret as the
 database owner's, and no app may use it.
+
+### The gateway in front
+
+Nobody reaches PostgREST directly. `api-gateway`, which exists, stands before it:
+
+    browser or phone → api-gateway → PostgREST → Postgres
+                       who is it?                what may they do here?
+
+**The gateway says who somebody is; the database decides what they may do.** The gateway
+doesn't look at companies or roles, so a mistake in it can't mix up two companies for an
+honest user, and rights are always read together with the data.
+
+It already signs people in, keeps the sessions, notices closed accounts within about 5
+minutes, checks the tokens of phones, and lets nobody call themselves someone else.
+Missing, and to be designed and built **in that repository**:
+
+1. **A pass of its own.** For an app that asks for it, the gateway puts a signed token on
+   each request: the user's id, this app, the signed-in role, valid for one minute.
+   PostgREST knows only the gateway's public key. In a test it refused a token signed by
+   another key, a pass for another app, and one that had ended.
+2. **Requests from other sites.** Browsers now sign in with a cookie, which a browser also
+   sends for a page on a neighbouring address. So a change with a cookie must come from
+   the app's own address, or is refused.
+3. **Changing its key** without a pause: PostgREST knows the old and the next one at once
+   (tested).
+4. Limits on requests, by person and by company. Later.
+
+This replaces three things of the first design: the signed-in role named like the
+issuer, checking the audience ourselves, and a job for Zitadel's keys.
+
+What it costs: when the gateway is down, so is the API, so two of them run with their
+sessions in Postgres. And whoever has its key can be anybody, as with PostgREST's login.
+
+The database only needs the user's id in a checked token. So the rules don't depend on the
+gateway, and the attack test runs without it.
+
+**Where companies live:** in each app's database, as models. `api-gateway/DRAFT.md` puts
+companies and members in the gateway, and `docs/vision/` there in a service of their own.
+Rules in the database need them beside the data. If one list for all apps is wanted later,
+that service writes into these two tables, and the rules stay as they are.
 
 ### PostgREST
 
@@ -333,11 +434,12 @@ A page in `docs/` with the settings from the trial (version 18):
 
 - `db-schemas = public` with `$db.tables: prefix`. PostgREST follows no links
   between schemas, so `check` warns about `schema`.
-- the keys of Zitadel as `jwt-secret`, and `jwt-aud`, or tokens for other apps work
-- `jwt-role-claim-key = $.iss`, and a signed-in role named like the issuer. Zitadel
-  puts no role in its tokens by default, and every signed token has an issuer.
+- the public keys of the gateway as `jwt-secret`, and `jwt-aud` with the name of the app.
+  A token *without* an audience is accepted by PostgREST, so only the gateway's keys may
+  be in there, never Zitadel's.
+- reachable only from the gateway, on a private network
 - `db-max-rows`, and a `statement_timeout` on the signed-in role
-- a way to give it new keys when Zitadel changes them: it doesn't fetch them
+- how to give it the gateway's next key: it doesn't fetch keys
 
 `apply` ends with `NOTIFY pgrst, 'reload schema'` when the project has access
 rules.
@@ -408,13 +510,20 @@ with rows. It makes rows from the examples that `scalars` has for each type, act
 as each role in the file, tries what it may and may not do, and compares every row
 of the other company before and after. It
 exits 1 if one thing gets through. Every app runs it in its CI. It also fails for
-what the models don't know: a table or view that the signed-in role may read, or a
-function it may run that has the owner's rights.
+everything that `drift` and `apply` look for, above.
+
+**It is built first,** and must fail on a database whose rules are missing. The rules are
+done when it passes.
 
 **In this repository's own tests**, besides:
 
-- over HTTP, with a real PostgREST: expired, unsigned and changed tokens, tokens of
-  another issuer or for another app, wrong and double company headers
+- over HTTP, with a real PostgREST: expired, unsigned and changed passes, passes for
+  another app, Zitadel's own tokens, wrong and double company headers
+- **a careless rule** (`USING (true)`) on every table, with the id of the other company in
+  the header: still nothing gets through
+- one connection used by two companies in turn, and a member removed between two requests
+- whether estimated counts tell something about another company
+- a filter on an enum uses its index
 - **the 16 deliberate breaks of the trial**, each of which the attack must notice
 - one break counts double: a rule for adding that lets everything through was
   **not** noticed at first, because the test asked for the new row back and the
@@ -444,8 +553,15 @@ Not tried: a real Zitadel, `many` links, tables that have rows already, Postgres
 
 ## Limits we accept
 
-- Adding a row with an id that another company uses gives "duplicate", which says
-  that the id exists. Ids are random enough that nobody can guess one.
+- A filter on a decimal uses no index beside row rules, so it reads all rows of the
+  company. The same for searching inside a text.
+- A private model can't link to a company's rows in the first version.
+- A request that is running when somebody is removed ends normally; the time limit
+  bounds it.
+- A hole in Postgres or in the generator reaches all companies at once. Before companies
+  that the owner doesn't know come in, somebody from outside tries to break it.
+- One company alone can't be restored from a backup. That needs an export per company,
+  before the first one that pays.
 - A function written by hand can go around the rules if it has the owner's rights.
   The attack test names it; checking it is up to its author.
 - A field named `order`, `select`, `limit`, `offset`, `and`, `or`, `not`, `on_conflict`
@@ -459,10 +575,15 @@ Not tried: a real Zitadel, `many` links, tables that have rows already, Postgres
 Each part works alone, and gets its own plan and approval.
 
 1. **`scalars`:** emails in lowercase, `$kind`, files with `$db` load. Then the other two
-   move to it **together**, since older versions don't know `$kind`.
+   move to it **together**, since older versions don't know `$kind`. Done.
 2. **Unique:** the setting, the check for duplicates, Studio. Useful without the rest.
-3. **Access:** model settings, roles, everything under "What is generated", Studio.
-4. **The attack test and the PostgREST page.** No app goes live before this.
+   Done.
+3. **Access,** in this order: the attack test, failing; the rules until it passes; roles
+   and the record of members; Studio.
+4. **The gateway's pass** and requests from other sites, in `api-gateway`, with a design of
+   its own. Can be done beside 3.
+5. **The PostgREST page,** with a test through all of it: a real Zitadel, the gateway,
+   PostgREST. No app goes live before this.
 
 Then one real, small app, to see whether this is faster than `backend-template`.
 
@@ -474,6 +595,9 @@ Then one real, small app, to see whether this is faster than `backend-template`.
 - roles that can be configured later
 - `$kind`: `table` (writing it is optional), `embedded`, and `virtual` for models that are only checked
 - for the owner's own apps
+- the changes 1 to 5 and 7 to 9 under "Revision" (2026-12-28)
+
+**Waits for the owner:** the gateway in front (6), and companies in each app's database.
 
 ## Calls made here, not by the owner
 
@@ -482,7 +606,8 @@ Then one real, small app, to see whether this is faster than `backend-template`.
 3. The list of companies and their members are models of the author's, marked as such.
 4. `access` can't change on a table with rows in the first version.
 5. A virtual model can't be stored in any way, also not by copying one field.
-6. The names: `org_id`, `X-Org-Id`, `scalars_api`, `attack`.
+6. A person is in a company once, and private models don't link to a company's rows.
+7. The names: `org_id`, `X-Org-Id`, `scalars_api`, `attack`.
 
 ## Left to the builder
 
