@@ -1,6 +1,8 @@
 # Access rules, unique fields and model settings: design
 
 Date: 2026-12-28. Status: **waiting for the owner's approval.** Nothing is built.
+Changed the same day, as the owner asked: roles that can be configured, and fields
+in several unique groups.
 
 Three repositories change: `scalars` (emails), `scalars-gui` (Studio: the
 settings) and `scalars-db` (everything in the database).
@@ -20,13 +22,15 @@ company's data to another. So they are generated from one choice per model.
   them from an error.
 - A field, or several together, can be unique: per company where there are any.
 - Emails are always lowercase.
+- Roles are the author's own, and change without a migration.
 - Projects that don't use this keep the same SQL and checksums.
 
 ## Non-goals
 
 - Customers' databases in Studio (`scalars-backend`). The owner's own apps only.
 - Turning access rules on, or changing a model's choice, once its table has rows.
-- Roles of one's own, rules per row ("only my own tickets") or per field.
+- Roles that each company defines for itself, rules per row ("only my own
+  tickets") or per field. The first is prepared, see "Roles".
 - History of changes, limits on requests, backups, company single sign-on.
 - Running PostgREST or creating passwords.
 
@@ -45,7 +49,7 @@ strings from the catalogue, and a default is never written.
 | --- | --- | --- |
 | project | `access` | `none`, `company` |
 | **model (new level)** | `access` | `company`, `shared`, `private`, `companies`, `members` |
-| field | `unique` | not set, `true`, or a group name |
+| field | `unique` | not set, `true`, group names, or both: `true,number_in_year` |
 
 ```json
 {
@@ -56,7 +60,7 @@ strings from the catalogue, and a default is never written.
       "$db": { "access": "members" },
       "company": { "type": "link", "to": "company", "$db": { "on_delete": "cascade" } },
       "user_id": "string",
-      "role": { "type": "enum", "values": ["owner", "admin", "member", "viewer"] }
+      "roles": { "type": "array", "items": "string", "$db": { "store": "array" } }
     }
   },
   "ref": { "country": { "$db": { "access": "shared" }, "code": { "type": "country", "$db": { "unique": "true" } } } },
@@ -72,34 +76,87 @@ strings from the catalogue, and a default is never written.
 
 ### Access of a model
 
-| Choice | Read | Add, change | Delete |
-| --- | --- | --- | --- |
-| `company` | members of the company | owner, admin, member | owner, admin |
-| `shared` | everybody signed in | nobody | nobody |
-| `private` | nobody | nobody | nobody |
-| `companies` | the companies one is in | owner and admin change the name; new ones through `create_company` | nobody |
-| `members` | members of the company | owner, except their own row | owner, except their own row |
+| Choice | Who gets in |
+| --- | --- |
+| `company` | members of the company, as far as their roles allow |
+| `shared` | everybody signed in reads; nobody changes |
+| `private` | nobody |
+| `companies` | one sees the companies one is in; changing the name takes a role; new ones through `create_company`; nobody deletes |
+| `members` | as `company`, with the extra rules under "Handing out roles" |
 
 "Nobody" is about the API. The owner's own login does everything, as today.
-A viewer only reads. Since no owner can change their own row, one owner alone
-can't leave a company without any.
 
 With the project's `access` at `company`, `check` refuses:
 
 - not exactly one `companies` and one `members` model
 - a `companies` model without a `name`, or with another required field
 - a `members` model without a required link to it named `company`, a required
-  `user_id` string and a required `role` with exactly those four values, or
-  with another required field
+  `user_id` string and required `roles` as above, or with another required field
 - a field whose column would be named `org_id`
 - a model `access` while the project's is `none`, or on a value model
 - a link that would leak or can't be checked: from `shared` to anything but
   `shared`, from `company` to `private` or `companies`
 
+### Roles
+
+**A rule asks "may this person do this here?", never "is this an admin?".** What each
+role may do is data in the database, so changing it is not a migration and works
+from the next request.
+
+The author keeps it in a file beside the bundle:
+
+```json
+{
+  "format": "scalars-roles/1",
+  "roles": {
+    "manager":    { "*": "full" },
+    "sales":      { "sales:*": "write", "stock:product": "read" },
+    "sales_lead": { "sales:*": "full" },
+    "hr":         { "hr:*": "full", "org:member": "full" },
+    "viewer":     { "*": "read" }
+  }
+}
+```
+
+    scalars-db roles <file> --db <url>            apply it
+    scalars-db roles <file> --db <url> --check    show what would change
+
+- `read`; `write` is read, add and change; `full` is also delete. Or a list, such as
+  `["read", "add"]` for somebody who reports but never edits.
+- The closest line counts: `sales:invoice`, then `sales:*`, then `*`.
+- `*` leaves out `companies` and `members`, so nobody hands out roles by accident.
+  They must be named.
+- **`owner` always exists, may do everything, and can't be changed.** Whoever makes a
+  company gets it.
+- **A person can have several roles** and may do what any of them allows. A sales
+  person who also does the wages has `sales` and `hr`.
+- What no role names, only owners can do. So a new model starts closed, and `roles`
+  and `apply` list the models that no role reaches.
+- A name of a role or a model that doesn't exist is refused. So is removing a role
+  that people still have, with how many.
+- Renaming a model renames it here in the same transaction. The file has to follow;
+  until then `roles` refuses the old name.
+
+**Handing out roles** needs the right on `members`, and then:
+
+- one gives only roles whose every right one has. HR can't make a sales lead,
+  nor touch the row of one.
+- only an owner makes or changes an owner.
+- nobody changes their own row, so one owner alone can't leave a company without any.
+
+**Later, without changing any rule:** roles that each company defines for itself. The
+table with the rights then gets a company, empty for the author's own roles. And a
+screen in Studio that writes the file.
+
 ### Unique
 
-- `true`: alone. A group name (`^[a-z][a-z0-9_]*$`): together with the other
-  fields of the model that have the same name. A group of one is refused.
+- `true`: alone. A group name (`^[a-z][a-z0-9_]*$`, not `true`): together with
+  the other fields of the model that have the same name.
+- **A field can be in several groups**, separated by commas, in the order of the
+  alphabet. In a booking, `room` can be in `room_at_time` with `start`, and in
+  `room_and_code` with `code`.
+- A group of one is refused. Taking a field out of a group, or removing the field,
+  makes the group stricter, so that is checked for duplicates like a new one.
 - Per company on `company` models, over the whole table elsewhere.
 - Rows with an empty value never clash, as is usual in Postgres.
 - For plain types, enums and single links. Refused on lists, embedded values,
@@ -134,10 +191,22 @@ With the project's `access` at `company`, `check` refuses:
 
 **Several fields unique together**
 
-1. **A group name on each field (chosen).** Fits settings that are strings, and
-   renaming a field needs nothing. A field can be in only one group.
-2. A list of fields on the model. Allows several groups, but needs lists in
-   `$db`, and every rename or removal of a field must rewrite them.
+1. **Group names on each field (chosen).** Fits settings that are strings, and
+   renaming a field needs nothing.
+2. A list of fields on the model. Reads better in the file, but needs lists in
+   `$db`, and every rename or removal of a field must rewrite them. Studio shows it
+   as a list on the model anyway.
+
+**Roles**
+
+1. **Rights as data, asked for by every rule (chosen).** Changes at once, and roles
+   per company are possible later.
+2. Fixed roles written into the rules. A little faster, but every change is a
+   migration of every table.
+3. Rights in the models file, as `$db`. One file less, but every change is a new
+   version of the models.
+4. Roles in Zitadel's tokens. A change arrives when the token ends, and there they
+   don't differ by company.
 
 **"Unique" in `scalars` itself:** no. It checks one record at a time, and this is
 about all of them. **Emails in lowercase:** yes, there. It is about one value, and
@@ -156,8 +225,8 @@ With `access: company`, for each `company` model:
    `ON DELETE SET NULL (customer_id)`, or it would empty `org_id`. `members` gets
    `UNIQUE (company_id, id)` for this.
 4. Row rules on, one for each of read, add, change and delete:
-   `org_id = (SELECT scalars_api.org_as('owner','admin','member'))`. In brackets,
-   so that it runs once for each statement, not once for each row.
+   `org_id = (SELECT scalars_api.org_can('sales:customer', 'change'))`. In
+   brackets, so that it runs once for each statement, not once for each row.
 5. Rights for the signed-in role: to read and delete, and to add and change the
    author's columns only. Never `org_id`, and `id` only when adding.
 
@@ -170,17 +239,18 @@ creates it. Without rights and rules nobody gets in, so forgetting is safe.
 
 Rules never name the author's fields, so Postgres never refuses to drop or change
 one because of a rule (seen in a first test with hand-written rules). The links
-and `role` of `members` are the exception, and those can't change.
+and `roles` of `members` are the exception, and those can't change.
 
 ### Functions
 
 In a schema `scalars_api`, installed like `scalars` and not in the API:
 
 - `sub()`: the user, from the token's claims
-- `org_as(roles...)`: the company in the header `X-Org-Id`, if the user has one of
-  these roles there. Otherwise **an error, never nothing or everything**:
+- `org_can(model, action)`: the company in the header `X-Org-Id`, if one of the
+  user's roles there allows this. Otherwise **an error, never nothing or everything**:
   `sign_in` (401), `choose_company` (400), `not_allowed_in_company` (403). It
   looks in `members` each time, so removing somebody works at once.
+- `may_give(roles)`: the rules under "Handing out roles"
 - `org()` and `my_orgs()`
 
 And `create_company(name)` in `public`, in the API: makes a company with the
@@ -238,8 +308,8 @@ In `scalars`, a breaking change and so a new minor version:
 - `$db` is taken out of models before `scalars` sees them (already the case).
 - Project settings: "Companies". Turning it on offers to add the two models.
 - On a model: who may reach it, as three choices with a sentence each.
-- On a field: "Unique", and "Unique together with ...", which gives the fields a
-  common group name.
+- On a field: "Unique". On a model: "Unique together", a list of combinations, each
+  with its fields. Studio gives the fields the group names.
 - Which links are refused shows at once, as other problems do.
 - As always, no SQL in that repository.
 
@@ -253,6 +323,7 @@ before they change anything. `contract/` and Studio's copy change together.
 | --- | --- |
 | New model, new field, new link, renames | works, with its rules, in one transaction |
 | `unique` on or off | works |
+| what a role may do, new roles | `scalars-db roles`, no migration |
 | `access` of the project or a model, table empty | works |
 | the same with rows | refused before anything is changed: `access_needs_empty_table` |
 
@@ -268,7 +339,7 @@ one tries everything on the other's.
 
 It runs at an empty test database that is at the bundle's version, and refuses one
 with rows. It makes rows from the examples that `scalars` has for each type, acts
-as each role, and compares every row of the other company before and after. It
+as each role in the file, tries what it may and may not do, and compares every row of the other company before and after. It
 exits 1 if one thing gets through. Every app runs it in its CI. It also fails for
 what the models don't know: a table or view that the signed-in role may read, or a
 function it may run that has the owner's rights.
@@ -297,6 +368,11 @@ Studio's own code into a bundle:
   for 16 users at once
 - adding 1,000 rows in one request: 112 ms
 
+A second trial, for the roles: people with two roles, handing out too much, unknown
+roles, changing one's own row and removing the owner all did as described; a new line
+in the table worked at once. The newest 20 of 300,000 rows took 0.10 ms, against
+0.07 ms with fixed roles, with 1,000 rights in the table.
+
 Not tried: a real Zitadel, `many` links, tables that have rows already, Postgres 16.
 
 ## Limits we accept
@@ -317,7 +393,7 @@ Each part works alone, and gets its own plan and approval.
 
 1. **Emails in lowercase:** `scalars`, then its new version in the other two. Small.
 2. **Unique:** the setting, the check for duplicates, Studio. Useful without the rest.
-3. **Access:** model settings, everything under "What is generated", Studio.
+3. **Access:** model settings, roles, everything under "What is generated", Studio.
 4. **The attack test and the PostgREST page.** No app goes live before this.
 
 Then one real, small app, to see whether this is faster than `backend-template`.
@@ -325,11 +401,12 @@ Then one real, small app, to see whether this is faster than `backend-template`.
 ## Calls made here, not by the owner
 
 1. Group names on fields for "unique together", instead of a list on the model.
-2. The four roles, and what each may do.
+2. Only `owner` is built in. Everything else about roles is in the author's file.
 3. The company's list and its members are models of the author's, marked as such.
 4. Studio doesn't fix capital letters in emails that are stored already.
-5. `access` can't change on a table with rows in the first version.
-6. The names: `org_id`, `X-Org-Id`, `scalars_api`, `attack`.
+5. One gives only rights one has.
+6. `access` can't change on a table with rows in the first version.
+7. The names: `org_id`, `X-Org-Id`, `scalars_api`, `attack`.
 
 ## Left to the builder
 
