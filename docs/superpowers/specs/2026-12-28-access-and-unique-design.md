@@ -139,7 +139,7 @@ With the project's `access` at `workspace`, `check` refuses:
   `shared` and `members`; `shared` only to `shared`; `private` to anything but `workspace`
   and `members` (it has no workspace, and an id alone no longer names a row). The four links
   of the four models to each other are fixed.
-- a link to `members` with `restrict`, also as the default: one record would keep a person
+- a link to `members` with `restrict` or `no_action`, also as the default: one record would keep a person
   from being removed. It must say `set_null` or `cascade`. Who must know later who did
   something stores the `user_id` as well.
 
