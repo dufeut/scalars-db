@@ -257,7 +257,7 @@ func modelOf(f *jsonx.Object, d, m string) *jsonx.Object {
 // embeddings lists where the fields of model d:m land in the tables of f: the
 // model's own table when it is an entity, and every embedding of it as a
 // value, followed through nested values, in file order. It refuses more than
-// maxPlaces: value models that nest several times each multiply.
+// maxPlaces: embedded models that nest several times each multiply.
 func embeddings(f *jsonx.Object, d, m string, cat *catalog.Catalog) ([]embedding, error) {
 	w := &walker{f: f, cat: cat, target: d + ":" + m}
 	for _, dk := range f.Keys() {
@@ -271,7 +271,7 @@ func embeddings(f *jsonx.Object, d, m string, cat *catalog.Catalog) ([]embedding
 		}
 		for _, mk := range dom.Keys() {
 			model := modelOf(f, dk, mk)
-			if strings.HasPrefix(mk, "$") || model == nil || !models.IsEntity(model) {
+			if strings.HasPrefix(mk, "$") || model == nil || !models.IsTable(model) {
 				continue
 			}
 			key := dk + ":" + mk
@@ -282,7 +282,7 @@ func embeddings(f *jsonx.Object, d, m string, cat *catalog.Catalog) ([]embedding
 		}
 	}
 	if w.places > maxPlaces {
-		return nil, errs.New(errs.UnsupportedChange, "%s:%s: value models are nested in more than %d places", d, m, maxPlaces)
+		return nil, errs.New(errs.UnsupportedChange, "%s:%s: embedded models are nested in more than %d places", d, m, maxPlaces)
 	}
 	return w.out, nil
 }
@@ -305,7 +305,7 @@ func (w *walker) walk(d string, model *jsonx.Object, at embedding, chain []strin
 		next := at
 		var vd, vm string
 		switch {
-		case r.Kind == models.Value:
+		case r.Kind == models.Embedded:
 			vd, vm = r.Domain, r.Model
 			switch at.mode {
 			case embedColumns:
@@ -317,7 +317,7 @@ func (w *walker) walk(d string, model *jsonx.Object, at embedding, chain []strin
 			case embedJSON:
 				next.path = append(slices.Clone(at.path), field)
 			}
-		case r.Kind == models.List && r.Items != nil && r.Items.Kind == models.Value:
+		case r.Kind == models.List && r.Items != nil && r.Items.Kind == models.Embedded:
 			vd, vm = r.Items.Domain, r.Items.Model
 			next = embedding{mode: embedList, table: at.table}
 		default:

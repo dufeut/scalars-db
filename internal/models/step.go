@@ -144,8 +144,8 @@ func (r *reader) names(k string) []any {
 
 func (r *reader) modelKind(k string) string {
 	s := r.str(k)
-	if r.err == nil && s != "entity" && s != "value" {
-		r.fail(k, "entity or value")
+	if r.err == nil && !isKind(s) {
+		r.fail(k, "table, embedded or virtual")
 	}
 	return s
 }

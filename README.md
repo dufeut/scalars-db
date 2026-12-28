@@ -184,7 +184,7 @@ The core never prints, exits, parses flags or reads the environment.
 ## Limits
 
 A bundle is refused when a table needs more than 1600 columns (Postgres's
-limit), a field copies through more than 100 others, value models nest in more
+limit), a field copies through more than 100 others, embedded models nest in more
 than 100,000 places, a number has more digits than a double keeps (whole
 numbers are safe up to 9007199254740992), or any text contains a NUL
 character, which Postgres cannot store.

@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	dbKey    = "$db"
-	valueKey = "$value"
-	typeKey  = "type"
+	dbKey   = "$db"
+	kindKey = "$kind"
+	typeKey = "type"
 )
 
 func isMeta(k string) bool { return strings.HasPrefix(k, "$") }
@@ -55,19 +55,6 @@ func Fields(model *jsonx.Object) []string {
 		}
 	}
 	return out
-}
-
-// IsEntity reports whether a model is an entity (not a $value model).
-func IsEntity(model *jsonx.Object) bool {
-	v, _ := model.Get(valueKey)
-	return v != true
-}
-
-func kindOf(model *jsonx.Object) string {
-	if IsEntity(model) {
-		return "entity"
-	}
-	return "value"
 }
 
 // keyIndex is the position among all keys of field number i (the end if none).
@@ -193,14 +180,17 @@ func applyInPlace(f *jsonx.Object, s Step) error {
 		if err != nil {
 			return err
 		}
-		if kindOf(def) != s.From {
-			return bad("Model \"%s:%s\" is not a %s model", s.Domain, s.Model, s.From)
+		kind, err := KindOf(def)
+		if err != nil {
+			return err
 		}
-		// Canonical form: $value is the first key and only ever true.
-		if s.To == "value" {
-			def.Insert(valueKey, true, 0)
-		} else {
-			def.Delete(valueKey)
+		if kind != s.From {
+			return bad("Model \"%s:%s\" is not %s model", s.Domain, s.Model, aKind(s.From.(string)))
+		}
+		// Canonical form: $kind is the first key, and left out for a table.
+		def.Delete(kindKey)
+		if s.To != KindTable {
+			def.Insert(kindKey, s.To, 0)
 		}
 	case "add_field":
 		def, err := modelOf(f, s.Domain, s.Model)

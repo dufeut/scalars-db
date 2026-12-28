@@ -152,7 +152,7 @@ func fieldValues(f *jsonx.Object, domain string, def any, key string, cat *catal
 	rules := settings().Field[key]
 	switch key {
 	case "store":
-		if r.Kind == Value {
+		if r.Kind == Embedded {
 			return rules["value"]
 		}
 		if r.Kind == List && r.Items != nil && r.Items.Kind == Plain {
@@ -193,7 +193,8 @@ func mustMarshalValue(v any) string {
 }
 
 // CheckDB refuses any $db key or value the catalogue does not allow for its
-// place: the project, a model (none are allowed) or a field.
+// place: the project, a model (none are allowed) or a field. A virtual model is
+// never stored, so its fields take none.
 func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 	for _, d := range f.Keys() {
 		v, _ := f.Get(d)
@@ -224,6 +225,8 @@ func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 					return unsupported(d+":"+m, dbKey, mustMarshalValue(v))
 				}
 			}
+			kind, _ := KindOf(model)
+			virtual := kind == KindVirtual
 			for _, name := range Fields(model) {
 				def, _ := model.Get(name)
 				db, err := fieldDB(def)
@@ -237,7 +240,12 @@ func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 					continue
 				}
 				place := d + ":" + m + "." + name
-				if err := checkSettings(db, place, func(k string) []string { return fieldValues(f, d, def, k, cat) }); err != nil {
+				if err := checkSettings(db, place, func(k string) []string {
+					if virtual {
+						return nil
+					}
+					return fieldValues(f, d, def, k, cat)
+				}); err != nil {
 					return err
 				}
 			}

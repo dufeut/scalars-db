@@ -127,7 +127,7 @@ func TestStressSearchPathHijack(t *testing.T) {
 // its arguments better than the built-in one must not run.
 func TestPlannedSQLIgnoresPublic(t *testing.T) {
 	eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
-		const addr = `"addr":{"$value":true,"city":"string"}`
+		const addr = `"addr":{"$kind":"embedded","city":"string"}`
 		const target = `"target":{"level":"field","domain":"app","model":"person","field":"home"},"key":"store"`
 		raw := genesis(t, "people",
 			map[string]any{

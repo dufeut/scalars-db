@@ -87,7 +87,7 @@ func inOrder(t *testing.T, sql string, parts ...string) {
 	}
 }
 
-const v2 = `{"auth": {"account": {"email": "email"}}, "shop": {"address": {"$value": true, "street": "string", "city": "string"}, "order": {"buyer": {"type": "link", "to": "auth:account", "$db": {"on_delete": "cascade"}}, "ship_to": {"type": "address", "$db": {"store": "columns"}}, "status": {"type": "enum", "values": ["new", "paid"]}, "total": {"type": "decimal", "precision": 12, "scale": 2}}}, "$db": {"tables": "schema"}}`
+const v2 = `{"auth": {"account": {"email": "email"}}, "shop": {"address": {"$kind": "embedded", "street": "string", "city": "string"}, "order": {"buyer": {"type": "link", "to": "auth:account", "$db": {"on_delete": "cascade"}}, "ship_to": {"type": "address", "$db": {"store": "columns"}}, "status": {"type": "enum", "values": ["new", "paid"]}, "total": {"type": "decimal", "precision": 12, "scale": 2}}}, "$db": {"tables": "schema"}}`
 
 func TestRenameModelIsRename(t *testing.T) {
 	p, err := sqlplan.PlanRevision(t.Context(), sample(t, "shop-v0-v4"), 2, false, catalog.Default())
@@ -183,7 +183,7 @@ func TestRequiredWithoutBackfill(t *testing.T) {
 }
 
 func TestJsonbBackfill(t *testing.T) {
-	start := `{"shop": {"address": {"$value": true, "street": "string"}, "order": {"ship_to": "address", "bill_to": {"type": "address", "nullable": true}}}}`
+	start := `{"shop": {"address": {"$kind": "embedded", "street": "string"}, "order": {"ship_to": "address", "bill_to": {"type": "address", "nullable": true}}}}`
 	segs := plan(t, start, `[{"kind": "add_field", "domain": "shop", "model": "address", "name": "zip", "definition": "string", "index": 1, "backfill": "00000"}]`)
 	if len(segs) != 1 || !segs[0].Batched || len(segs[0].Statements) != 2 {
 		t.Fatalf("want one batched segment of two updates, got:\n%s", sqlplan.Text(segs))
@@ -203,12 +203,12 @@ func TestJsonbBackfill(t *testing.T) {
 }
 
 func TestBackfillThroughListRefused(t *testing.T) {
-	start := `{"shop": {"address": {"$value": true, "street": "string"}, "order": {"stops": {"type": "list", "items": "address"}}}}`
+	start := `{"shop": {"address": {"$kind": "embedded", "street": "string"}, "order": {"stops": {"type": "list", "items": "address"}}}}`
 	planErr(t, start, `[{"kind": "add_field", "domain": "shop", "model": "address", "name": "zip", "definition": "string", "index": 1, "backfill": "0"}]`, errs.UnsupportedBackfill)
 }
 
 func TestStoreJsonbToColumns(t *testing.T) {
-	start := `{"shop": {"address": {"$value": true, "street": "string", "city": {"type": "string", "nullable": true}}, "order": {"ship_to": "address"}}}`
+	start := `{"shop": {"address": {"$kind": "embedded", "street": "string", "city": {"type": "string", "nullable": true}}, "order": {"ship_to": "address"}}}`
 	to := `[{"kind": "set_db", "target": {"level": "field", "domain": "shop", "model": "order", "field": "ship_to"}, "key": "store", "to": "columns"}]`
 	sql := sqlplan.Text(plan(t, start, to))
 	inOrder(t, sql,
@@ -334,7 +334,7 @@ func TestRenameDomainKeepsTablesAndEnums(t *testing.T) {
 }
 
 func TestRenameFieldInEmbeddedJsonb(t *testing.T) {
-	start := `{"shop": {"geo": {"$value": true, "lat": "string"}, "address": {"$value": true, "city": "string", "geo": "geo"}, "order": {"ship_to": "address", "stops": {"type": "list", "items": "address"}}}}`
+	start := `{"shop": {"geo": {"$kind": "embedded", "lat": "string"}, "address": {"$kind": "embedded", "city": "string", "geo": "geo"}, "order": {"ship_to": "address", "stops": {"type": "list", "items": "address"}}}}`
 	sql := sqlplan.Text(plan(t, start, `[{"kind": "rename_field", "domain": "shop", "model": "address", "from": "city", "to": "town", "rewrites": []}]`))
 	want := `UPDATE "shop_order" SET "ship_to" = ("ship_to" - 'city') || pg_catalog.jsonb_build_object('town', "ship_to" -> 'city') WHERE "ship_to" ? 'city';`
 	if sql != want {
@@ -436,7 +436,7 @@ func TestDestructiveNeedsOldData(t *testing.T) {
 		"new link to join table, then drop": {[]string{field("add_field", "m", "n", link), change("m", "n", link, many), field("remove_field", "m", "n", many)}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			b := revisionBundle(t, `{"a": {"v": {"$value": true, "s": "text"}, "o": {}, "m2": {"x": "text"},
+			b := revisionBundle(t, `{"a": {"v": {"$kind": "embedded", "s": "text"}, "o": {}, "m2": {"x": "text"},
 				"m": {"x": "text", "e": `+enum+`, "j": `+jsonb+`, "l": `+link+`}}}`, "["+strings.Join(c.steps, ",")+"]")
 			p, err := sqlplan.PlanRevision(t.Context(), b, 1, false, catalog.Default())
 			if err != nil {
@@ -455,7 +455,7 @@ func TestBackfillManyLinkRefused(t *testing.T) {
 }
 
 func TestBackfillValueColumnsFillsNullableLeaves(t *testing.T) {
-	start := `{"shop": {"address": {"$value": true, "street": "string", "city": {"type": "string", "nullable": true}}, "order": {"total": "int"}}}`
+	start := `{"shop": {"address": {"$kind": "embedded", "street": "string", "city": {"type": "string", "nullable": true}}, "order": {"total": "int"}}}`
 	sql := sqlplan.Text(plan(t, start, `[{"kind": "add_field", "domain": "shop", "model": "order", "name": "ship_to", "definition": {"type": "address", "$db": {"store": "columns"}}, "index": 1, "backfill": {"street": "Main", "city": "Lyon"}}]`))
 	inOrder(t, sql,
 		`ADD COLUMN "ship_to_street" scalars.string;`,
@@ -472,7 +472,7 @@ func TestBackfillValueColumnsFillsNullableLeaves(t *testing.T) {
 // a_c becomes a_b_c only after a_b_c has become a_b_b_c. Same for the checks.
 func TestChainedRenamesInOneStep(t *testing.T) {
 	start := `{"a": {
-		"v": {"$value": true, "c": {"type": "string", "length": 5}},
+		"v": {"$kind": "embedded", "c": {"type": "string", "length": 5}},
 		"m": {"a": {"type": "v", "$db": {"store": "columns"}}, "a_b": {"type": "v", "$db": {"store": "columns"}}}
 	}}`
 	sql := sqlplan.Text(plan(t, start, `[{"kind": "rename_field", "domain": "a", "model": "v", "from": "c", "to": "b_c", "rewrites": []}]`))
@@ -489,13 +489,13 @@ func revisionBundle(t *testing.T, start, steps string) *bundle.Bundle {
 	return &bundle.Bundle{Base: obj(t, start), Revisions: []*bundle.Revision{{Version: 1, Up: parseSteps(t, steps)}}}
 }
 
-// Value models that nest several times each multiply; stored as jsonb nothing
+// Embedded models that nest several times each multiply; stored as jsonb nothing
 // else limits them.
 func TestNestedPlacesLimited(t *testing.T) {
 	var b strings.Builder
-	b.WriteString(`{"shop": {"leaf": {"$value": true, "x": "string"}, "m0": {"$value": true, "a": "leaf", "b": "leaf"}`)
+	b.WriteString(`{"shop": {"leaf": {"$kind": "embedded", "x": "string"}, "m0": {"$kind": "embedded", "a": "leaf", "b": "leaf"}`)
 	for i := 1; i < 30; i++ {
-		fmt.Fprintf(&b, `, "m%d": {"$value": true, "a": "m%d", "b": "m%d"}`, i, i-1, i-1)
+		fmt.Fprintf(&b, `, "m%d": {"$kind": "embedded", "a": "m%d", "b": "m%d"}`, i, i-1, i-1)
 	}
 	b.WriteString(`, "order": {"v": "m29"}}}`)
 	planErr(t, b.String(), `[{"kind": "rename_field", "domain": "shop", "model": "leaf", "from": "x", "to": "y", "rewrites": []}]`, errs.UnsupportedChange)
@@ -534,5 +534,38 @@ func TestPlanStopsWithContext(t *testing.T) {
 	cancel()
 	if _, err := sqlplan.PlanRevision(ctx, sample(t, "shop-v0-v4"), 1, false, catalog.Default()); !errors.Is(err, context.Canceled) {
 		t.Errorf("want context.Canceled, got %v", err)
+	}
+}
+
+func TestVirtualModelsPlanNothing(t *testing.T) {
+	kind := func(from, to string) string {
+		return fmt.Sprintf(`{"kind": "set_model_kind", "domain": "a", "model": "m", "from": %q, "to": %q}`, from, to)
+	}
+	const body = `"s": "string"}, "t": {"x": "string"}}}`
+	for name, c := range map[string]struct {
+		start, steps       string
+		empty, destructive bool
+	}{
+		"add, change, remove": {`{"a": {"t": {"x": "string"}}}`, `
+			{"kind": "add_model", "domain": "a", "name": "v", "definition": {"$kind": "virtual"}, "index": 1},
+			{"kind": "add_field", "domain": "a", "model": "v", "name": "x", "definition": "string", "index": 0},
+			{"kind": "change_field", "domain": "a", "model": "v", "name": "x", "from": "string", "to": "int"},
+			{"kind": "rename_model", "domain": "a", "from": "v", "to": "w", "rewrites": []},
+			{"kind": "remove_model", "domain": "a", "name": "w", "definition": {"$kind": "virtual", "x": "int"}, "index": 1}`, true, false},
+		"embedded to virtual": {`{"a": {"m": {"$kind": "embedded", ` + body, kind("embedded", "virtual"), true, false},
+		"virtual to embedded": {`{"a": {"m": {"$kind": "virtual", ` + body, kind("virtual", "embedded"), true, false},
+		"table to virtual":    {`{"a": {"m": {` + body, kind("table", "virtual"), false, true},
+		"table to embedded":   {`{"a": {"m": {` + body, kind("table", "embedded"), false, true},
+		"virtual to table":    {`{"a": {"m": {"$kind": "virtual", ` + body, kind("virtual", "table"), false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, err := sqlplan.PlanRevision(t.Context(), revisionBundle(t, c.start, "["+c.steps+"]"), 1, false, catalog.Default())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sql := sqlplan.Text(p.Segments); (sql == "") != c.empty || p.Destructive != c.destructive {
+				t.Errorf("destructive %t, SQL:\n%s", p.Destructive, sql)
+			}
+		})
 	}
 }

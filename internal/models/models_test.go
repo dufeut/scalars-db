@@ -207,7 +207,7 @@ func TestApplyRefusesMismatch(t *testing.T) {
 		{"rename_domain missing", `{"kind":"rename_domain","from":"q","to":"r","rewrites":[]}`, "No domain"},
 		{"rewrite site missing", `{"kind":"rename_field","domain":"a","model":"m","from":"x","to":"w","rewrites":[{"at":{"domain":"a","model":"m","field":"nope","path":[]},"from":"a","to":"b"}]}`, "missing site"},
 		{"rewrite site differs", `{"kind":"rename_field","domain":"a","model":"m","from":"x","to":"w","rewrites":[{"at":{"domain":"a","model":"m","field":"y","path":[]},"from":"a","to":"b"}]}`, "does not hold"},
-		{"set_model_kind wrong", `{"kind":"set_model_kind","domain":"a","model":"m","from":"value","to":"entity"}`, "not a value"},
+		{"set_model_kind wrong", `{"kind":"set_model_kind","domain":"a","model":"m","from":"embedded","to":"table"}`, "not an embedded"},
 		{"reorder wrong from", `{"kind":"reorder_fields","domain":"a","model":"m","from":["y","x"],"to":["x","y"]}`, "order"},
 		{"reorder not permutation", `{"kind":"reorder_fields","domain":"a","model":"m","from":["x","y"],"to":["x","x"]}`, "Bad field order"},
 		{"reorder short", `{"kind":"reorder_fields","domain":"a","model":"m","from":["x","y"],"to":["y"]}`, "permutation"},
@@ -243,8 +243,8 @@ func TestApplyBranches(t *testing.T) {
 			`{"a":{"n":{"q":"int"},"m":{"x":"string","y":"int"}},"$db":{"tables":"schema"}}`},
 		{"remove_model", `{"kind":"remove_model","domain":"a","name":"m","definition":{"x":"string","y":"int"},"index":0}`,
 			`{"a":{},"$db":{"tables":"schema"}}`},
-		{"set_model_kind to value", `{"kind":"set_model_kind","domain":"a","model":"m","from":"entity","to":"value"}`,
-			`{"a":{"m":{"$value":true,"x":"string","y":"int"}},"$db":{"tables":"schema"}}`},
+		{"set_model_kind to embedded", `{"kind":"set_model_kind","domain":"a","model":"m","from":"table","to":"embedded"}`,
+			`{"a":{"m":{"$kind":"embedded","x":"string","y":"int"}},"$db":{"tables":"schema"}}`},
 		{"add_field mid", `{"kind":"add_field","domain":"a","model":"m","name":"n","definition":"bool","index":1,"backfill":false}`,
 			`{"a":{"m":{"x":"string","n":"bool","y":"int"}},"$db":{"tables":"schema"}}`},
 		{"remove_field", `{"kind":"remove_field","domain":"a","model":"m","name":"x","definition":"string","index":0}`,
@@ -288,13 +288,13 @@ func TestApplyBranches(t *testing.T) {
 		t.Fatalf("no collapse: %s", mustMarshal(got))
 	}
 
-	// reorder keeps $value first.
-	h := obj(t, `{"a":{"m":{"$value":true,"x":"string","y":"int"}}}`)
+	// reorder keeps $kind first.
+	h := obj(t, `{"a":{"m":{"$kind":"embedded","x":"string","y":"int"}}}`)
 	got, err = ApplyStep(h, step(t, `{"kind":"reorder_fields","domain":"a","model":"m","from":["x","y"],"to":["y","x"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mustMarshal(got) != `{"a":{"m":{"$value":true,"y":"int","x":"string"}}}` {
+	if mustMarshal(got) != `{"a":{"m":{"$kind":"embedded","y":"int","x":"string"}}}` {
 		t.Fatalf("reorder: %s", mustMarshal(got))
 	}
 }
@@ -351,7 +351,7 @@ func TestResolveCopy(t *testing.T) {
 }
 
 func TestResolveKinds(t *testing.T) {
-	f := obj(t, `{"d":{"addr":{"$value":true,"street":"string"},"ent":{"id2":"int"}}}`)
+	f := obj(t, `{"d":{"addr":{"$kind":"embedded","street":"string"},"ent":{"id2":"int"}}}`)
 	cat := catalog.Default()
 	def := func(s string) any {
 		v, err := jsonx.Decode([]byte(s))
@@ -360,14 +360,14 @@ func TestResolveKinds(t *testing.T) {
 		}
 		return v
 	}
-	if r := Resolve(f, "d", def(`"addr"`), cat); r.Kind != Value || r.Domain != "d" || r.Model != "addr" {
+	if r := Resolve(f, "d", def(`"addr"`), cat); r.Kind != Embedded || r.Domain != "d" || r.Model != "addr" {
 		t.Fatalf("value: %+v", r)
 	}
-	if r := Resolve(f, "x", def(`"d:addr"`), cat); r.Kind != Value || r.Domain != "d" {
+	if r := Resolve(f, "x", def(`"d:addr"`), cat); r.Kind != Embedded || r.Domain != "d" {
 		t.Fatalf("value cross-domain: %+v", r)
 	}
 	if r := Resolve(f, "d", def(`"ent"`), cat); r.Kind != Unknown {
-		t.Fatalf("entity as type: %+v", r)
+		t.Fatalf("table as type: %+v", r)
 	}
 	if r := Resolve(f, "d", def(`"string"`), cat); r.Kind != Plain || r.Type.Name != "string" {
 		t.Fatalf("plain: %+v", r)
@@ -380,7 +380,7 @@ func TestResolveKinds(t *testing.T) {
 		t.Fatalf("list: %+v", l)
 	}
 	l = Resolve(f, "d", def(`{"type":"list","items":{"type":"addr"}}`), cat)
-	if l.Kind != List || l.Items.Kind != Value {
+	if l.Kind != List || l.Items.Kind != Embedded {
 		t.Fatalf("list of value: %+v", l)
 	}
 }
@@ -435,7 +435,7 @@ func TestCheckDB(t *testing.T) {
 	ok := obj(t, `{
 	  "$db": {"tables":"schema"},
 	  "d": {
-	    "addr": {"$value": true, "s": "string"},
+	    "addr": {"$kind": "embedded", "s": "string"},
 	    "u": {"id2": "int"},
 	    "m": {
 	      "a": {"type":"addr","$db":{"store":"columns"}},
@@ -455,7 +455,7 @@ func TestCheckDB(t *testing.T) {
 	}
 	bad := map[string]string{
 		"store on plain":       `{"d":{"m":{"a":{"type":"string","$db":{"store":"columns"}}}}}`,
-		"store bad value":      `{"d":{"addr":{"$value":true},"m":{"a":{"type":"addr","$db":{"store":"array"}}}}}`,
+		"store bad value":      `{"d":{"addr":{"$kind":"embedded"},"m":{"a":{"type":"addr","$db":{"store":"array"}}}}}`,
 		"set_null on required": `{"d":{"u":{"i":"int"},"m":{"k":{"type":"link","to":"u","$db":{"on_delete":"set_null"}}}}}`,
 		"on_delete on many":    `{"d":{"u":{"i":"int"},"m":{"k":{"type":"link","to":"u","many":true,"$db":{"on_delete":"cascade"}}}}}`,
 		"unknown field key":    `{"d":{"m":{"a":{"type":"string","$db":{"nope":"x"}}}}}`,
@@ -466,6 +466,8 @@ func TestCheckDB(t *testing.T) {
 		"nested in items":      `{"d":{"m":{"l":{"type":"list","items":{"type":"string","$db":{"anything":"x"}}}}}}`,
 		"nested deeper":        `{"d":{"m":{"l":{"type":"list","items":{"type":"list","items":{"type":"string","$db":{}}}}}}}`,
 		"non-string value":     `{"$db":{"tables":1},"d":{}}`,
+		"virtual model":        `{"d":{"m":{"$kind":"virtual","$db":{"unique":["a"]},"a":"int"}}}`,
+		"virtual field":        `{"d":{"u":{"i":"int"},"m":{"$kind":"virtual","k":{"type":"link","to":"u","$db":{"on_delete":"cascade"}}}}}`,
 	}
 	for name, s := range bad {
 		err := CheckDB(obj(t, s), cat)
@@ -482,12 +484,12 @@ func TestCheckDB(t *testing.T) {
 }
 
 func TestModelHelpers(t *testing.T) {
-	m := obj(t, `{"$value":true,"$db":{},"a":"int","b":"int"}`)
-	if IsEntity(m) {
-		t.Fatal("value model is not an entity")
+	m := obj(t, `{"$kind":"embedded","$db":{},"a":"int","b":"int"}`)
+	if IsTable(m) {
+		t.Fatal("an embedded model is not a table")
 	}
-	if !IsEntity(obj(t, `{"a":"int"}`)) || !IsEntity(obj(t, `{"$value":false,"a":"int"}`)) {
-		t.Fatal("entity expected")
+	if !IsTable(obj(t, `{"a":"int"}`)) || !IsTable(obj(t, `{"$kind":"table","a":"int"}`)) {
+		t.Fatal("table expected")
 	}
 	if got := strings.Join(Fields(m), ","); got != "a,b" {
 		t.Fatalf("Fields = %s", got)
@@ -517,5 +519,95 @@ func TestCopyChains(t *testing.T) {
 	loop := obj(t, `{"app": {"e": {"a": "e.b", "b": "e.a"}}}`)
 	if got := Resolve(loop, "app", "e.a", cat).Kind; got != Unknown {
 		t.Errorf("loop: kind %v", got)
+	}
+}
+
+func TestKindOf(t *testing.T) {
+	for s, want := range map[string]string{
+		`{"a":"int"}`:          KindTable,
+		`{"$kind":"table"}`:    KindTable,
+		`{"$kind":"embedded"}`: KindEmbedded,
+		`{"$kind":"virtual"}`:  KindVirtual,
+	} {
+		if got, err := KindOf(obj(t, s)); err != nil || got != want {
+			t.Errorf("%s: %q, %v", s, got, err)
+		}
+	}
+	for _, s := range []string{`{"$kind":"value"}`, `{"$kind":true}`, `{"$kind":null}`} {
+		_, err := KindOf(obj(t, s))
+		wantInvalid(t, err, "$kind")
+		if IsTable(obj(t, s)) {
+			t.Errorf("%s counts as a table", s)
+		}
+	}
+}
+
+func TestSetModelKind(t *testing.T) {
+	model := map[string]string{
+		KindTable:    `{"a":{"m":{"x":"string"}}}`,
+		KindEmbedded: `{"a":{"m":{"$kind":"embedded","x":"string"}}}`,
+		KindVirtual:  `{"a":{"m":{"$kind":"virtual","x":"string"}}}`,
+	}
+	set := func(from, to string) Step {
+		return step(t, fmt.Sprintf(`{"kind":"set_model_kind","domain":"a","model":"m","from":%q,"to":%q}`, from, to))
+	}
+	for from, start := range model {
+		for to, want := range model {
+			if from == to {
+				continue
+			}
+			got, err := ApplyStep(obj(t, start), set(from, to))
+			if err != nil {
+				t.Fatalf("%s to %s: %v", from, to, err)
+			}
+			if mustMarshal(got) != want {
+				t.Errorf("%s to %s: got %s", from, to, mustMarshal(got))
+			}
+			if _, err := ApplyStep(obj(t, start), set(to, from)); err == nil {
+				t.Errorf("a wrong from (%s, is %s) was applied", to, from)
+			}
+		}
+	}
+	// "table" may be written out.
+	got, err := ApplyStep(obj(t, `{"a":{"m":{"$kind":"table","x":"string"}}}`), set(KindTable, KindVirtual))
+	if err != nil || mustMarshal(got) != model[KindVirtual] {
+		t.Errorf("from a written table: %v, %v", got, err)
+	}
+	if _, err := ParseStep(obj(t, `{"kind":"set_model_kind","domain":"a","model":"m","from":"entity","to":"value"}`)); err == nil {
+		t.Error("the old kinds were parsed")
+	}
+}
+
+func TestCheckKinds(t *testing.T) {
+	cat := catalog.Default()
+	const v, e, u = `"v":{"$kind":"virtual","s":"string"}`, `"e":{"$kind":"embedded","s":"string"}`, `"u":{"s":"string"}`
+	for name, s := range map[string]string{
+		"written table":                `{"d":{"m":{"$kind":"table","s":"string"}}}`,
+		"$db on a model":               `{"d":{"m":{"$db":{},"s":"string"}}}`,
+		"virtual holds all":            `{"d":{` + v + `,` + e + `,` + u + `,"m":{"$kind":"virtual","a":"v","b":"e","c":"u.s","d":"v.s","l":{"type":"list","items":"v"},"k":{"type":"link","to":"u","many":true}}}}`,
+		"link to a table":              `{"d":{` + u + `,"m":{"k":{"type":"link","to":"u"}}}}`,
+		"a copy cycle ends":            `{"d":{"m":{"a":"m.b","b":"m.a"}}}`,
+		"unknown types are not judged": `{"d":{"m":{"a":"nope","b":"x:y.z","k":{"type":"link","to":"gone"}}}}`,
+	} {
+		if err := CheckKinds(obj(t, s), cat); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, c := range map[string]struct{ file, place string }{
+		"$value":                     {`{"d":{"m":{"$value":true,"s":"string"}}}`, "d:m"},
+		"misspelled":                 {`{"d":{"m":{"$knd":"virtual","s":"string"}}}`, "d:m"},
+		"unknown kind":               {`{"d":{"m":{"$kind":"value","s":"string"}}}`, "d:m"},
+		"virtual in a table":         {`{"d":{` + v + `,"m":{"f":"v"}}}`, "d:m.f"},
+		"virtual in an embedded":     {`{"d":{` + v + `,"m":{"$kind":"embedded","f":"v"}}}`, "d:m.f"},
+		"from another domain":        {`{"d":{` + v + `},"o":{"m":{"f":"d:v"}}}`, "o:m.f"},
+		"in a list":                  {`{"d":{` + v + `,"m":{"f":{"type":"list","items":"v"}}}}`, "d:m.f"},
+		"in a list of lists":         {`{"d":{` + v + `,"m":{"f":{"type":"list","items":{"type":"list","items":{"type":"v"}}}}}}`, "d:m.f"},
+		"a copy from a virtual":      {`{"d":{` + v + `,"m":{"f":"v.s"}}}`, "d:m.f"},
+		"a copy of a copy":           {`{"d":{` + v + `,"w":{"$kind":"virtual","c":"v.s"},"m":{"f":"w.c"}}}`, "d:m.f"},
+		"a link to an embedded":      {`{"d":{` + e + `,"m":{"f":{"type":"link","to":"e"}}}}`, "d:m.f"},
+		"a link to a virtual":        {`{"d":{` + v + `,"m":{"f":{"type":"link","to":"v","many":true}}}}`, "d:m.f"},
+		"a virtual's link to itself": {`{"d":{"m":{"$kind":"virtual","f":{"type":"link","to":"m"}}}}`, "d:m.f"},
+	} {
+		t.Run(name, func(t *testing.T) { wantInvalid(t, CheckKinds(obj(t, c.file), cat), c.place) })
 	}
 }

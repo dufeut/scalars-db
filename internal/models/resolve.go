@@ -13,7 +13,8 @@ type Kind int
 const (
 	Unknown Kind = iota
 	Link
-	Value
+	Embedded
+	Virtual
 	List
 	Plain
 )
@@ -24,7 +25,7 @@ type Resolved struct {
 	Many   bool // Link: to many
 	One    bool // Link: marked one
 	Domain string
-	Model  string // Value: the value model; Link: the target
+	Model  string // Embedded, Virtual: the model; Link: the target
 	Items  *Resolved
 	Type   *catalog.Type
 	Def    any    // the definition the settings come from, after following copies
@@ -127,10 +128,15 @@ func resolve(f *jsonx.Object, domain string, def any, cat *catalog.Catalog, seen
 		return Resolved{}
 	}
 	if r.field == "" {
-		if IsEntity(model) {
+		switch kind, _ := KindOf(model); kind {
+		case KindEmbedded:
+			base.Kind = Embedded
+		case KindVirtual:
+			base.Kind = Virtual
+		default:
 			return Resolved{}
 		}
-		base.Kind, base.Domain, base.Model = Value, d, r.model
+		base.Domain, base.Model = d, r.model
 		return base
 	}
 	key := d + ":" + r.model + "." + r.field

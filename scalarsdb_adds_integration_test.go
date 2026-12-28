@@ -17,7 +17,7 @@ import (
 )
 
 // addSteps is a random run of plain adds to the domain "app", which starts
-// with the entity m0 and the value model v0. Each is valid after the last.
+// with the entity m0 and the embedded model v0. Each is valid after the last.
 func addSteps(r *rand.Rand, n int) string {
 	entities, values := []string{"m0"}, []string{"v0"}
 	count := map[string]int{"m0": 1, "v0": 1}
@@ -40,7 +40,7 @@ func addSteps(r *rand.Rand, n int) string {
 		case 0, 1:
 			name, def, list := fmt.Sprintf("m%d", i), `{"f0":`+field(true)+`}`, &entities
 			if k == 1 {
-				name, def, list = fmt.Sprintf("v%d", i), `{"$value":true,"f0":`+field(false)+`}`, &values
+				name, def, list = fmt.Sprintf("v%d", i), `{"$kind":"embedded","f0":`+field(false)+`}`, &values
 			}
 			out = append(out, fmt.Sprintf(`{"kind":"add_model","domain":"app","name":%q,"definition":%s,"index":0}`, name, def))
 			*list = append(*list, name)
@@ -61,7 +61,7 @@ func addSteps(r *rand.Rand, n int) string {
 // Plain adds are planned together: the database must end as it does when each
 // is planned alone, names included.
 func TestAddsTogetherMatchOneByOne(t *testing.T) {
-	const start = `{"app":{"v0":{"$value":true,"s":"string"},"m0":{"a":{"type":"v0","$db":{"store":"columns"}}}}}`
+	const start = `{"app":{"v0":{"$kind":"embedded","s":"string"},"m0":{"a":{"type":"v0","$db":{"store":"columns"}}}}}`
 	run := func(t *testing.T, stmts []sqlplan.Segment, base []sqlplan.Segment) string {
 		p := testdb.New(t, url16)
 		exec(t, p, catalog.SQL())

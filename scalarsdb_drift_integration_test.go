@@ -50,7 +50,7 @@ func contentsOf(t *testing.T) any {
 	t.Helper()
 	var v any
 	if err := json.Unmarshal([]byte(`{
-		"place": {"$value": true, "street": "string", "zip": {"type": "string", "nullable": true}},
+		"place": {"$kind": "embedded", "street": "string", "zip": {"type": "string", "nullable": true}},
 		"team": {"name": "string", "lead": {"type": "link", "to": "person", "one": true, "nullable": true}},
 		"person": {
 			"email": "email", "age": {"type": "int", "min": 0, "max": 150}, "nick": {"type": "string", "max_length": 20, "nullable": true},

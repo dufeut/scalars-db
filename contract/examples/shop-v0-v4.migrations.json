@@ -7,7 +7,7 @@
   "from": null,
   "to": {
     "version": 4,
-    "checksum": "a85ba14d0d7f08af7797bba1a94eebc1f1419241c9419e2810cda13305539a2f"
+    "checksum": "98c833a6990bc6f8620ec5f94d4961a608d8384b193275700c50ac8cf7e984a2"
   },
   "base": {},
   "revisions": [
@@ -17,7 +17,7 @@
       "name": "create_shop",
       "message": "Create shop",
       "createdAt": "2026-01-01T00:00:16.000Z",
-      "scalarsVersion": "0.10.0",
+      "scalarsVersion": "0.12.0",
       "hasProblems": false,
       "up": [
         {
@@ -50,7 +50,7 @@
           "domain": "shop",
           "name": "address",
           "definition": {
-            "$value": true
+            "$kind": "embedded"
           },
           "index": 0
         },
@@ -233,7 +233,7 @@
           "domain": "shop",
           "name": "address",
           "definition": {
-            "$value": true
+            "$kind": "embedded"
           },
           "index": 0
         },
@@ -321,7 +321,7 @@
         },
         "shop": {
           "address": {
-            "$value": true,
+            "$kind": "embedded",
             "street": "string",
             "city": "string"
           },
@@ -352,7 +352,7 @@
           "tables": "schema"
         }
       },
-      "checksum": "e97deec1d403a7857bee8f0d5cc7b6279f3af8cf819fa0475726158e0432983e"
+      "checksum": "36917711b5d00e1f0d55f8830b2ce85e31a702e12cee24d00d3bff397619e7d8"
     },
     {
       "revision": "002",
@@ -360,7 +360,7 @@
       "name": "rename_user_to_account_add_total",
       "message": "Rename user to account, add total",
       "createdAt": "2026-01-01T00:00:20.000Z",
-      "scalarsVersion": "0.10.0",
+      "scalarsVersion": "0.12.0",
       "hasProblems": false,
       "up": [
         {
@@ -471,7 +471,7 @@
         },
         "shop": {
           "address": {
-            "$value": true,
+            "$kind": "embedded",
             "street": "string",
             "city": "string"
           },
@@ -507,7 +507,7 @@
           "tables": "schema"
         }
       },
-      "checksum": "5e1cd2d6a8aa2f08f33d7e2e2a9578b1a442ebf105d1bf9e7f2407a5271b23fa"
+      "checksum": "bddadaa55b92c7e64b2b57e7da58bacf5291532643198a065b7ca49874af6177"
     },
     {
       "revision": "003",
@@ -515,7 +515,7 @@
       "name": "drop_status_add_note",
       "message": "Drop status, add note",
       "createdAt": "2026-01-01T00:00:25.000Z",
-      "scalarsVersion": "0.10.0",
+      "scalarsVersion": "0.12.0",
       "hasProblems": false,
       "up": [
         {
@@ -659,7 +659,7 @@
         },
         "shop": {
           "address": {
-            "$value": true,
+            "$kind": "embedded",
             "street": "string",
             "city": {
               "type": "string",
@@ -695,7 +695,7 @@
           "tables": "schema"
         }
       },
-      "checksum": "842b7b5e5b14f0e372474b13584019f383536259ea75a333041c136987ca9017"
+      "checksum": "15acfed2206113c9e1b77754c9f6561f4d03051630ccb2031687c0755976d603"
     },
     {
       "revision": "004",
@@ -703,7 +703,7 @@
       "name": "restore_v2",
       "message": "Restore v2",
       "createdAt": "2026-01-01T00:00:27.000Z",
-      "scalarsVersion": "0.10.0",
+      "scalarsVersion": "0.12.0",
       "hasProblems": false,
       "up": [
         {
@@ -847,7 +847,7 @@
         },
         "shop": {
           "address": {
-            "$value": true,
+            "$kind": "embedded",
             "street": "string",
             "city": "string"
           },
@@ -883,7 +883,7 @@
           "tables": "schema"
         }
       },
-      "checksum": "a85ba14d0d7f08af7797bba1a94eebc1f1419241c9419e2810cda13305539a2f"
+      "checksum": "98c833a6990bc6f8620ec5f94d4961a608d8384b193275700c50ac8cf7e984a2"
     }
   ]
 }

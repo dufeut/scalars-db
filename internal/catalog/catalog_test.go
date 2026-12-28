@@ -109,7 +109,7 @@ func TestLookupAliasAndVersion(t *testing.T) {
 	if _, ok := Default().Lookup("nope"); ok {
 		t.Fatal("unexpected type")
 	}
-	if Default().Version != "0.11.0" {
+	if Default().Version != "0.12.0" {
 		t.Fatal(Default().Version)
 	}
 	if SQL() == "" {

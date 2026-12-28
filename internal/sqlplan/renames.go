@@ -165,7 +165,7 @@ func (d *differ) constraintRenames(bt, at *physical.Table) []rename {
 }
 
 // renameJSONKeys moves a renamed field's key in the rows of every jsonb
-// column that embeds its value model, so the data keeps matching the model.
+// column that embeds its embedded model, so the data keeps matching the model.
 func (d *differ) renameJSONKeys() {
 	for _, k := range d.h.keys {
 		at := d.a.Table(k.table)

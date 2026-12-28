@@ -979,3 +979,73 @@ func TestPlanRollbackPartialRefused(t *testing.T) {
 		t.Fatalf("plan_rollback changed history: %v", versions(after))
 	}
 }
+
+// A revision with only a virtual model has nothing to run, but is recorded;
+// making a table virtual drops it, so it needs ConfirmDestroy.
+func TestVirtualModels(t *testing.T) {
+	for _, url := range []string{url16, url18} {
+		pool := testdb.New(t, url)
+		const form = `"form": {"$kind": "virtual", "mail": "email", "note": "string"}`
+		add := js(t, `{"kind": "add_model", "domain": "app", "name": "form", "definition": {"$kind": "virtual", "mail": "email", "note": "string"}, "index": 1}`)
+		remove := js(t, `{"kind": "remove_model", "domain": "app", "name": "form", "definition": {"$kind": "virtual", "mail": "email", "note": "string"}, "index": 1}`)
+		none := func(up, down []any) map[string]any {
+			return map[string]any{"up": lists(len(up)), "down": lists(len(down))}
+		}
+		rev := func(up, down []any, snapshot string) map[string]any {
+			return map[string]any{"up": up, "down": down, "risk": none(up, down), "snapshot": js(t, snapshot)}
+		}
+		raw := genesis(t, "virtual",
+			rev([]any{js(t, `{"kind": "add_domain", "name": "app", "contents": {"m": {"x": "string"}}}`)},
+				[]any{js(t, `{"kind": "remove_domain", "name": "app", "contents": {"m": {"x": "string"}}}`)},
+				`{"app": {"m": {"x": "string"}}}`),
+			rev([]any{add}, []any{remove}, `{"app": {"m": {"x": "string"}, `+form+`}}`),
+			rev([]any{js(t, `{"kind": "set_model_kind", "domain": "app", "model": "m", "from": "table", "to": "virtual"}`)},
+				[]any{js(t, `{"kind": "set_model_kind", "domain": "app", "model": "m", "from": "virtual", "to": "table"}`)},
+				`{"app": {"m": {"$kind": "virtual", "x": "string"}, `+form+`}}`))
+		before := 0
+		mustRun(t, pool, apply(raw, intp(1)))
+		before = userTables(t, pool)
+		mustRun(t, pool, apply(raw, intp(2)))
+		if got := versions(rows(t, pool)); len(got) != 2 || userTables(t, pool) != before {
+			t.Fatalf("history %v, %d tables, want 2 and %d", got, userTables(t, pool), before)
+		}
+		job := apply(raw, nil)
+		job.ConfirmDestroy = false
+		if _, err := run(t, pool, job); codeOf(err) != scalarsdb.DestructiveNotConfirmed {
+			t.Fatalf("want destructive_not_confirmed, got %v", err)
+		}
+		mustRun(t, pool, apply(raw, nil))
+		if tableExists(t, pool, "app_m") {
+			t.Fatal("the table of a virtual model is still there")
+		}
+		mustRun(t, pool, scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: raw, To: intp(1), ConfirmDestroy: true})
+		if got := versions(rows(t, pool)); len(got) != 1 || !tableExists(t, pool, "app_m") {
+			t.Fatalf("after the rollback: history %v", got)
+		}
+	}
+}
+
+func TestEmailsAreLowercase(t *testing.T) {
+	pool := testdb.New(t, url16)
+	raw := genesis(t, "mail", map[string]any{
+		"up":       []any{js(t, `{"kind": "add_domain", "name": "app", "contents": {"m": {"mail": "email"}}}`)},
+		"down":     []any{js(t, `{"kind": "remove_domain", "name": "app", "contents": {"m": {"mail": "email"}}}`)},
+		"risk":     map[string]any{"up": lists(1), "down": lists(1)},
+		"snapshot": js(t, `{"app": {"m": {"mail": "email"}}}`),
+	})
+	mustRun(t, pool, apply(raw, nil))
+	const insert = `INSERT INTO app_m (id, mail) VALUES ($1, $2)`
+	exec(t, pool, insert, "0190a0f0-0000-7000-8000-000000000001", "ada@example.com")
+	if _, err := pool.Exec(t.Context(), insert, "0190a0f0-0000-7000-8000-000000000002", "Ada@example.com"); err == nil {
+		t.Fatal("an email with capitals was stored")
+	}
+}
+
+// lists is n empty risk lists.
+func lists(n int) []any {
+	out := make([]any, n)
+	for i := range out {
+		out[i] = []any{}
+	}
+	return out
+}

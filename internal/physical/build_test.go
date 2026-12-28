@@ -243,9 +243,9 @@ func TestCopiedEnumReusesType(t *testing.T) {
 		eq(t, k+" type", c.Type, `"shop_order_status"`)
 	}
 
-	// A copy of an enum inside a value model has no table enum to reuse.
+	// A copy of an enum inside an embedded model has no table enum to reuse.
 	sc = build(t, `{"shop": {
-		"kind": {"$value": true, "k": {"type": "enum", "values": ["a"]}},
+		"kind": {"$kind": "embedded", "k": {"type": "enum", "values": ["a"]}},
 		"order": {"k": "kind.k"}
 	}}`)
 	eq(t, "own enum", sc.Enums, []*physical.Enum{{Key: "shop:order#k", Name: "shop_order_k", Values: []string{"a"}}})
@@ -326,8 +326,8 @@ func TestSeveralChecksAreANDed(t *testing.T) {
 
 func TestEmbeddedValue(t *testing.T) {
 	sc := build(t, `{"shop": {
-		"address": {"$value": true, "city": "string", "geo": "point", "owner": {"type": "link", "to": "order", "one": true}},
-		"point": {"$value": true, "lat": "decimal"},
+		"address": {"$kind": "embedded", "city": "string", "geo": "point", "owner": {"type": "link", "to": "order", "one": true}},
+		"point": {"$kind": "embedded", "lat": "decimal"},
 		"order": {
 			"home": "address",
 			"work": {"type": "address", "nullable": true, "$db": {"store": "columns"}},
@@ -344,8 +344,8 @@ func TestEmbeddedValue(t *testing.T) {
 
 	// Nested values flatten when they too say columns.
 	sc = build(t, `{"shop": {
-		"address": {"$value": true, "geo": {"type": "point", "$db": {"store": "columns"}}},
-		"point": {"$value": true, "lat": "decimal", "kind": {"type": "enum", "values": ["x"]}},
+		"address": {"$kind": "embedded", "geo": {"type": "point", "$db": {"store": "columns"}}},
+		"point": {"$kind": "embedded", "lat": "decimal", "kind": {"type": "enum", "values": ["x"]}},
 		"order": {"ship": {"type": "address", "$db": {"store": "columns"}}}
 	}}`)
 	o = sc.Tables[0]
@@ -359,7 +359,7 @@ func TestLists(t *testing.T) {
 		"tags": {"type": "array", "items": "string"},
 		"codes": {"type": "array", "items": "string", "$db": {"store": "array"}},
 		"points": {"type": "array", "items": "p"}
-	}, "p": {"$value": true, "x": "decimal"}}}`)
+	}, "p": {"$kind": "embedded", "x": "decimal"}}}`)
 	m := table(t, sc, "a:m")
 	eq(t, "tags", column(t, m, "tags").Type, "jsonb")
 	eq(t, "codes", column(t, m, "codes").Type, "scalars.string[]")
@@ -377,21 +377,21 @@ func TestRefusals(t *testing.T) {
 	buildErr(t, `{"a": {"m": {"x": "nope"}}}`, errs.InvalidBundle, "a:m.x")
 	buildErr(t, `{"a": {"m": {"x": {"type": "array", "items": "nope"}}}}`, errs.InvalidBundle, "a:m.x")
 	buildErr(t, `{"a": {"m": {"x": {"type": "link", "to": "ghost"}}}}`, errs.InvalidBundle, "a:m.x")
-	buildErr(t, `{"a": {"v": {"$value": true}, "m": {"x": {"type": "link", "to": "v"}}}}`, errs.InvalidBundle, "a:m.x")
+	buildErr(t, `{"a": {"v": {"$kind": "embedded"}, "m": {"x": {"type": "link", "to": "v"}}}}`, errs.InvalidBundle, "a:m.x")
 	buildErr(t, `{"a": {"m": {"x": {"type": "enum"}}}}`, errs.InvalidBundle, "a:m.x")
 	buildErr(t, `{"a": {"m": {"x": {"type": "decimal", "precision": "big"}}}}`, errs.InvalidBundle, "a:m.x")
-	buildErr(t, `{"a": {"v": {"$value": true, "ms": {"type": "link", "to": "m", "many": true}}, "m": {}}}`, errs.UnsupportedChange, "a:v.ms")
-	buildErr(t, `{"a": {"v": {"$value": true, "self": {"type": "v", "$db": {"store": "columns"}}}, "m": {"x": {"type": "v", "$db": {"store": "columns"}}}}}`,
+	buildErr(t, `{"a": {"v": {"$kind": "embedded", "ms": {"type": "link", "to": "m", "many": true}}, "m": {}}}`, errs.UnsupportedChange, "a:v.ms")
+	buildErr(t, `{"a": {"v": {"$kind": "embedded", "self": {"type": "v", "$db": {"store": "columns"}}}, "m": {"x": {"type": "v", "$db": {"store": "columns"}}}}}`,
 		errs.InvalidBundle, "a:v.self")
 	buildErr(t, `{"$db": {"tables": "nested"}, "a": {}}`, errs.UnsupportedSetting, "tables")
-	buildErr(t, `{"a": {"m": {"x": {"type": "p", "$db": {"store": "rows"}}}, "p": {"$value": true}}}`, errs.UnsupportedSetting, "a:m.x")
+	buildErr(t, `{"a": {"m": {"x": {"type": "p", "$db": {"store": "rows"}}}, "p": {"$kind": "embedded"}}}`, errs.UnsupportedSetting, "a:m.x")
 	buildErr(t, `{"a": {"m": {"x": {"type": "link", "to": "m", "$db": {"on_delete": "explode"}}}}}`, errs.UnsupportedSetting, "a:m.x")
 }
 
 func TestNameCollisions(t *testing.T) {
 	buildErr(t, `{"shop": {"order": {"buyer": {"type": "link", "to": "order"}, "buyer_id": "text"}}}`,
 		errs.InvalidBundle, "column buyer of shop:order and column buyer_id")
-	buildErr(t, `{"shop": {"address": {"$value": true, "city": "string"}, "order": {"ship_to": {"type": "address", "$db": {"store": "columns"}}, "ship_to_city": "text"}}}`,
+	buildErr(t, `{"shop": {"address": {"$kind": "embedded", "city": "string"}, "order": {"ship_to": {"type": "address", "$db": {"store": "columns"}}, "ship_to_city": "text"}}}`,
 		errs.InvalidBundle, "ship_to.city")
 	buildErr(t, `{"shop": {"order": {"status": {"type": "enum", "values": ["a"]}}, "order_status": {}}}`,
 		errs.InvalidBundle, "shop:order#status")
@@ -422,12 +422,12 @@ func TestEnumLabels(t *testing.T) {
 	}
 }
 
-// A copy that goes through a value model to an entity's enum field reuses the
+// A copy that goes through an embedded model to an entity's enum field reuses the
 // entity's type, both as a field copy and as a value stored as columns.
 func TestCopiedEnumThroughValueModel(t *testing.T) {
 	sc := build(t, `{"shop": {
 		"order": {"status": {"type": "enum", "values": ["new", "paid"]}},
-		"kind": {"$value": true, "s": "order.status"},
+		"kind": {"$kind": "embedded", "s": "order.status"},
 		"invoice": {"s": "kind.s", "k": {"type": "kind", "$db": {"store": "columns"}}}
 	}}`)
 	eq(t, "enums", sc.Enums, []*physical.Enum{{Key: "shop:order#status", Name: "shop_order_status", Values: []string{"new", "paid"}}})
@@ -446,9 +446,9 @@ func TestSetNullNeedsNullable(t *testing.T) {
 	build(t, `{"a": {"u": {}, "m": {"k": {"type": "link", "to": "u", "nullable": true, "$db": {"on_delete": "set_null"}}}}}`)
 }
 
-// A domain of only value models creates no schema, so its name may be reserved.
+// A domain of only embedded models creates no schema, so its name may be reserved.
 func TestReservedNameValueOnlyDomain(t *testing.T) {
-	sc := build(t, `{"$db": {"tables": "schema"}, "public": {"v": {"$value": true, "x": "string"}}, "a": {"m": {"v": {"type": "public:v"}}}}`)
+	sc := build(t, `{"$db": {"tables": "schema"}, "public": {"v": {"$kind": "embedded", "x": "string"}}, "a": {"m": {"v": {"type": "public:v"}}}}`)
 	eq(t, "schemas", sc.Schemas, []string{"a"})
 }
 
@@ -467,9 +467,9 @@ func TestValueExpansionLimited(t *testing.T) {
 		var b strings.Builder
 		b.WriteString(`{"app": {`)
 		for i := range depth {
-			fmt.Fprintf(&b, `"m%d": {"$value": true, "a": %s, "b": %s}, `, i, col(i+1), col(i+1))
+			fmt.Fprintf(&b, `"m%d": {"$kind": "embedded", "a": %s, "b": %s}, `, i, col(i+1), col(i+1))
 		}
-		fmt.Fprintf(&b, `"m%d": {"$value": true%s}, "e": {"v": %s}}}`, depth, leaf, col(0))
+		fmt.Fprintf(&b, `"m%d": {"$kind": "embedded"%s}, "e": {"v": %s}}}`, depth, leaf, col(0))
 		return b.String()
 	}
 	if n := len(table(t, build(t, nested(9, `, "x": "string"`)), "app:e").Columns); n != 513 {
@@ -477,4 +477,14 @@ func TestValueExpansionLimited(t *testing.T) {
 	}
 	buildErr(t, nested(40, `, "x": "string"`), errs.UnsupportedChange, "1600")
 	buildErr(t, nested(40, ""), errs.UnsupportedChange, "1600")
+}
+
+func TestVirtualModelsBuildNothing(t *testing.T) {
+	sc := build(t, `{"$db": {"tables": "schema"}, "public": {"v": {"$kind": "virtual", "x": "string", "w": "w", "k": {"type": "link", "to": "a:m", "many": true}}, "w": {"$kind": "virtual"}}, "a": {"m": {"x": "string"}}}`)
+	if len(sc.Tables) != 1 || len(sc.Schemas) != 1 || sc.Schemas[0] != "a" {
+		t.Fatalf("tables %d, schemas %v", len(sc.Tables), sc.Schemas)
+	}
+	buildErr(t, `{"a": {"v": {"$kind": "virtual", "x": "string"}, "m": {"f": "v"}}}`, errs.InvalidBundle, "a:m.f")
+	buildErr(t, `{"a": {"v": {"$kind": "virtual", "x": "string"}, "m": {"f": {"type": "list", "items": "v"}}}}`, errs.InvalidBundle, "a:m.f")
+	buildErr(t, `{"a": {"v": {"$kind": "virtual"}, "m": {"f": {"type": "link", "to": "v"}}}}`, errs.InvalidBundle, "a:m.f")
 }

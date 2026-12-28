@@ -45,7 +45,7 @@ func (b *Bundle) Check(cat *catalog.Catalog) error {
 	}
 	// The base is checked before the replay so an unsupported $db there is
 	// reported as such rather than as a snapshot mismatch.
-	if err := models.CheckDB(b.Base, cat); err != nil {
+	if err := checkFile(b.Base, cat); err != nil {
 		return err
 	}
 	cur := b.Base
@@ -77,7 +77,7 @@ func (b *Bundle) Check(cat *catalog.Catalog) error {
 		cur = r.Snapshot
 	}
 	for _, r := range b.Revisions {
-		if err := models.CheckDB(r.Snapshot, cat); err != nil {
+		if err := checkFile(r.Snapshot, cat); err != nil {
 			if e, ok := err.(*errs.Error); ok {
 				e.Version = r.Version
 			}
@@ -141,4 +141,11 @@ func Newer(a, b [3]int) bool {
 		}
 	}
 	return false
+}
+
+func checkFile(f *jsonx.Object, cat *catalog.Catalog) error {
+	if err := models.CheckKinds(f, cat); err != nil {
+		return err
+	}
+	return models.CheckDB(f, cat)
 }

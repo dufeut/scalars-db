@@ -54,7 +54,14 @@ func Build(f *jsonx.Object, cat *catalog.Catalog) (*Schema, error) {
 			if strings.HasPrefix(m, "$") || !ok {
 				continue
 			}
-			if !models.IsEntity(model) {
+			kind, err := models.KindOf(model)
+			if err != nil {
+				return nil, errs.New(errs.InvalidBundle, "%s:%s: %v", d, m, err)
+			}
+			if kind == models.KindVirtual {
+				continue // only checked, never stored
+			}
+			if kind == models.KindEmbedded {
 				if err := b.checkValue(d, m, model); err != nil {
 					return nil, err
 				}
@@ -176,14 +183,14 @@ func and(checks []string) string {
 	return "(" + strings.Join(checks, ") AND (") + ")"
 }
 
-// checkValue refuses a many link inside a value model, which has no table to
+// checkValue refuses a many link inside an embedded model, which has no table to
 // hang a join table on.
 func (b *builder) checkValue(d, m string, model *jsonx.Object) error {
 	for _, name := range models.Fields(model) {
 		def, _ := model.Get(name)
 		r := models.Resolve(b.f, d, def, b.cat)
 		if r.Kind == models.Link && r.Many {
-			return errs.New(errs.UnsupportedChange, "%s:%s.%s: a many link inside a value model is not supported", d, m, name)
+			return errs.New(errs.UnsupportedChange, "%s:%s.%s: a many link inside an embedded model is not supported", d, m, name)
 		}
 	}
 	return nil
@@ -221,7 +228,7 @@ type tableBuilder struct {
 
 // fields adds the columns of the fields of model (domain d), under the key
 // and name prefixes of an enclosing value field, if any. nullable forces every
-// column nullable; values is the chain of value models being flattened.
+// column nullable; values is the chain of embedded models being flattened.
 func (tb *tableBuilder) fields(d, m string, model *jsonx.Object, keyPre, namePre string, nullable bool, values []string) error {
 	for _, field := range models.Fields(model) {
 		def, _ := model.Get(field)
@@ -233,12 +240,14 @@ func (tb *tableBuilder) fields(d, m string, model *jsonx.Object, keyPre, namePre
 		switch r.Kind {
 		case models.Link:
 			err = tb.link(place, field, def, r, key, namePre+field, null, keyPre != "")
-		case models.Value:
+		case models.Embedded:
 			err = tb.value(place, def, r, key, name, namePre+field, null, values)
 		case models.List:
 			err = tb.list(place, def, r, key, name, null)
 		case models.Plain:
 			err = tb.plain(place, r, key, name, null)
+		case models.Virtual:
+			err = invalid(place, "a virtual model cannot be stored")
 		default:
 			err = invalid(place, "cannot resolve its type")
 		}

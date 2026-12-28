@@ -76,22 +76,22 @@ func TestStressHugeExponents(t *testing.T) {
 	within(t, []byte(raw), time.Second)
 }
 
-// SDB-R02: value models stored as columns multiply: 18 levels of two fields
+// SDB-R02: embedded models stored as columns multiply: 18 levels of two fields
 // each are 262144 columns from a 7 kB bundle.
 func TestStressValueModelExpansion(t *testing.T) {
 	within(t, domainBundle(t, nestedValues(18)), time.Second)
 }
 
-// nestedValues is entity e holding value model m0, whose two fields hold m1,
+// nestedValues is entity e holding embedded model m0, whose two fields hold m1,
 // and so on for depth levels, all stored as columns.
 func nestedValues(depth int) string {
 	col := func(i int) string { return fmt.Sprintf(`{"type":"m%d","$db":{"store":"columns"}}`, i) }
 	var b strings.Builder
 	b.WriteString("{")
 	for i := 0; i < depth; i++ {
-		fmt.Fprintf(&b, `"m%d":{"$value":true,"a":%s,"b":%s},`, i, col(i+1), col(i+1))
+		fmt.Fprintf(&b, `"m%d":{"$kind":"embedded","a":%s,"b":%s},`, i, col(i+1), col(i+1))
 	}
-	fmt.Fprintf(&b, `"m%d":{"$value":true,"x":"string"},"e":{"v":%s}}`, depth, col(0))
+	fmt.Fprintf(&b, `"m%d":{"$kind":"embedded","x":"string"},"e":{"v":%s}}`, depth, col(0))
 	return b.String()
 }
 
@@ -171,7 +171,7 @@ func TestStressMalformedInput(t *testing.T) {
 
 // mutate changes one random place of a decoded bundle's revisions or base.
 func mutate(r *rand.Rand, v any) any {
-	pool := []any{nil, true, json.Number("0"), json.Number("-1"), json.Number("1e3"), json.Number("2147483648"), "", "x", "$db", "$value",
+	pool := []any{nil, true, json.Number("0"), json.Number("-1"), json.Number("1e3"), json.Number("2147483648"), "", "x", "$db", "$kind",
 		"id", "link", "enum", "shop:order", "a.b", "'; drop", "\x00", "é漢", []any{}, jsonx.NewObject(), strings.Repeat("n", 70)}
 	switch x := v.(type) {
 	case *jsonx.Object:

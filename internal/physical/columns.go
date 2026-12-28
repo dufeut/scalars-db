@@ -18,8 +18,8 @@ func (tb *tableBuilder) target(place string, r models.Resolved) (string, error) 
 	if !ok {
 		return "", invalid(place, "links to a model that does not exist")
 	}
-	if !models.IsEntity(model) {
-		return "", invalid(place, "links to a value model")
+	if !models.IsTable(model) {
+		return "", invalid(place, "links to a model without a table")
 	}
 	return r.Domain + ":" + r.Model, nil
 }
@@ -31,7 +31,7 @@ func (tb *tableBuilder) link(place, field string, def any, r models.Resolved, ke
 	}
 	if r.Many {
 		if inValue {
-			return errs.New(errs.UnsupportedChange, "%s: a many link inside a value model is not supported", place)
+			return errs.New(errs.UnsupportedChange, "%s: a many link inside an embedded model is not supported", place)
 		}
 		return tb.join(field, ref, r.Model)
 	}
@@ -104,7 +104,7 @@ func (tb *tableBuilder) value(place string, def any, r models.Resolved, key, nam
 			return err
 		}
 		if slices.Contains(values, vkey) {
-			return invalid(place, "value model %s contains itself as columns", vkey)
+			return invalid(place, "embedded model %s contains itself as columns", vkey)
 		}
 		dom, _ := object(tb.f, r.Domain)
 		model, _ := object(dom, r.Model)
@@ -116,6 +116,9 @@ func (tb *tableBuilder) value(place string, def any, r models.Resolved, key, nam
 func (tb *tableBuilder) list(place string, def any, r models.Resolved, key, name string, null bool) error {
 	if r.Items == nil || r.Items.Kind == models.Unknown {
 		return invalid(place, "cannot resolve its item type")
+	}
+	if r.Items.Kind == models.Virtual {
+		return invalid(place, "a virtual model cannot be stored")
 	}
 	store := fieldSetting(def, "store", "jsonb")
 	switch store {
@@ -220,7 +223,7 @@ func (tb *tableBuilder) entityField(source string) (string, string, string, bool
 		return "", "", "", false
 	}
 	model, ok := object(dom, m)
-	if !ok || !models.IsEntity(model) {
+	if !ok || !models.IsTable(model) {
 		return "", "", "", false
 	}
 	return d, m, f, true

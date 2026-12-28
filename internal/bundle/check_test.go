@@ -100,13 +100,13 @@ func TestCheckSnapshotMismatch(t *testing.T) {
 }
 
 func TestCheckScalarsTooOld(t *testing.T) {
-	raw := strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.10.0"`, `"scalarsVersion": "99.0.0"`, 1)
+	raw := strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.12.0"`, `"scalarsVersion": "99.0.0"`, 1)
 	wantCode(t, checkEdited(t, raw, true), errs.ScalarsTooOld)
-	raw = strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.10.0"`, `"scalarsVersion": "0.9.9"`, 1)
+	raw = strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.12.0"`, `"scalarsVersion": "0.9.9"`, 1)
 	if err := checkEdited(t, raw, true); err != nil {
 		t.Errorf("older scalars must pass: %v", err)
 	}
-	raw = strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.10.0"`, `"scalarsVersion": "latest"`, 1)
+	raw = strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.12.0"`, `"scalarsVersion": "latest"`, 1)
 	wantCode(t, checkEdited(t, raw, true), errs.InvalidBundle)
 }
 
@@ -292,5 +292,16 @@ func TestCheckDownMismatch(t *testing.T) {
 	e := wantCode(t, checkEdited(t, raw, true), errs.SnapshotMismatch)
 	if e.Version != 4 || !strings.Contains(e.Message, "down") {
 		t.Errorf("version = %d, message = %q", e.Version, e.Message)
+	}
+}
+
+// $value was the old $kind. Skipping it would turn an address into a table.
+func TestCheckRefusesUnknownModelKeys(t *testing.T) {
+	for _, name := range []string{"shop-v0-v4.migrations.json", "shop-checkpoint-v2-v4.migrations.json"} { // in a snapshot, in the base
+		raw := strings.ReplaceAll(sample(t, name), `"$kind": "embedded"`, `"$value": true`)
+		raw = strings.ReplaceAll(raw, `"to": "embedded"`, `"to": "table"`)
+		if e := wantCode(t, checkEdited(t, raw, true), errs.InvalidBundle); !strings.Contains(e.Message, "$value") {
+			t.Errorf("%s: %v", name, e)
+		}
 	}
 }

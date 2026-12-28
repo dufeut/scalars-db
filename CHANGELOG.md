@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Changed: a model's kind is written as `$kind`: `table` (the default), `embedded`
+  (before: `"$value": true`), or the new `virtual`, for a model that is only
+  checked and never stored. `set_model_kind` uses the same three words. Bundles
+  with `$value`, or any other unknown `$` key on a model, are refused
+  (`invalid_bundle`).
+- Changed: installs scalars 0.12.0. An `email` column refuses capitals.
 - Fixed: a revision that changes or drops something it added itself, such as a
   field whose type changed before the first commit, no longer needs
   `--confirm-destroy`: there is no data in it to lose.

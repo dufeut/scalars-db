@@ -136,10 +136,10 @@
       }
     },
     "modelDef": {
-      "description": "Field name to field definition. Keys starting with $ are metadata, such as $value.",
+      "description": "Field name to field definition. Keys starting with $ are metadata, such as $kind.",
       "type": "object",
       "properties": {
-        "$value": { "type": "boolean" },
+        "$kind": { "$ref": "#/$defs/modelKind" },
         "$db": { "$ref": "#/$defs/dbSettings" }
       },
       "patternProperties": { "^\\$": true },
@@ -167,7 +167,10 @@
 
     "name": { "type": "string", "minLength": 1 },
     "index": { "type": "integer", "minimum": 0 },
-    "modelKind": { "enum": ["entity", "value"] },
+    "modelKind": {
+      "description": "table (the same as no $kind): has a table. embedded: stored inside the models that use it. virtual: only checked, never stored.",
+      "enum": ["table", "embedded", "virtual"]
+    },
     "rewrite": {
       "description": "A reference rewritten by a rename. `at` uses the names as they are after the forward rename.",
       "type": "object",
