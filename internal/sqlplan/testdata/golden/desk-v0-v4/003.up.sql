@@ -1,0 +1,35 @@
+CREATE TABLE "desk_note" (
+  "workspace_id" uuid DEFAULT scalars_api.workspace() NOT NULL,
+  "id" scalars.uuid_v7 DEFAULT scalars_api.new_id() NOT NULL,
+  "text" scalars.string NOT NULL,
+  "case_id" scalars.uuid_v7 NOT NULL,
+  CONSTRAINT "desk_note_pkey" PRIMARY KEY ("workspace_id", "id")
+);
+ALTER TABLE "desk_note" ADD CONSTRAINT "desk_note_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "scalars_access"."workspaces" ("id") ON DELETE CASCADE;
+ALTER TABLE "desk_note" ADD CONSTRAINT "desk_note_case_id_fkey" FOREIGN KEY ("workspace_id", "case_id") REFERENCES "desk_case" ("workspace_id", "id") ON DELETE CASCADE;
+CREATE INDEX "desk_note_case_id_idx" ON "desk_note" ("workspace_id", "case_id");
+ALTER TABLE "desk_case" RENAME TO "help_case";
+ALTER TABLE "desk_case_tags" RENAME TO "help_case_tags";
+ALTER TABLE "desk_tag" RENAME TO "help_tag";
+ALTER TABLE "desk_note" RENAME TO "help_note";
+ALTER TABLE "help_case" RENAME CONSTRAINT "desk_case_pkey" TO "help_case_pkey";
+ALTER TABLE "help_case" RENAME CONSTRAINT "desk_case_status_check" TO "help_case_status_check";
+ALTER TABLE "help_case" RENAME CONSTRAINT "desk_case_workspace_id_fkey" TO "help_case_workspace_id_fkey";
+ALTER TABLE "help_case" RENAME CONSTRAINT "desk_case_customer_id_fkey" TO "help_case_customer_id_fkey";
+ALTER TABLE "help_case" RENAME CONSTRAINT "desk_case_assignee_fkey" TO "help_case_assignee_fkey";
+ALTER TABLE "help_case" RENAME CONSTRAINT "desk_case__year__number_key" TO "help_case__year__number_key";
+ALTER INDEX "desk_case_customer_id_idx" RENAME TO "help_case_customer_id_idx";
+ALTER INDEX "desk_case_assignee_idx" RENAME TO "help_case_assignee_idx";
+ALTER TABLE "help_case_tags" RENAME CONSTRAINT "desk_case_tags_pkey" TO "help_case_tags_pkey";
+ALTER TABLE "help_case_tags" RENAME CONSTRAINT "desk_case_tags_workspace_id_fkey" TO "help_case_tags_workspace_id_fkey";
+ALTER TABLE "help_case_tags" RENAME CONSTRAINT "desk_case_tags_case_id_fkey" TO "help_case_tags_case_id_fkey";
+ALTER TABLE "help_case_tags" RENAME CONSTRAINT "desk_case_tags_tag_id_fkey" TO "help_case_tags_tag_id_fkey";
+ALTER INDEX "desk_case_tags_tag_id_idx" RENAME TO "help_case_tags_tag_id_idx";
+ALTER TABLE "help_tag" RENAME CONSTRAINT "desk_tag_pkey" TO "help_tag_pkey";
+ALTER TABLE "help_tag" RENAME CONSTRAINT "desk_tag_workspace_id_fkey" TO "help_tag_workspace_id_fkey";
+ALTER TABLE "help_note" RENAME CONSTRAINT "desk_note_pkey" TO "help_note_pkey";
+ALTER TABLE "help_note" RENAME CONSTRAINT "desk_note_workspace_id_fkey" TO "help_note_workspace_id_fkey";
+ALTER TABLE "help_note" RENAME CONSTRAINT "desk_note_case_id_fkey" TO "help_note_case_id_fkey";
+ALTER INDEX "desk_note_case_id_idx" RENAME TO "help_note_case_id_idx";
+DROP TABLE "help_case_tags";
+DROP TABLE "help_tag";

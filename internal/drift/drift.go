@@ -72,6 +72,8 @@ SELECT o.conname::text,
   || ' (' || (SELECT pg_catalog.string_agg(pg_catalog.format('"%s"', pg_catalog.replace(a.attname, '"', '""')), ', ' ORDER BY k.i)
     FROM pg_catalog.unnest(o.confkey) WITH ORDINALITY k(n, i) JOIN pg_catalog.pg_attribute a ON a.attrelid = o.confrelid AND a.attnum = k.n)
   || ') ON DELETE ' || CASE o.confdeltype WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' ELSE 'SET DEFAULT' END
+  || COALESCE((SELECT ' (' || pg_catalog.string_agg(pg_catalog.format('"%s"', pg_catalog.replace(a.attname, '"', '""')), ', ' ORDER BY k.i) || ')'
+    FROM pg_catalog.unnest(o.confdelsetcols) WITH ORDINALITY k(n, i) JOIN pg_catalog.pg_attribute a ON a.attrelid = o.conrelid AND a.attnum = k.n), '')
   || CASE o.confupdtype WHEN 'a' THEN '' WHEN 'r' THEN ' ON UPDATE RESTRICT' WHEN 'c' THEN ' ON UPDATE CASCADE' WHEN 'n' THEN ' ON UPDATE SET NULL' ELSE ' ON UPDATE SET DEFAULT' END
   || CASE WHEN o.condeferrable THEN ' DEFERRABLE' ELSE '' END
   || CASE WHEN o.convalidated THEN '' ELSE ' NOT VALID' END
@@ -187,9 +189,16 @@ func compareTable(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physica
 }
 
 func foreignKey(s *physical.Schema, t *physical.Table, fk *physical.ForeignKey) item {
-	ref := s.Table(fk.RefTable)
-	return item{Constraint, fk.Name, fmt.Sprintf(`FOREIGN KEY (%s) REFERENCES %s ("id") ON DELETE %s`,
-		physical.Quote(t.Column(fk.Column).Name), physical.QName(schemaName(ref.Schema), ref.Name), fk.OnDelete)}
+	ref, refCols := s.Target(fk)
+	if r := s.Table(fk.RefTable); r != nil {
+		ref = physical.QName(schemaName(r.Schema), r.Name)
+	}
+	cols := make([]string, len(fk.Columns))
+	for i, k := range fk.Columns {
+		cols[i] = physical.Quote(t.Column(k).Name)
+	}
+	return item{Constraint, fk.Name, fmt.Sprintf(`FOREIGN KEY (%s) REFERENCES %s (%s) ON DELETE %s`,
+		strings.Join(cols, ", "), ref, strings.Join(refCols, ", "), fk.OnDeleteSQL(t))}
 }
 
 // schemaName is where a table or type of schema s is: "public" for none.

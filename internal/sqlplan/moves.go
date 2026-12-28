@@ -41,6 +41,15 @@ func (d *differ) addColumns() error {
 			} else if !nn {
 				d.fillNullable(at, ac)
 			}
+			if ac.Key == physical.WorkspaceKey {
+				// Postgres asks a new column's default at once, even without
+				// rows, and there is no user here.
+				bare := *ac
+				bare.Default = ""
+				d.add("ALTER TABLE %s ADD COLUMN %s", tq(at), d.columnDef(at, &bare, nn))
+				d.add("ALTER TABLE %s ALTER COLUMN %s SET DEFAULT %s", tq(at), physical.Quote(ac.Name), ac.Default)
+				continue
+			}
 			d.add("ALTER TABLE %s ADD COLUMN %s", tq(at), d.columnDef(at, ac, nn))
 			d.rewrites(d.p.cat.AddRewrites(ac.Type), at, ac)
 		}
@@ -107,7 +116,7 @@ func (d *differ) moved(bt, at *physical.Table, bc *physical.Column) bool {
 		}
 	}
 	join := at.Key + "." + bc.Key
-	return findFK(bt, bc.Key) != nil && d.a.Table(join) != nil && d.b.Table(join) == nil
+	return linkOf(bt, bc.Key) != nil && d.a.Table(join) != nil && d.b.Table(join) == nil
 }
 
 // fromJSON reads path of a jsonb column as a column of type typ.
@@ -154,12 +163,13 @@ func (d *differ) linksToJoinTables() {
 		}
 		owner, field := jt.Key[:dot], jt.Key[dot+1:]
 		bt, at := d.b.Table(owner), d.a.Table(owner)
-		if bt == nil || at == nil || findFK(bt, field) == nil || at.Column(field) != nil {
+		if bt == nil || at == nil || linkOf(bt, field) == nil || at.Column(field) != nil {
 			continue
 		}
 		src := physical.Quote(bt.Column(field).Name)
+		// Both tables have the same primary key, but for the target.
 		d.add("INSERT INTO %s (%s) SELECT %s, %s FROM %s WHERE %s IS NOT NULL",
-			tq(jt), colNames(jt, []string{"owner", "target"}), physical.Quote(at.Column("id").Name), src, tq(at), src)
+			tq(jt), colNames(jt, jt.PrimaryKey), colNames(at, at.PrimaryKey), src, tq(at), src)
 		if d.p.holding.table(owner) {
 			d.p.holding.fill(jt)
 		}

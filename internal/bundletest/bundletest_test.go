@@ -7,6 +7,7 @@ import (
 
 	"github.com/dufeut/scalars-db/contract"
 	"github.com/dufeut/scalars-db/internal/bundle"
+	"github.com/dufeut/scalars-db/internal/catalog"
 	"github.com/dufeut/scalars-db/internal/errs"
 )
 
@@ -48,5 +49,15 @@ func TestTamperedTo(t *testing.T) {
 	var e *errs.Error
 	if err := b.VerifyChecksums(); !errors.As(err, &e) || e.Code != errs.ChecksumMismatch || e.Version != 4 {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDesk(t *testing.T) {
+	b, err := bundle.Parse(Desk())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Check(catalog.Default()); err != nil {
+		t.Fatal(err)
 	}
 }

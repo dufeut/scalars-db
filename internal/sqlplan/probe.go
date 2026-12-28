@@ -79,6 +79,14 @@ func (os origins) follow(h *hint, after *physical.Schema) origins {
 	return out
 }
 
+// alone is the columns of a unique on key alone.
+func alone(t *physical.Table, key string) []string {
+	if t.Column(physical.WorkspaceKey) != nil {
+		return []string{physical.WorkspaceKey, key}
+	}
+	return []string{key}
+}
+
 // probe is the check of fill f, whose value is written expr with arg as $1.
 // It refuses here a value an enum does not have: the enum type may not exist
 // before the revision, so no query can ask.
@@ -87,7 +95,7 @@ func (d *differ) probe(f fill, expr string, arg any) error {
 	p := Probe{Column: place, Arg: arg}
 	col := physical.Quote(f.c.Name)
 	accepts := []string{}
-	p.OneRow = findUnique(f.t, []string{f.c.Key}) != nil
+	p.OneRow = findUnique(f.t, alone(f.t, f.c.Key)) != nil
 	if f.c.Enum != "" {
 		s, isStr := f.value.(string)
 		if e := d.a.Enum(f.c.Enum); e != nil && (!isStr || !slices.Contains(e.Values, s)) {
@@ -102,19 +110,36 @@ func (d *differ) probe(f fill, expr string, arg any) error {
 	if f.c.Check != "" {
 		accepts = append(accepts, "("+f.c.Check+") IS NOT FALSE")
 	}
-	if fk := findFK(f.t, f.c.Key); fk != nil {
-		if ref := d.p.origins[fk.RefTable]; ref != nil {
-			accepts = append(accepts, fmt.Sprintf(`EXISTS (SELECT FROM %s r WHERE r."id" = v.%s)`, ref.name, col))
-		} else {
-			accepts = append(accepts, "false") // a new table has no rows to link to
-		}
-	}
-	if o := d.p.origins[f.t.Key]; o != nil && (len(accepts) > 0 || p.OneRow) {
-		where := ""
+	o, where := d.p.origins[f.t.Key], ""
+	workspace := ""
+	if o != nil {
 		if old, ok := o.cols[f.c.Key]; ok {
 			where = " WHERE " + old + " IS NULL"
 		}
+		workspace = o.cols[physical.WorkspaceKey]
+	}
+	if fk := refOf(f.t, f.c.Key); fk != nil && o != nil {
+		ref, id, inWorkspace := "", `"id"`, ""
+		if fk.RefTable == physical.MembersTable {
+			ref, id, inWorkspace = `"scalars_access"."members"`, `"user_id"`, `"workspace_id"`
+		} else if t := d.p.origins[fk.RefTable]; t != nil {
+			ref, inWorkspace = t.name, t.cols[physical.WorkspaceKey]
+		}
+		switch {
+		case ref == "":
+			accepts = append(accepts, "false") // a new table has no rows to link to
+		case len(fk.Columns) == 1:
+			accepts = append(accepts, fmt.Sprintf(`EXISTS (SELECT FROM %s r WHERE r.%s = v.%s)`, ref, id, col))
+		case workspace != "" && inWorkspace != "": // else the tables must be empty
+			accepts = append(accepts, fmt.Sprintf(`NOT EXISTS (SELECT FROM (SELECT * FROM %s%s) o WHERE NOT EXISTS (SELECT FROM %s r WHERE r.%s = v.%s AND r.%s = o.%s))`,
+				o.name, where, ref, id, col, inWorkspace, workspace))
+		}
+	}
+	if o != nil && (len(accepts) > 0 || p.OneRow) {
 		p.Rows = fmt.Sprintf("SELECT count(*) FROM (SELECT FROM %s%s LIMIT 2) r", o.name, where)
+		if p.OneRow && workspace != "" { // one row in each workspace
+			p.Rows = fmt.Sprintf("SELECT COALESCE(max(n), 0) FROM (SELECT count(*) AS n FROM %s%s GROUP BY %s) r", o.name, where, workspace)
+		}
 		if f.c.Enum != "" {
 			d.p.probes = append(d.p.probes, p) // its type may not exist yet, so no Valid
 			return nil

@@ -444,6 +444,22 @@ func (r *runner) probe(ctx context.Context, u *unit) error {
 	return nil
 }
 
+// mustBeEmpty refuses a revision, in either direction, that changes the access
+// of a table with rows, before it changes anything.
+func (r *runner) mustBeEmpty(ctx context.Context, u *unit) error {
+	for _, table := range u.plan.MustBeEmpty {
+		sql := "SELECT EXISTS (SELECT FROM " + table + ")"
+		var rows bool
+		if err := r.db.QueryRow(ctx, sql).Scan(&rows); err != nil {
+			return stmtErr(ctx, u.version, sqlplan.Statement{SQL: sql}, err)
+		}
+		if rows {
+			return coded(errs.AccessNeedsEmptyTable, u.version, "revision %d changes who may reach %s, which has rows; that is only possible while a table is empty, since nobody knows which workspace its rows belong to; nothing of the revision was applied", u.version, table)
+		}
+	}
+	return nil
+}
+
 // duplicates refuses a revision, in either direction, that makes fields unique
 // which more than one row shares, before it changes anything. The message never
 // holds the values.

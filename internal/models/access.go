@@ -157,6 +157,9 @@ var mayLink = map[string][]string{
 	AccessPrivate:   {AccessPrivate, AccessShared},
 }
 
+// MayLink reports whether a model with access from can link to one with to.
+func MayLink(from, to string) bool { return slices.Contains(mayLink[from], to) }
+
 // leakingLink is the model a field links to although a model with access may
 // not, also in lists and in the embedded models it holds, or "". seen holds
 // the embedded models already looked into.
@@ -168,7 +171,7 @@ func leaking(f *jsonx.Object, r Resolved, access string, cat *catalog.Catalog, s
 	switch r.Kind {
 	case Link:
 		target := getModel(f, r.Domain, r.Model)
-		if target != nil && IsTable(target) && !slices.Contains(mayLink[access], AccessOf(f, r.Domain, r.Model)) {
+		if target != nil && IsTable(target) && !MayLink(access, AccessOf(f, r.Domain, r.Model)) {
 			return r.Domain + ":" + r.Model
 		}
 	case List:

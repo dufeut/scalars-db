@@ -17,10 +17,10 @@ func (d *differ) dropConstraints() {
 			continue
 		}
 		for _, fk := range bt.ForeignKeys {
-			afk := findFK(at, fk.Column)
-			if afk == nil || afk.RefTable != fk.RefTable || afk.OnDelete != fk.OnDelete {
+			afk := findFK(at, fk)
+			if afk == nil || afk.OnDelete != fk.OnDelete || !slices.Equal(afk.SetNull, fk.SetNull) {
 				d.add("ALTER TABLE %s DROP CONSTRAINT %s", tq(bt), physical.Quote(fk.Name))
-				d.droppedFK[fkKey(bt.Key, fk.Column)] = true
+				d.droppedFK[fkKey(bt.Key, fkID(fk))] = true
 			}
 		}
 		for _, u := range bt.Uniques {
@@ -32,6 +32,12 @@ func (d *differ) dropConstraints() {
 			if findIndex(at, x.Columns) == nil {
 				d.add("DROP INDEX %s", physical.QName(bt.Schema, x.Name))
 			}
+		}
+	}
+	// After every foreign key that references one.
+	for _, bt := range d.b.Tables {
+		if at := d.a.Table(bt.Key); at != nil && !slices.Equal(at.PrimaryKey, bt.PrimaryKey) {
+			d.add("ALTER TABLE %s DROP CONSTRAINT %s", tq(bt), physical.Quote(physical.PrimaryKeyName(bt.Name)))
 		}
 	}
 }
@@ -60,7 +66,7 @@ func (d *differ) dropColumns() {
 		}
 		for _, bc := range bt.Columns {
 			if at.Column(bc.Key) == nil {
-				if !d.moved(bt, at, bc) {
+				if bc.Key != physical.WorkspaceKey && !d.moved(bt, at, bc) {
 					if d.p.holding.column(bt.Key, bc.Key) {
 						d.p.destructive = true
 					}

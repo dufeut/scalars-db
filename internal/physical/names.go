@@ -132,7 +132,7 @@ func checkNames(s *Schema) error {
 			}
 		}
 		for _, fk := range t.ForeignKeys {
-			if err := cons.claim(fk.Name, "foreign key on "+fk.Column+" of "+t.Key); err != nil {
+			if err := cons.claim(fk.Name, "foreign key on "+strings.Join(fk.Columns, ", ")+" of "+t.Key); err != nil {
 				return err
 			}
 		}

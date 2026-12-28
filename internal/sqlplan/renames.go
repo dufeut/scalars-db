@@ -138,14 +138,16 @@ func (d *differ) constraintRenames(bt, at *physical.Table) []rename {
 			d.add("ALTER TABLE %s RENAME CONSTRAINT %s TO %s", tq(at), physical.Quote(from), physical.Quote(to))
 		}})
 	}
-	add(physical.PrimaryKeyName(bt.Name), physical.PrimaryKeyName(at.Name))
+	if slices.Equal(bt.PrimaryKey, at.PrimaryKey) {
+		add(physical.PrimaryKeyName(bt.Name), physical.PrimaryKeyName(at.Name))
+	}
 	for _, ac := range at.Columns {
 		if bc := bt.Column(ac.Key); bc != nil && bc.Check != "" && ac.Check != "" {
 			add(physical.CheckName(bt.Name, bc.Name), physical.CheckName(at.Name, ac.Name))
 		}
 	}
 	for _, afk := range at.ForeignKeys {
-		if bfk := findFK(bt, afk.Column); bfk != nil && !d.droppedFK[fkKey(bt.Key, afk.Column)] {
+		if bfk := findFK(bt, afk); bfk != nil && !d.droppedFK[fkKey(bt.Key, fkID(afk))] {
 			add(bfk.Name, afk.Name)
 		}
 	}

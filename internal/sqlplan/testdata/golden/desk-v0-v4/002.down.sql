@@ -1,0 +1,17 @@
+ALTER TABLE "desk_case" DROP COLUMN "priority";
+ALTER TABLE "desk_case" RENAME TO "desk_ticket";
+ALTER TABLE "desk_case_tags" RENAME TO "desk_ticket_tags";
+ALTER TABLE "desk_ticket_tags" RENAME COLUMN "case_id" TO "ticket_id";
+ALTER TABLE "desk_ticket" RENAME CONSTRAINT "desk_case_pkey" TO "desk_ticket_pkey";
+ALTER TABLE "desk_ticket" RENAME CONSTRAINT "desk_case_status_check" TO "desk_ticket_status_check";
+ALTER TABLE "desk_ticket" RENAME CONSTRAINT "desk_case_workspace_id_fkey" TO "desk_ticket_workspace_id_fkey";
+ALTER TABLE "desk_ticket" RENAME CONSTRAINT "desk_case_customer_id_fkey" TO "desk_ticket_customer_id_fkey";
+ALTER TABLE "desk_ticket" RENAME CONSTRAINT "desk_case_assignee_fkey" TO "desk_ticket_assignee_fkey";
+ALTER TABLE "desk_ticket" RENAME CONSTRAINT "desk_case__year__number_key" TO "desk_ticket__year__number_key";
+ALTER INDEX "desk_case_customer_id_idx" RENAME TO "desk_ticket_customer_id_idx";
+ALTER INDEX "desk_case_assignee_idx" RENAME TO "desk_ticket_assignee_idx";
+ALTER TABLE "desk_ticket_tags" RENAME CONSTRAINT "desk_case_tags_pkey" TO "desk_ticket_tags_pkey";
+ALTER TABLE "desk_ticket_tags" RENAME CONSTRAINT "desk_case_tags_workspace_id_fkey" TO "desk_ticket_tags_workspace_id_fkey";
+ALTER TABLE "desk_ticket_tags" RENAME CONSTRAINT "desk_case_tags_case_id_fkey" TO "desk_ticket_tags_ticket_id_fkey";
+ALTER TABLE "desk_ticket_tags" RENAME CONSTRAINT "desk_case_tags_tag_id_fkey" TO "desk_ticket_tags_tag_id_fkey";
+ALTER INDEX "desk_case_tags_tag_id_idx" RENAME TO "desk_ticket_tags_tag_id_idx";

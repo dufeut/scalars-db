@@ -18,9 +18,9 @@ type differ struct {
 	from             origins     // before the step; its keys are the same unless the step renames, and then it drops nothing
 	enumAdds         []Statement // ALTER TYPE ... ADD VALUE, in a segment of their own
 	pre, batch, post []Statement
-	droppedFK        map[string]bool // table key + "\x00" + column key
+	droppedFK        map[string]bool // table key + "\x00" + fkID
 	fills            []fill
-	touched          map[string]bool // as droppedFK: columns whose values the step changes
+	touched          map[string]bool // table key + "\x00" + column key: columns whose values the step changes
 }
 
 // fill is a column added or changed nullable, to be backfilled then set NOT
@@ -46,6 +46,7 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 	d := &differ{p: p, b: h.remap(before), a: after, h: h, from: p.origins, droppedFK: map[string]bool{}, touched: map[string]bool{}}
 	p.origins = p.origins.follow(h, after)
 	p.last = after
+	d.accessChanges()
 	d.schemas()
 	if err := d.enums(); err != nil {
 		return nil, err
@@ -105,11 +106,37 @@ func colNames(t *physical.Table, keys []string) string {
 
 func fkKey(t, c string) string { return t + "\x00" + c }
 
-func findFK(t *physical.Table, col string) *physical.ForeignKey {
+// fkID says which foreign key of its table fk is, whatever its name and what
+// it does on a delete.
+func fkID(fk *physical.ForeignKey) string {
+	return strings.Join(fk.Columns, "\x00") + "\x00\x00" + fk.RefTable + "\x00" + strings.Join(fk.RefColumns, "\x00")
+}
+
+// findFK is the foreign key of t that is the same as fk.
+func findFK(t *physical.Table, fk *physical.ForeignKey) *physical.ForeignKey {
+	for _, o := range t.ForeignKeys {
+		if fkID(o) == fkID(fk) {
+			return o
+		}
+	}
+	return nil
+}
+
+// refOf is the foreign key of the column key of t: the workspace may be
+// beside it.
+func refOf(t *physical.Table, key string) *physical.ForeignKey {
 	for _, fk := range t.ForeignKeys {
-		if fk.Column == col {
+		if fk.Columns[len(fk.Columns)-1] == key {
 			return fk
 		}
+	}
+	return nil
+}
+
+// linkOf is refOf for a link to a model, not one to a person.
+func linkOf(t *physical.Table, key string) *physical.ForeignKey {
+	if fk := refOf(t, key); fk != nil && fk.RefTable != physical.MembersTable {
+		return fk
 	}
 	return nil
 }
@@ -140,6 +167,22 @@ func schemaOf(s string) string {
 	return s
 }
 
+// accessChanges records the tables whose access changes. They must be empty:
+// nobody knows which workspace old rows would belong to, or who they were
+// meant for. So nothing of them is lost.
+func (d *differ) accessChanges() {
+	for _, at := range d.a.Tables {
+		bt := d.b.Table(at.Key)
+		if bt == nil || bt.Access == at.Access {
+			continue
+		}
+		delete(d.p.holding, at.Key)
+		if o := d.p.origins[at.Key]; o != nil && !slices.Contains(d.p.empty, o.name) {
+			d.p.empty = append(d.p.empty, o.name)
+		}
+	}
+}
+
 func (d *differ) schemas() {
 	for _, s := range d.a.Schemas {
 		if !slices.Contains(d.b.Schemas, s) {
@@ -157,6 +200,27 @@ func enumValues(vs []string) string {
 }
 
 func (d *differ) enums() error {
+	removed := func(name string, before, after []string) error {
+		for _, v := range before {
+			if !slices.Contains(after, v) {
+				return errs.New(errs.EnumValueRemoved, "enum %s: removing the value %q is not supported; migrate the rows by hand", name, v)
+			}
+		}
+		return nil
+	}
+	for _, at := range d.a.Tables {
+		bt := d.b.Table(at.Key)
+		if bt == nil {
+			continue
+		}
+		for _, ac := range at.Columns {
+			if bc := bt.Column(ac.Key); bc != nil && bc.Values != nil && ac.Values != nil {
+				if err := removed(tq(at)+"."+physical.Quote(ac.Name), bc.Values, ac.Values); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	for _, ae := range d.a.Enums {
 		if d.b.Enum(ae.Key) == nil {
 			d.add("CREATE TYPE %s AS ENUM (%s)", physical.QName(ae.Schema, ae.Name), enumValues(ae.Values))
@@ -167,10 +231,8 @@ func (d *differ) enums() error {
 		if be == nil {
 			continue
 		}
-		for _, v := range be.Values {
-			if !slices.Contains(ae.Values, v) {
-				return errs.New(errs.EnumValueRemoved, "enum %s: removing the value %q is not supported; migrate the rows by hand", physical.QName(ae.Schema, ae.Name), v)
-			}
+		if err := removed(physical.QName(ae.Schema, ae.Name), be.Values, ae.Values); err != nil {
+			return err
 		}
 		for _, v := range ae.Values {
 			if !slices.Contains(be.Values, v) {
@@ -337,14 +399,19 @@ func (d *differ) fillNullable(t *physical.Table, c *physical.Column) {
 
 func (d *differ) addConstraints() {
 	for _, at := range d.a.Tables {
+		if bt := d.b.Table(at.Key); bt != nil && !slices.Equal(bt.PrimaryKey, at.PrimaryKey) {
+			d.add("ALTER TABLE %s ADD CONSTRAINT %s PRIMARY KEY (%s)", tq(at), physical.Quote(physical.PrimaryKeyName(at.Name)), colNames(at, at.PrimaryKey))
+		}
+	}
+	for _, at := range d.a.Tables {
 		bt := d.b.Table(at.Key)
 		for _, fk := range at.ForeignKeys {
-			if bt != nil && findFK(bt, fk.Column) != nil && !d.droppedFK[fkKey(at.Key, fk.Column)] {
+			if bt != nil && findFK(bt, fk) != nil && !d.droppedFK[fkKey(at.Key, fkID(fk))] {
 				continue
 			}
-			ref := d.a.Table(fk.RefTable)
+			ref, cols := d.a.Target(fk)
 			d.add("ALTER TABLE %s ADD CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s) ON DELETE %s",
-				tq(at), physical.Quote(fk.Name), colNames(at, []string{fk.Column}), tq(ref), physical.Quote("id"), fk.OnDelete)
+				tq(at), physical.Quote(fk.Name), colNames(at, fk.Columns), ref, strings.Join(cols, ", "), fk.OnDeleteSQL(at))
 		}
 	}
 	for _, at := range d.a.Tables {

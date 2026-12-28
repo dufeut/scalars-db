@@ -117,7 +117,7 @@ func TestBuildShopV4(t *testing.T) {
 
 	buyer := column(t, o, "buyer")
 	eq(t, "buyer", *buyer, physical.Column{Key: "buyer", Name: "buyer_id", Type: "scalars.uuid_v7", NotNull: true})
-	eq(t, "fks", o.ForeignKeys, []*physical.ForeignKey{{Name: "order_buyer_id_fkey", Column: "buyer", RefTable: "auth:account", OnDelete: "CASCADE"}})
+	eq(t, "fks", o.ForeignKeys, []*physical.ForeignKey{{Name: "order_buyer_id_fkey", Columns: []string{"buyer"}, RefTable: "auth:account", RefColumns: []string{"id"}, OnDelete: "CASCADE"}})
 	eq(t, "indexes", o.Indexes, []*physical.Index{{Name: "order_buyer_id_idx", Columns: []string{"buyer"}}})
 	eq(t, "uniques", len(o.Uniques), 0)
 
@@ -190,8 +190,8 @@ func TestManyLinkJoinTable(t *testing.T) {
 	eq(t, "target", *column(t, j, "target"), physical.Column{Key: "target", Name: "tag_id", Type: "scalars.uuid_v7", NotNull: true})
 	eq(t, "pk", j.PrimaryKey, []string{"owner", "target"})
 	eq(t, "fks", j.ForeignKeys, []*physical.ForeignKey{
-		{Name: "shop_order_tags_order_id_fkey", Column: "owner", RefTable: "shop:order", OnDelete: "CASCADE"},
-		{Name: "shop_order_tags_tag_id_fkey", Column: "target", RefTable: "shop:tag", OnDelete: "CASCADE"},
+		{Name: "shop_order_tags_order_id_fkey", Columns: []string{"owner"}, RefTable: "shop:order", RefColumns: []string{"id"}, OnDelete: "CASCADE"},
+		{Name: "shop_order_tags_tag_id_fkey", Columns: []string{"target"}, RefTable: "shop:tag", RefColumns: []string{"id"}, OnDelete: "CASCADE"},
 	})
 	eq(t, "indexes", j.Indexes, []*physical.Index{{Name: "shop_order_tags_tag_id_idx", Columns: []string{"target"}}})
 
@@ -217,8 +217,8 @@ func TestSelfLink(t *testing.T) {
 	eq(t, "columns", names(u.Columns), []string{"id", "manager_id", "twin_id"})
 	eq(t, "manager nullable", column(t, u, "manager").NotNull, false)
 	eq(t, "fks", u.ForeignKeys, []*physical.ForeignKey{
-		{Name: "auth_user_manager_id_fkey", Column: "manager", RefTable: "auth:user", OnDelete: "SET NULL"},
-		{Name: "auth_user_twin_id_fkey", Column: "twin", RefTable: "auth:user", OnDelete: "RESTRICT"},
+		{Name: "auth_user_manager_id_fkey", Columns: []string{"manager"}, RefTable: "auth:user", RefColumns: []string{"id"}, OnDelete: "SET NULL"},
+		{Name: "auth_user_twin_id_fkey", Columns: []string{"twin"}, RefTable: "auth:user", RefColumns: []string{"id"}, OnDelete: "RESTRICT"},
 	})
 	eq(t, "uniques", u.Uniques, []*physical.Unique{{Name: "auth_user_twin_id_key", Columns: []string{"twin"}}})
 	eq(t, "indexes", u.Indexes, []*physical.Index{
@@ -339,7 +339,7 @@ func TestEmbeddedValue(t *testing.T) {
 	eq(t, "home", *column(t, o, "home"), physical.Column{Key: "home", Name: "home", Type: "jsonb", Check: `jsonb_typeof("home") = 'object'`, NotNull: true})
 	eq(t, "work_geo", *column(t, o, "work.geo"), physical.Column{Key: "work.geo", Name: "work_geo", Type: "jsonb", Check: `jsonb_typeof("work_geo") = 'object'`})
 	eq(t, "work_city nullable", column(t, o, "work.city").NotNull, false)
-	eq(t, "fks", o.ForeignKeys, []*physical.ForeignKey{{Name: "shop_order_work_owner_id_fkey", Column: "work.owner", RefTable: "shop:order", OnDelete: "NO ACTION"}})
+	eq(t, "fks", o.ForeignKeys, []*physical.ForeignKey{{Name: "shop_order_work_owner_id_fkey", Columns: []string{"work.owner"}, RefTable: "shop:order", RefColumns: []string{"id"}, OnDelete: "NO ACTION"}})
 	eq(t, "uniques", o.Uniques, []*physical.Unique{{Name: "shop_order_work_owner_id_key", Columns: []string{"work.owner"}}})
 
 	// Nested values flatten when they too say columns.

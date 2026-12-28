@@ -194,7 +194,7 @@ func (h *hint) remap(s *physical.Schema) *physical.Schema {
 			}
 			return r
 		}
-		nt := &physical.Table{Key: nk, Schema: t.Schema, Name: t.Name, PrimaryKey: cols(t.PrimaryKey)}
+		nt := &physical.Table{Key: nk, Schema: t.Schema, Name: t.Name, Access: t.Access, Model: h.table(t.Model), PrimaryKey: cols(t.PrimaryKey)}
 		for _, c := range t.Columns {
 			cc := *c
 			cc.Key = col(c.Key)
@@ -204,7 +204,12 @@ func (h *hint) remap(s *physical.Schema) *physical.Schema {
 			nt.Columns = append(nt.Columns, &cc)
 		}
 		for _, fk := range t.ForeignKeys {
-			nt.ForeignKeys = append(nt.ForeignKeys, &physical.ForeignKey{Name: fk.Name, Column: col(fk.Column), RefTable: h.table(fk.RefTable), OnDelete: fk.OnDelete})
+			c := *fk
+			c.Columns, c.RefTable = cols(fk.Columns), h.table(fk.RefTable)
+			if fk.SetNull != nil {
+				c.SetNull = cols(fk.SetNull)
+			}
+			nt.ForeignKeys = append(nt.ForeignKeys, &c)
 		}
 		for _, u := range t.Uniques {
 			nt.Uniques = append(nt.Uniques, &physical.Unique{Name: u.Name, Columns: cols(u.Columns)})

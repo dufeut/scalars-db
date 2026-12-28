@@ -25,6 +25,7 @@ type builder struct {
 	schemaMode bool
 	uuidv7     bool
 	domains    bool
+	access     bool
 	idType     *catalog.Type
 	out        *Schema
 }
@@ -123,6 +124,7 @@ func (b *builder) project() error {
 		return err
 	}
 	b.schemaMode, b.uuidv7, b.domains = tables == "schema", idDefault == "uuidv7", domains == "true"
+	b.access = models.HasAccess(b.f)
 	return nil
 }
 
@@ -199,13 +201,18 @@ func (b *builder) checkValue(d, m string, model *jsonx.Object) error {
 // entity adds the table of domain:model, then its join tables.
 func (b *builder) entity(d, m string, model *jsonx.Object) error {
 	schema, name := b.tableName(d, m)
-	t := &Table{Key: d + ":" + m, Schema: schema, Name: name, PrimaryKey: []string{"id"}}
+	key := d + ":" + m
+	t := &Table{Key: key, Schema: schema, Name: name, PrimaryKey: []string{"id"}, Access: models.AccessOf(b.f, d, m), Model: key}
+	t.addWorkspace()
 	id, err := b.idColumn("id", "id", true)
 	if err != nil {
 		return err
 	}
 	if b.uuidv7 {
 		id.Default = "uuidv7()"
+		if b.access { // the same, on every server that has access rules
+			id.Default = "scalars_api.new_id()"
+		}
 	}
 	t.Columns = append(t.Columns, id)
 	tb := &tableBuilder{builder: b, t: t, domain: d, model: m}
@@ -232,9 +239,30 @@ func (tb *tableBuilder) uniques() error {
 		for i, f := range fields {
 			names[i] = tb.t.Column(f).Name // it fits, so each is one column
 		}
-		tb.t.Uniques = append(tb.t.Uniques, &Unique{Name: UniqueName(tb.t.Name, names), Columns: fields})
+		tb.t.Uniques = append(tb.t.Uniques, &Unique{Name: UniqueName(tb.t.Name, names), Columns: tb.t.inWorkspace(fields...)})
 	}
 	return nil
+}
+
+// addWorkspace gives a table with access "workspace" the column of its rows'
+// workspace, which goes with them, and makes it part of the primary key.
+func (t *Table) addWorkspace() {
+	if t.Access != models.AccessWorkspace {
+		return
+	}
+	const name = "workspace_id"
+	t.Columns = append(t.Columns, &Column{Key: WorkspaceKey, Name: name, Type: "uuid", Default: "scalars_api.workspace()", NotNull: true})
+	t.PrimaryKey = t.inWorkspace(t.PrimaryKey...)
+	t.ForeignKeys = append(t.ForeignKeys, &ForeignKey{Name: constraintName(t.Name, name, "fkey"),
+		Columns: []string{WorkspaceKey}, RefTable: WorkspacesTable, RefColumns: []string{"id"}, OnDelete: "CASCADE"})
+}
+
+// inWorkspace is the columns keys, after that of the workspace if t has it.
+func (t *Table) inWorkspace(keys ...string) []string {
+	if t.Access != models.AccessWorkspace {
+		return keys
+	}
+	return append([]string{WorkspaceKey}, keys...)
 }
 
 // tableBuilder fills one entity table.
@@ -266,6 +294,9 @@ func (tb *tableBuilder) fields(d, m string, model *jsonx.Object, keyPre, namePre
 			err = tb.list(place, def, r, key, name, null)
 		case models.Plain:
 			err = tb.plain(place, r, key, name, null)
+			if od, ok := models.Person(tb.f, d, m, field, tb.cat); ok && err == nil && keyPre == "" {
+				tb.person(key, name, onDeleteSQL[od])
+			}
 		case models.Virtual:
 			err = invalid(place, "a virtual model cannot be stored")
 		default:

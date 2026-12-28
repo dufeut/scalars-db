@@ -136,6 +136,9 @@ func (r *runner) rollbackUnit(ctx context.Context, u *unit) (RevisionResult, err
 	r.log.Info("rolling back revision", "version", u.version, "revision", u.revision)
 	r.emit(Event{Kind: RevisionStarted, Version: u.version, Revision: u.revision})
 	t0 := time.Now()
+	if err := r.mustBeEmpty(ctx, u); err != nil {
+		return RevisionResult{}, err
+	}
 	if err := r.duplicates(ctx, u); err != nil {
 		return RevisionResult{}, err
 	}

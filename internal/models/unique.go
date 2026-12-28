@@ -108,14 +108,18 @@ func splitUniques(f *jsonx.Object, d, m string, cat *catalog.Catalog) (fit [][]s
 	if !IsTable(model) {
 		return nil, "the model has no table", nil
 	}
+	most := maxTogether
+	if AccessOf(f, d, m) == AccessWorkspace {
+		most-- // the workspace is in the index too
+	}
 	seen := map[string]bool{}
 	for _, e := range entries {
 		sorted := slices.Sorted(slices.Values(e))
 		key := strings.Join(sorted, "\x00")
 		refused := ""
 		switch {
-		case len(e) > maxTogether:
-			refused = fmt.Sprintf("%d fields together; Postgres allows %d", len(e), maxTogether)
+		case len(e) > most:
+			refused = fmt.Sprintf("%d fields together; Postgres allows %d", len(e), most)
 		case len(slices.Compact(sorted)) != len(e):
 			refused = "a field is twice in " + strings.Join(e, ", ")
 		case seen[key]:

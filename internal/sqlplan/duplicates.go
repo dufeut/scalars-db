@@ -2,6 +2,7 @@ package sqlplan
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/dufeut/scalars-db/internal/physical"
@@ -121,7 +122,7 @@ func (d *differ) askDuplicates(t *physical.Table, o *origin, u *physical.Unique)
 		c := fmt.Sprintf("c%d", i+1)
 		vals, names, given = append(vals, sql+" AS "+c), append(names, c), append(given, c+" IS NOT NULL")
 	}
-	d.p.duplicates = append(d.p.duplicates, Duplicates{Model: t.Key, Fields: u.Columns, Args: args,
+	d.p.duplicates = append(d.p.duplicates, Duplicates{Model: t.Key, Fields: slices.DeleteFunc(slices.Clone(u.Columns), func(k string) bool { return k == physical.WorkspaceKey }), Args: args,
 		SQL: fmt.Sprintf("SELECT count(*) FROM (SELECT FROM (SELECT %s FROM %s) v WHERE %s GROUP BY %s HAVING count(*) > 1) d",
 			strings.Join(vals, ", "), o.name, strings.Join(given, " AND "), strings.Join(names, ", "))})
 }

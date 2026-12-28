@@ -6,8 +6,20 @@
 // field path ("id", "email", "ship_to.city"; "owner" and "target" in a join
 // table); enum "tableKey#columnKey". Names are unquoted identifiers already
 // passed through Ident. Column lists in keys, foreign keys and indexes hold
-// column keys.
+// column keys. A table of a model with access "workspace" also has the column
+// WorkspaceKey, which its keys, uniques and links start with.
 package physical
+
+import "strings"
+
+// WorkspaceKey is the key of the column that holds a row's workspace.
+const WorkspaceKey = "$workspace"
+
+// Links to the platform's own tables, which are the same in every app.
+const (
+	MembersTable    = "$members"
+	WorkspacesTable = "$workspaces"
+)
 
 // Schema is every Postgres object a models file needs.
 type Schema struct {
@@ -18,9 +30,12 @@ type Schema struct {
 	byKey map[string]*Table // Tables by key, made by Table
 }
 
-// Table is one table.
+// Table is one table. Access is "" in a project without access rules, else
+// workspace, shared or private. Model is the key of the model its rights go
+// by: that of a join table is its owner.
 type Table struct {
 	Key, Schema, Name string
+	Access, Model     string
 	Columns           []*Column
 	PrimaryKey        []string
 	ForeignKeys       []*ForeignKey
@@ -29,16 +44,53 @@ type Table struct {
 }
 
 // Column is one column. Check is one expression (several are ANDed), empty
-// when none; Enum is the key of the enum type the column uses.
+// when none; Enum is the key of the enum type the column uses, and Values are
+// the values of an enum stored as text.
 type Column struct {
 	Key, Name, Type, Default, Check string
 	NotNull                         bool
 	Enum                            string
+	Values                          []string
 }
 
-// ForeignKey references the id of the table whose key is RefTable.
+// ForeignKey references RefColumns of the table whose key is RefTable, or of a
+// table of the platform. SetNull are the columns ON DELETE SET NULL empties,
+// nil for all.
 type ForeignKey struct {
-	Name, Column, RefTable, OnDelete string
+	Name       string
+	Columns    []string
+	RefTable   string
+	RefColumns []string
+	OnDelete   string
+	SetNull    []string
+}
+
+// Target is the quoted name of the table fk references, and of its columns.
+// A table without a schema is named alone.
+func (s *Schema) Target(fk *ForeignKey) (table string, columns []string) {
+	switch fk.RefTable {
+	case WorkspacesTable:
+		return `"scalars_access"."workspaces"`, []string{`"id"`}
+	case MembersTable:
+		return `"scalars_access"."members"`, []string{`"workspace_id"`, `"user_id"`}
+	}
+	t := s.Table(fk.RefTable)
+	for _, k := range fk.RefColumns {
+		columns = append(columns, Quote(t.Column(k).Name))
+	}
+	return QName(t.Schema, t.Name), columns
+}
+
+// OnDeleteSQL is what fk of table t does when the row it references goes.
+func (fk *ForeignKey) OnDeleteSQL(t *Table) string {
+	if fk.SetNull == nil {
+		return fk.OnDelete
+	}
+	names := make([]string, len(fk.SetNull))
+	for i, k := range fk.SetNull {
+		names[i] = Quote(t.Column(k).Name)
+	}
+	return fk.OnDelete + " (" + strings.Join(names, ", ") + ")"
 }
 
 // Unique is a UNIQUE constraint.

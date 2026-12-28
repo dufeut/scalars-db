@@ -25,6 +25,7 @@ const (
 	DestructiveNotConfirmed Code = "destructive_not_confirmed"
 	BackfillRequired        Code = "backfill_required"
 	DuplicateValues         Code = "duplicate_values"
+	AccessNeedsEmptyTable   Code = "access_needs_empty_table"
 	EnumValueRemoved        Code = "enum_value_removed"
 	UnsupportedServer       Code = "unsupported_server"
 	LockTimeout             Code = "lock_timeout"

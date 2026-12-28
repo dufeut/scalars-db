@@ -38,6 +38,7 @@ const (
 	DestructiveNotConfirmed = errs.DestructiveNotConfirmed
 	BackfillRequired        = errs.BackfillRequired
 	DuplicateValues         = errs.DuplicateValues
+	AccessNeedsEmptyTable   = errs.AccessNeedsEmptyTable
 	EnumValueRemoved        = errs.EnumValueRemoved
 	UnsupportedServer       = errs.UnsupportedServer
 	LockTimeout             = errs.LockTimeout

@@ -141,6 +141,9 @@ func (r *runner) applyUnit(ctx context.Context, u *unit) (RevisionResult, error)
 	}
 
 	if !u.partial {
+		if err := r.mustBeEmpty(ctx, u); err != nil {
+			return RevisionResult{}, err
+		}
 		if err := r.probe(ctx, u); err != nil {
 			return RevisionResult{}, err
 		}

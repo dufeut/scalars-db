@@ -33,7 +33,7 @@ func (tb *tableBuilder) link(place, field string, def any, r models.Resolved, ke
 		if inValue {
 			return errs.New(errs.UnsupportedChange, "%s: a many link inside an embedded model is not supported", place)
 		}
-		return tb.join(field, ref, r.Model)
+		return tb.join(field, ref, r)
 	}
 	od := fieldSetting(def, "on_delete", "no_action")
 	s, _ := od.(string)
@@ -49,26 +49,58 @@ func (tb *tableBuilder) link(place, field string, def any, r models.Resolved, ke
 	}
 	tb.add(c)
 	t := tb.t
-	t.ForeignKeys = append(t.ForeignKeys, &ForeignKey{Name: constraintName(t.Name, c.Name, "fkey"), Column: key, RefTable: ref, OnDelete: onDelete})
-	t.Indexes = append(t.Indexes, &Index{Name: constraintName(t.Name, c.Name, "idx"), Columns: []string{key}})
+	tb.references(t, key, c.Name, ref, r, onDelete)
 	if r.One {
-		t.Uniques = append(t.Uniques, &Unique{Name: constraintName(t.Name, c.Name, "key"), Columns: []string{key}})
+		t.Uniques = append(t.Uniques, &Unique{Name: constraintName(t.Name, c.Name, "key"), Columns: t.inWorkspace(key)})
 	}
 	return nil
+}
+
+// references adds the foreign key from column key of t to the table ref of the
+// model r links to, and its index. Both rows of a link inside a workspace are
+// in the same one: Postgres applies no row rules when it checks a link. A link
+// that access rules refuse, as there may be between two steps, has no foreign
+// key: there may be no key to reference.
+func (tb *tableBuilder) references(t *Table, key, column, ref string, r models.Resolved, onDelete string) {
+	to := models.AccessOf(tb.f, r.Domain, r.Model)
+	fk := &ForeignKey{Name: constraintName(t.Name, column, "fkey"), Columns: []string{key}, RefTable: ref, RefColumns: []string{"id"}, OnDelete: onDelete}
+	if to == models.AccessWorkspace {
+		fk.Columns, fk.RefColumns = t.inWorkspace(key), t.inWorkspace("id")
+		if onDelete == "SET NULL" && len(fk.Columns) > 1 {
+			fk.SetNull = []string{key}
+		}
+	}
+	if t.Access == "" || models.MayLink(t.Access, to) {
+		t.ForeignKeys = append(t.ForeignKeys, fk)
+	}
+	t.Indexes = append(t.Indexes, &Index{Name: constraintName(t.Name, column, "idx"), Columns: fk.Columns})
+}
+
+// person makes the column key a member of the row's workspace.
+func (tb *tableBuilder) person(key, column, onDelete string) {
+	t := tb.t
+	fk := &ForeignKey{Name: constraintName(t.Name, column, "fkey"), Columns: t.inWorkspace(key), RefTable: MembersTable, RefColumns: []string{WorkspaceKey, "user_id"}, OnDelete: onDelete}
+	if onDelete == "SET NULL" {
+		fk.SetNull = []string{key}
+	}
+	t.ForeignKeys = append(t.ForeignKeys, fk)
+	t.Indexes = append(t.Indexes, &Index{Name: constraintName(t.Name, column, "idx"), Columns: fk.Columns})
 }
 
 // join adds the join table of a many link. The target column is
 // <target model>_id, or <field>_id when that would clash with the owner's.
 // On a self link whose field is named after the model (user.user) the two
 // still clash; checkNames refuses the duplicate column.
-func (tb *tableBuilder) join(field, ref, targetModel string) error {
+func (tb *tableBuilder) join(field, ref string, r models.Resolved) error {
+	targetModel := r.Model
 	var schema, name string
 	if tb.schemaMode {
 		schema, name = Ident(tb.domain), Ident(tb.model+"_"+field)
 	} else {
 		name = Ident(tb.domain + "_" + tb.model + "_" + field)
 	}
-	j := &Table{Key: tb.t.Key + "." + field, Schema: schema, Name: name, PrimaryKey: []string{"owner", "target"}}
+	j := &Table{Key: tb.t.Key + "." + field, Schema: schema, Name: name, PrimaryKey: []string{"owner", "target"}, Access: tb.t.Access, Model: tb.t.Key}
+	j.addWorkspace()
 	targetCol := targetModel + "_id"
 	if targetModel == tb.model {
 		targetCol = field + "_id"
@@ -81,12 +113,10 @@ func (tb *tableBuilder) join(field, ref, targetModel string) error {
 	if err != nil {
 		return err
 	}
-	j.Columns = []*Column{owner, target}
-	j.ForeignKeys = []*ForeignKey{
-		{Name: constraintName(name, owner.Name, "fkey"), Column: "owner", RefTable: tb.t.Key, OnDelete: "CASCADE"},
-		{Name: constraintName(name, target.Name, "fkey"), Column: "target", RefTable: ref, OnDelete: "CASCADE"},
-	}
-	j.Indexes = []*Index{{Name: constraintName(name, target.Name, "idx"), Columns: []string{"target"}}}
+	j.Columns = append(j.Columns, owner, target)
+	j.ForeignKeys = append(j.ForeignKeys, &ForeignKey{Name: constraintName(name, owner.Name, "fkey"),
+		Columns: j.inWorkspace("owner"), RefTable: tb.t.Key, RefColumns: j.inWorkspace("id"), OnDelete: "CASCADE"})
+	tb.references(j, "target", target.Name, ref, r, "CASCADE")
 	tb.joins = append(tb.joins, j)
 	return nil
 }
@@ -166,9 +196,11 @@ func (tb *tableBuilder) plain(place string, r models.Resolved, key, name string,
 }
 
 // enum adds an enum column. A copy of an entity's enum field reuses that
-// field's type; anything else gets its own <table>_<column> type.
+// field's type; anything else gets its own <table>_<column> type. With access
+// rules it is text with a check: beside row rules, Postgres uses no index for
+// a filter on an enum type.
 func (tb *tableBuilder) enum(place string, r models.Resolved, key, name string, null bool) error {
-	if sd, sm, sf, ok := tb.entityField(r.Source); ok {
+	if sd, sm, sf, ok := tb.entityField(r.Source); ok && !tb.access {
 		schema, ename := tb.enumName(sd, sm, Ident(sf))
 		tb.add(&Column{Key: key, Name: name, Type: QName(schema, ename), NotNull: !null, Enum: sd + ":" + sm + "#" + sf})
 		return nil
@@ -199,6 +231,15 @@ func (tb *tableBuilder) enum(place string, r models.Resolved, key, name string, 
 		}
 		seen[s] = true
 		values = append(values, s)
+	}
+	if tb.access {
+		quoted := make([]string, len(values))
+		for i, v := range values {
+			quoted[i] = "'" + strings.ReplaceAll(v, "'", "''") + "'"
+		}
+		tb.add(&Column{Key: key, Name: name, Type: "text", NotNull: !null, Values: values,
+			Check: Quote(name) + " = ANY (ARRAY[" + strings.Join(quoted, ", ") + "])"})
+		return nil
 	}
 	schema, ename := tb.enumName(tb.domain, tb.model, name)
 	ekey := tb.t.Key + "#" + key
