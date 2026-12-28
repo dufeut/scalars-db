@@ -93,7 +93,7 @@ does now. A default is never written. New settings, such as `index`, get a name 
     "invoice": {
       "$db": { "unique": ["code", ["year", "number"]] },
       "code": "string",
-      "seller": { "type": "string", "null": true, "$db": { "person": "member" } },
+      "seller": { "type": "string", "nullable": true, "$db": { "person": "member" } },
       "year": "int32",
       "number": "int32"
     }
