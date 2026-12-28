@@ -1,8 +1,6 @@
 # Access rules, unique fields and model settings: design
 
-Date: 2026-12-28. Status: **waiting for the owner's approval.** Nothing is built.
-Changed the same day, as the owner asked: roles that can be configured, and fields
-in several unique combinations. Then all settings moved under `$db`.
+Date: 2026-12-28. Status: **approved by the owner on 2026-12-28.** Nothing is built.
 
 Three repositories change: `scalars` (emails, kinds of models, files with `$db`),
 `scalars-gui` (Studio: the settings) and `scalars-db` (everything in the database).
@@ -43,9 +41,8 @@ company's data to another. So they are generated from one choice per model.
 ## What the author sets
 
 **Every setting lives under `$db`, the only key for settings** (decided by the
-owner): on the project, on a model and on a field. The kind of a
-model is not a setting but what it is, so it has its own key, `$kind` (below).
-`scalars` must read that one, and skips `$db`.
+owner): on the project, on a model and on a field. The kind of a model is not a
+setting but what it is, so it has its own key, `$kind` (below), which `scalars` reads.
 
 `scalars` skips `$db`, and `scalars-db` refuses what it doesn't know in it, as it
 does now. A default is never written. New settings, such as `index`, get a name in
@@ -101,7 +98,7 @@ With the project's `access` at `company`, `check` refuses:
 - a `members` model without a required link to it named `company`, a required
   `user_id` string and required `roles` as above, or with another required field
 - a field whose column would be named `org_id`
-- a model `access` while the project's is `none`, or on a model that is not stored
+- a model `access` while the project's is `none`, or on a model that is not a table
 - a link that would leak or can't be checked: from `shared` to anything but
   `shared`, from `company` to `private` or `companies`
 
@@ -160,7 +157,8 @@ screen in Studio that writes the file.
 
 - All of a model's uniques are in one list, so there is one way to write each. A
   field can be in as many entries as needed: `["code", ["room", "start"], ["room", "code"]]`.
-- Refused: any `unique` on a model that is not stored, a field that doesn't exist, the same field twice in an entry, the same
+- Refused: any `unique` on a model that is not a table, a field that doesn't exist, the same field twice in
+  an entry, the same
   entry twice (whatever the order of its fields), and a list of one field.
 - The order of the fields in an entry is their order in the index.
 - **Renaming a field renames it in the list, in the same step,** in Studio and when
@@ -228,8 +226,8 @@ they belong in `scalars`. `country` has the same with capital letters.
 
 | `$kind` | Id | Table | For |
 | --- | --- | --- | --- |
-| `stored` (default, never written) | yes | yes | customers, invoices |
-| `embedded` | no | no, it is kept inside another model | an address |
+| `table` (default) | yes | yes | customers, invoices |
+| `embedded` | no | none of its own, it is saved inside another model | an address |
 | `virtual` | no | never | what is only checked: a sign-up form, the input of an operation |
 
 ```json
@@ -242,28 +240,31 @@ they belong in `scalars`. `country` has the same with capital letters.
 }
 ```
 
-| A field in a model that is | can hold an embedded one | can hold a virtual one | can link to a stored one |
+| A field in a model that is | can hold an embedded one | can hold a virtual one | can link to a table |
 | --- | --- | --- | --- |
-| stored | yes | **no** | yes |
+| a table | yes | **no** | yes |
 | embedded | yes | **no** | yes |
 | virtual | yes | yes | yes, only the form of the id is checked |
 
+- **Writing `"$kind": "table"` is optional** and means the same as leaving it out
+  (decided by the owner). Studio leaves it out, also when it opens a file that has it,
+  so that the same models always give the same checksum.
 - **Nothing can link to an embedded or virtual model:** they have no id.
 - `validate` and `patch` treat a virtual model like an embedded one. A form marked
   `$value` works today, without a table. New is that nobody can store it by accident,
   such as a password as it was typed.
-- Copying one field of a virtual model into a stored one (`"sign_up.password"`) is
+- Copying one field of a virtual model into another kind (`"sign_up.password"`) is
   refused too, or the rule could be walked around.
 - A virtual model takes no `$db`, and makes no SQL. A version that changes only
   virtual models is recorded as applied, with nothing to run.
-- Changing a kind: `stored` to another drops the table, so it needs
+- Changing a kind: `table` to another drops the table, so it needs
   `--confirm-destroy`. Between the other two there is nothing in the database to change.
 
 Old files: `$value` is refused with a message that names `$kind`. There is no
 conversion, since nobody uses this yet: saved projects, bundles and databases that
 have an embedded model start again. Others keep working.
 
-Errors: `not_value` becomes `not_embedded`, `not_entity` becomes `not_stored`, and
+Errors: `not_value` becomes `not_embedded`, `not_entity` becomes `not_table`, and
 `virtual_stored` is new. An unknown kind is refused.
 
 ## What is generated
@@ -475,7 +476,7 @@ Then one real, small app, to see whether this is faster than `backend-template`.
 - every setting under `$db`, on models too
 - emails always in lowercase
 - roles that can be configured later
-- `$kind`, with `virtual` for models that are only checked
+- `$kind`: `table` (writing it is optional), `embedded`, and `virtual` for models that are only checked
 - for the owner's own apps
 
 ## Calls made here, not by the owner
@@ -486,8 +487,7 @@ Then one real, small app, to see whether this is faster than `backend-template`.
 4. Studio doesn't fix capital letters in emails that are stored already.
 5. `access` can't change on a table with rows in the first version.
 6. A virtual model can't be stored in any way, also not by copying one field.
-7. The name `stored` for ordinary models.
-8. The names: `org_id`, `X-Org-Id`, `scalars_api`, `attack`.
+7. The names: `org_id`, `X-Org-Id`, `scalars_api`, `attack`.
 
 ## Left to the builder
 
