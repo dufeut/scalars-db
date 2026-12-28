@@ -260,9 +260,8 @@ they belong in `scalars`. `country` has the same with capital letters.
 - Changing a kind: `table` to another drops the table, so it needs
   `--confirm-destroy`. Between the other two there is nothing in the database to change.
 
-Old files: `$value` is refused with a message that names `$kind`. There is no
-conversion, since nobody uses this yet: saved projects, bundles and databases that
-have an embedded model start again. Others keep working.
+No backward compatibility (decided by the owner): nobody uses this yet. `$value` is
+refused like any unknown name, without help or conversion.
 
 Errors: `not_value` becomes `not_embedded`, `not_entity` becomes `not_table`, and
 `virtual_stored` is new. An unknown kind is refused.
@@ -364,9 +363,6 @@ stay refused, so a typing mistake is noticed.
   two accounts for one address.
 - Only `A` to `Z` are refused. Other capitals, as in `É@example.com`, become small
   in `normalize`; Postgres can't be asked the same on every server.
-- Rows there already stay, but a capital letter then fails when that email is
-  written again, or the table is rewritten. The changelog gives the query that
-  finds them. Changing them is up to the app, since two may become the same.
 
 ## Studio
 
@@ -484,10 +480,9 @@ Then one real, small app, to see whether this is faster than `backend-template`.
 1. Only the role `owner` is built in. Everything else about roles is in the author's file.
 2. One gives only rights one has.
 3. The list of companies and their members are models of the author's, marked as such.
-4. Studio doesn't fix capital letters in emails that are stored already.
-5. `access` can't change on a table with rows in the first version.
-6. A virtual model can't be stored in any way, also not by copying one field.
-7. The names: `org_id`, `X-Org-Id`, `scalars_api`, `attack`.
+4. `access` can't change on a table with rows in the first version.
+5. A virtual model can't be stored in any way, also not by copying one field.
+6. The names: `org_id`, `X-Org-Id`, `scalars_api`, `attack`.
 
 ## Left to the builder
 
