@@ -8,6 +8,10 @@ What changed is listed under "Revision". Nothing of access is built.
 Three repositories change: `scalars` (emails, kinds of models, files with `$db`),
 `scalars-gui` (Studio: the settings) and `scalars-db` (everything in the database).
 
+**Two parts below will change if the owner agrees to
+`docs/research/2026-12-28-access-contract.md`:** workspaces instead of companies, and a
+contract for any gateway instead of "The gateway in front".
+
 ## Why
 
 The owner wants to turn models into complete APIs with the least effort, for
