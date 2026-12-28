@@ -2,10 +2,10 @@
 
 Date: 2026-12-28. Status: **waiting for the owner's approval.** Nothing is built.
 Changed the same day, as the owner asked: roles that can be configured, and fields
-in several unique groups.
+in several unique combinations. Then all settings moved under `$db`.
 
-Three repositories change: `scalars` (emails), `scalars-gui` (Studio: the
-settings) and `scalars-db` (everything in the database).
+Three repositories change: `scalars` (emails, and files with `$db`), `scalars-gui`
+(Studio: the settings) and `scalars-db` (everything in the database).
 
 ## Why
 
@@ -42,14 +42,19 @@ company's data to another. So they are generated from one choice per model.
 
 ## What the author sets
 
-All are `$db` settings, so `scalars` knows nothing of them. As now, values are
-strings from the catalogue, and a default is never written.
+**Every setting lives under `$db`, the only key for settings** (decided by the
+owner): on the project, on a model and on a field. `$value` stays where it is. It
+says what a model is, and moving it would change files and checksums that exist.
+
+`scalars` skips `$db`, and `scalars-db` refuses what it doesn't know in it, as it
+does now. A default is never written. New settings, such as `index`, get a name in
+`$db` and no key of their own.
 
 | Level | Key | Values, default first |
 | --- | --- | --- |
 | project | `access` | `none`, `company` |
 | **model (new level)** | `access` | `company`, `shared`, `private`, `companies`, `members` |
-| field | `unique` | not set, `true`, group names, or both: `true,number_in_year` |
+| **model (new level)** | `unique` | a list; each entry is a field, or a list of fields that are unique together |
 
 ```json
 {
@@ -63,12 +68,14 @@ strings from the catalogue, and a default is never written.
       "roles": { "type": "array", "items": "string", "$db": { "store": "array" } }
     }
   },
-  "ref": { "country": { "$db": { "access": "shared" }, "code": { "type": "country", "$db": { "unique": "true" } } } },
+  "ref": { "country": { "$db": { "access": "shared", "unique": ["code"] }, "code": "country" } },
   "sales": {
-    "customer": { "email": { "type": "email", "$db": { "unique": "true" } } },
+    "customer": { "$db": { "unique": ["email"] }, "email": "email" },
     "invoice": {
-      "year": { "type": "int32", "$db": { "unique": "number_in_year" } },
-      "number": { "type": "int32", "$db": { "unique": "number_in_year" } }
+      "$db": { "unique": ["code", ["year", "number"]] },
+      "code": "string",
+      "year": "int32",
+      "number": "int32"
     }
   }
 }
@@ -150,13 +157,14 @@ screen in Studio that writes the file.
 
 ### Unique
 
-- `true`: alone. A group name (`^[a-z][a-z0-9_]*$`, not `true`): together with
-  the other fields of the model that have the same name.
-- **A field can be in several groups**, separated by commas, in the order of the
-  alphabet. In a booking, `room` can be in `room_at_time` with `start`, and in
-  `room_and_code` with `code`.
-- A group of one is refused. Taking a field out of a group, or removing the field,
-  makes the group stricter, so that is checked for duplicates like a new one.
+- All of a model's uniques are in one list, so there is one way to write each. A
+  field can be in as many entries as needed: `["code", ["room", "start"], ["room", "code"]]`.
+- Refused: a field that doesn't exist, the same field twice in an entry, the same
+  entry twice (whatever the order of its fields), and a list of one field.
+- The order of the fields in an entry is their order in the index.
+- **Renaming a field renames it in the list, in the same step,** in Studio and when
+  `scalars-db` replays the steps. Removing a field that is in the list is refused by
+  Studio until the entry is changed, since fewer fields make it stricter.
 - Per company on `company` models, over the whole table elsewhere.
 - Rows with an empty value never clash, as is usual in Postgres.
 - For plain types, enums and single links. Refused on lists, embedded values,
@@ -189,13 +197,15 @@ screen in Studio that writes the file.
    migration is an ordinary one until the script has run, and `drift` reports
    every rule as a change by hand.
 
-**Several fields unique together**
+**Where the settings are written**
 
-1. **Group names on each field (chosen).** Fits settings that are strings, and
-   renaming a field needs nothing.
-2. A list of fields on the model. Reads better in the file, but needs lists in
-   `$db`, and every rename or removal of a field must rewrite them. Studio shows it
-   as a list on the model anyway.
+1. **All under `$db`, uniques as a list on the model (chosen by the owner).** One key
+   to know, and one place per model. Renames have to change the list.
+2. `unique` on fields, and group names for fields together. Renames change nothing,
+   but one has to read every field to see what is unique together.
+3. Facts about the data, such as `unique`, in the format of `scalars` under a key of
+   their own, and storage in `$db`. Other tools could read them without `$db`, but
+   there would be two keys for settings, and `scalars` can check neither.
 
 **Roles**
 
@@ -208,9 +218,8 @@ screen in Studio that writes the file.
 4. Roles in Zitadel's tokens. A change arrives when the token ends, and there they
    don't differ by company.
 
-**"Unique" in `scalars` itself:** no. It checks one record at a time, and this is
-about all of them. **Emails in lowercase:** yes, there. It is about one value, and
-`country` has the same with capital letters.
+**Emails in lowercase** are not a setting but a rule of the type, about one value, so
+they belong in `scalars`. `country` has the same with capital letters.
 
 ## What is generated
 
@@ -288,9 +297,17 @@ A page in `docs/` with the settings from the trial (version 18):
 `apply` ends with `NOTIFY pgrst, 'reload schema'` when the project has access
 rules.
 
-## Emails
+## `scalars`
 
-In `scalars`, a breaking change and so a new minor version:
+One new minor version, since the first part breaks what worked.
+
+**Files with `$db` load.** Today they are refused (`bad_name` on the project and on a
+model, `unknown_setting` on a field), so Studio takes `$db` out first. From now on
+`$db` is skipped at these three places, in every language, whatever is in it. It is
+not reported by `fields()` and changes nothing in `validate`. Other names with `$`
+stay refused, so a typing mistake is noticed.
+
+**Emails are lowercase:**
 
 - `normalize` becomes `trim`, `lowercase`.
 - the pattern refuses `A` to `Z`, in every language and in Postgres, as `country`
@@ -305,11 +322,13 @@ In `scalars`, a breaking change and so a new minor version:
 ## Studio
 
 - `set_db` gets the level `model`. The checksums of existing versions don't change.
-- `$db` is taken out of models before `scalars` sees them (already the case).
+- `$db` values can be lists, not only text: in the steps, the bundle's schema and
+  Studio's catalogue. Only `unique` uses it.
+- `$db` no longer has to be taken out before `scalars` sees a file.
 - Project settings: "Companies". Turning it on offers to add the two models.
 - On a model: who may reach it, as three choices with a sentence each.
-- On a field: "Unique". On a model: "Unique together", a list of combinations, each
-  with its fields. Studio gives the fields the group names.
+- On a field: a "Unique" switch. On a model: "Unique together", a list of
+  combinations. Both edit the list of the model.
 - Which links are refused shows at once, as other problems do.
 - As always, no SQL in that repository.
 
@@ -339,7 +358,8 @@ one tries everything on the other's.
 
 It runs at an empty test database that is at the bundle's version, and refuses one
 with rows. It makes rows from the examples that `scalars` has for each type, acts
-as each role in the file, tries what it may and may not do, and compares every row of the other company before and after. It
+as each role in the file, tries what it may and may not do, and compares every row
+of the other company before and after. It
 exits 1 if one thing gets through. Every app runs it in its CI. It also fails for
 what the models don't know: a table or view that the signed-in role may read, or a
 function it may run that has the owner's rights.
@@ -391,22 +411,30 @@ Not tried: a real Zitadel, `many` links, tables that have rows already, Postgres
 
 Each part works alone, and gets its own plan and approval.
 
-1. **Emails in lowercase:** `scalars`, then its new version in the other two. Small.
+1. **`scalars`:** emails in lowercase, files with `$db` load. Then its new version in
+   the other two. Small.
 2. **Unique:** the setting, the check for duplicates, Studio. Useful without the rest.
 3. **Access:** model settings, roles, everything under "What is generated", Studio.
 4. **The attack test and the PostgREST page.** No app goes live before this.
 
 Then one real, small app, to see whether this is faster than `backend-template`.
 
+## Decided by the owner
+
+- `unique` for one field and for several together
+- every setting under `$db`, on models too
+- emails always in lowercase
+- roles that can be configured later
+- for the owner's own apps
+
 ## Calls made here, not by the owner
 
-1. Group names on fields for "unique together", instead of a list on the model.
-2. Only `owner` is built in. Everything else about roles is in the author's file.
-3. The company's list and its members are models of the author's, marked as such.
+1. Only the role `owner` is built in. Everything else about roles is in the author's file.
+2. One gives only rights one has.
+3. The list of companies and their members are models of the author's, marked as such.
 4. Studio doesn't fix capital letters in emails that are stored already.
-5. One gives only rights one has.
-6. `access` can't change on a table with rows in the first version.
-7. The names: `org_id`, `X-Org-Id`, `scalars_api`, `attack`.
+5. `access` can't change on a table with rows in the first version.
+6. The names: `org_id`, `X-Org-Id`, `scalars_api`, `attack`.
 
 ## Left to the builder
 
