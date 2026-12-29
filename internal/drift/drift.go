@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dufeut/scalars-db/internal/models"
 	"github.com/dufeut/scalars-db/internal/physical"
 	"github.com/dufeut/scalars-db/internal/sqlplan"
 	"github.com/jackc/pgx/v5"
@@ -133,6 +134,24 @@ func Compare(ctx context.Context, tx pgx.Tx, want *physical.Schema, user string)
 	return out, nil
 }
 
+// recordOf is the table whose rows those of the join table t belong to, or nil
+// when the database lacks it or a column that the rules of t name: that is
+// reported of the table itself, and the rules of t can't be right either.
+func recordOf(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physical.Table) (*physical.Table, error) {
+	record := s.Table(t.Model)
+	if t.Key == t.Model || record == nil || t.Access != models.AccessWorkspace {
+		return nil, nil
+	}
+	names := []string{record.Column("id").Name, record.Column(physical.WorkspaceKey).Name, record.Column(physical.AuthorKey).Name}
+	var n int
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM pg_catalog.pg_attribute WHERE attrelid = pg_catalog.to_regclass($1) AND attname = ANY ($2) AND NOT attisdropped`,
+		physical.QName(record.Schema, record.Name), names).Scan(&n)
+	if err != nil || n < len(names) {
+		return nil, err
+	}
+	return record, nil
+}
+
 func compareTable(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physical.Table, noEnum map[string]bool, user string) ([]Difference, error) {
 	name := physical.QName(t.Schema, t.Name)
 	have, err := items(ctx, tx, schemaName(t.Schema), t.Name)
@@ -167,11 +186,15 @@ func compareTable(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physica
 			return i.kind == Column && i.name == col.Name || i.kind == Right && strings.HasSuffix(i.name, " ("+col.Name+")")
 		})
 	}
+	record, err := recordOf(ctx, tx, s, t)
+	if err != nil {
+		return nil, err
+	}
 	sql := sqlplan.TempTable(&c)
 	if t.Access != "" {
 		temp := c
 		temp.Schema = "pg_temp"
-		sql += ";\nALTER TABLE " + physical.QName(temp.Schema, temp.Name) + " ENABLE ROW LEVEL SECURITY;\n" + strings.Join(sqlplan.Rules(&temp, user), ";\n")
+		sql += ";\nALTER TABLE " + physical.QName(temp.Schema, temp.Name) + " ENABLE ROW LEVEL SECURITY;\n" + strings.Join(sqlplan.Rules(&temp, record, user), ";\n")
 	}
 	if _, err := tx.Exec(ctx, "SAVEPOINT scalars_db_drift;\n"+sql); err != nil {
 		return nil, err

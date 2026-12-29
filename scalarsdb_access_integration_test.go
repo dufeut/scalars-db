@@ -409,7 +409,7 @@ func TestOldNamesStartClosed(t *testing.T) {
 			raw := bundletest.Make("p",
 				[2]string{"[" + fmt.Sprintf(on, "to") + "," + fmt.Sprintf(domain, "add", "a", `{"m":{"n":"string"}}`) + "]", "[" + fmt.Sprintf(domain, "remove", "a", `{"m":{"n":"string"}}`) + "," + fmt.Sprintf(on, "from") + "]"},
 				[2]string{"[" + fmt.Sprintf(domain, "add", "hr", wage) + "]", "[" + fmt.Sprintf(domain, "remove", "hr", wage) + "]"})
-			for _, roles := range []string{`{"r":{"*":"full","hr:*":"none"}}`, `{"r":{"*":"full","hr:wage":["add"]}}`} {
+			for _, roles := range []string{`{"r":{"*":"full","hr:*":"none"}}`, `{"r":{"*":"full","hr:wage":{"add":"all"}}}`} {
 				pool, job, ann := start(t, raw, roles, "2")
 				closed(t, pool, ann)
 				mustRun(t, pool, scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: raw, To: intp(1), ConfirmDestroy: true})

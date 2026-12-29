@@ -55,7 +55,7 @@ func TestBreaksAreNoticed(t *testing.T) {
 		{"reading what is private", `GRANT SELECT ON ops_secret TO ` + at.User + `; CREATE POLICY p ON ops_secret USING (true)`, `"public"."ops_secret"`, "read", ""},
 		{"changing what is shared", `GRANT UPDATE ON ref_country TO ` + at.User + `; CREATE POLICY p ON ref_country USING (true)`, `"public"."ref_country"`, "change", ""},
 		{"writing org_id of members", `GRANT INSERT (org_id) ON scalars_access.members TO ` + at.User, members, "give", "writing org_id"},
-		{"can() ignores the action", rewrite("scalars_api.can", "scalars_api.allows(mine, model, action)", "scalars_api.allows(mine, model, 'read')"), customer, "", "works"},
+		{"can() ignores the action", rewrite("scalars_api.can", "scalars_api.allows(mine, model, action, false)", "scalars_api.allows(mine, model, 'read', false)"), customer, "", "works"},
 		{"can() ignores the workspace", rewrite("scalars_api.can", "m.workspace_id = here AND ", ""), customer, "", ""},
 		{"can() takes the widest pattern", rewrite("scalars_api.actions_of", "r.model = '*' LIMIT", "r.model = '*' DESC LIMIT") + ";" + rewrite("scalars_api.actions_of", "r.model <> actions_of.model, ", ""), ticket, "", ""},
 		{"workspace() doesn't look for a member", rewrite("scalars_api.workspace", "IF NOT EXISTS", "IF false AND NOT EXISTS") + ";" + rewrite("scalars_api.can", "m.workspace_id = here AND ", ""), customer, "read", "asking for a workspace of another org: works"},

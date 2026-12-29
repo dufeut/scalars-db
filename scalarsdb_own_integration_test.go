@@ -1,0 +1,296 @@
+//go:build integration
+
+package scalarsdb_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	scalarsdb "github.com/dufeut/scalars-db"
+	at "github.com/dufeut/scalars-db/internal/accesstest"
+	"github.com/dufeut/scalars-db/internal/bundletest"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	ownProject = `{"kind":"set_db","target":{"level":"project"},"key":"access","%[1]s":"workspace"},{"kind":"set_db","target":{"level":"project"},"key":"id_default","%[1]s":"uuidv7"}`
+	ownDomain  = `{"kind":"%s_domain","name":"d","contents":{"note":{"title":"string",
+		"code":{"type":"string","nullable":true,"$db":{"set":"once"}},
+		"state":{"type":"string","nullable":true,"$db":{"set":"later"}},
+		"done":{"type":"string","nullable":true,"$db":{"set":"never"}},
+		"boss":{"type":"string","nullable":true,"$db":{"person":"member","set":"once"}},
+		"tags":{"type":"link","to":"tag","many":true}},"tag":{"name":"string"}}}`
+	ownRoles = `{"all":{"*":"full","$members":"full"},
+		"agent":{"d:note":{"read":"all","add":"all","change":"own","delete":"own"},"d:tag":"read"},
+		"asker":{"d:note":{"read":"own","add":"all"}},
+		"fixer":{"d:note":{"read":"own","change":"own"}},
+		"reader":{"*":"read"},
+		"lead":{"d:*":{"read":"all","add":"all","change":"own","delete":"own"},"$members":"full"}}`
+)
+
+func ownBundle(more ...[2]string) []byte {
+	first := [2]string{
+		"[" + fmt.Sprintf(ownProject, "to") + "," + fmt.Sprintf(ownDomain, "add") + "]",
+		"[" + fmt.Sprintf(ownDomain, "remove") + "," + fmt.Sprintf(ownProject, "from") + "]"}
+	return bundletest.Make("own", append([][2]string{first}, more...)...)
+}
+
+func ownJob(raw []byte, to *int) scalarsdb.Job {
+	j := apply(raw, to)
+	j.UserRole, j.Issuer, j.Audience, j.ConfirmDestroy = at.User, at.Iss, at.Aud, true
+	return j
+}
+
+// ownDB is version 1 with a workspace, and in it people named like their
+// roles; "a+b" has both.
+func ownDB(t *testing.T, env string, raw []byte, people ...string) (*pgxpool.Pool, string) {
+	t.Helper()
+	pool, _ := at.New(t, env)
+	mustRun(t, pool, ownJob(raw, intp(1)))
+	if _, err := scalarsdb.ApplyRoles(t.Context(), rolesOf(ownRoles), false, pool); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := at.By("boss", "").One(pool, `SELECT workspace_id FROM scalars_access.create_org('A')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range people {
+		exec(t, pool, `INSERT INTO scalars_access.org_members SELECT id, $1, 'member' FROM scalars_access.orgs`, p)
+		exec(t, pool, `INSERT INTO scalars_access.members (workspace_id, user_id, roles) VALUES ($1, $2, $3)`, ws, p, strings.Split(p, "+"))
+	}
+	return pool, ws
+}
+
+const refusedRight = "42501"
+
+var errUndo = errors.New("undo")
+
+func one(t *testing.T, pool *pgxpool.Pool, sql string) (s string) {
+	t.Helper()
+	if err := pool.QueryRow(context.Background(), sql).Scan(&s); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	return s
+}
+
+func TestOwnRows(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		pool, ws := ownDB(t, env, ownBundle(), "all", "agent", "asker", "asker+agent", "fixer", "fixer+reader", "reader")
+		as := func(who string) at.Request { return at.By(who, ws) }
+		n := func(who, sql, code string, want int64) {
+			t.Helper()
+			r := as(who)
+			err := r.Do(t.Context(), pool, func(tx pgx.Tx) error {
+				tag, err := tx.Exec(t.Context(), sql)
+				if err == nil && tag.RowsAffected() != want {
+					t.Errorf("%s: %s: %d rows, want %d", who, sql, tag.RowsAffected(), want)
+				}
+				if err == nil {
+					return errUndo
+				}
+				return err
+			})
+			if err == errUndo {
+				err = nil
+			}
+			if got := at.Code(err); got != code {
+				t.Errorf("%s: %s: %q, want %q (%v)", who, sql, got, code, err)
+			}
+		}
+		for _, who := range []string{"agent", "asker", "asker+agent", "fixer", "all"} {
+			add := as(who)
+			if who == "fixer" { // may not add
+				exec(t, pool, `INSERT INTO d_note (workspace_id, id, title, created_by) VALUES ($1, scalars_api.new_id(), 'fixer', 'fixer')`, ws)
+				continue
+			}
+			if got, err := add.One(pool, `INSERT INTO d_note (title) VALUES ($1) RETURNING created_by`, who); err != nil || got != who {
+				t.Errorf("%s adds and reads back: %q, %v", who, got, err)
+			}
+		}
+		exec(t, pool, `INSERT INTO d_note (workspace_id, id, title) VALUES ($1, scalars_api.new_id(), 'program')`, ws)
+		if got := count(t, pool, `SELECT count(*) FROM d_note WHERE created_by IS NULL`); got != 1 {
+			t.Errorf("rows of a program: %d", got)
+		}
+
+		const total = 6
+		for who, w := range map[string][3]int64{ // sees, changes, deletes; -1 for not at all
+			"boss": {total, total, total}, "all": {total, total, total}, "reader": {total, -1, -1},
+			"agent": {total, 1, 1}, "asker": {1, -1, -1}, "asker+agent": {total, 1, 1},
+			"fixer": {1, 1, -1}, "fixer+reader": {total, 0, -1},
+		} {
+			for i, sql := range []string{`SELECT FROM d_note`, `UPDATE d_note SET title = 'x'`, `DELETE FROM d_note`} {
+				if w[i] < 0 {
+					n(who, sql, "PT403 not_allowed", 0)
+				} else {
+					n(who, sql, "", w[i])
+				}
+			}
+		}
+		n("agent", `INSERT INTO d_note (title, created_by) VALUES ('x', 'all')`, refusedRight, 0)
+		n("boss", `UPDATE d_note SET created_by = 'boss'`, refusedRight, 0)
+
+		t.Run("set", func(t *testing.T) {
+			for _, who := range []string{"boss", "all"} {
+				n(who, `INSERT INTO d_note (title, code) VALUES ('x', 'c')`, "", 1)
+				n(who, `UPDATE d_note SET code = 'c'`, refusedRight, 0)
+				n(who, `INSERT INTO d_note (title, state) VALUES ('x', 's')`, refusedRight, 0)
+				n(who, `UPDATE d_note SET state = 's'`, "", total)
+				n(who, `INSERT INTO d_note (title, done) VALUES ('x', 'd')`, refusedRight, 0)
+				n(who, `UPDATE d_note SET done = 'd'`, refusedRight, 0)
+			}
+			// A person who goes empties a field that people can't change.
+			exec(t, pool, `UPDATE d_note SET boss = 'reader' WHERE title = 'all'`)
+			exec(t, pool, `DELETE FROM scalars_access.members WHERE user_id = 'reader'`)
+			if got := count(t, pool, `SELECT count(*) FROM d_note WHERE boss IS NULL`); got != total {
+				t.Errorf("%d without a boss", got)
+			}
+		})
+
+		t.Run("links follow the record", func(t *testing.T) {
+			if _, err := as("all").Exec(pool, `INSERT INTO d_tag (name) VALUES ('a'), ('b')`); err != nil {
+				t.Fatal(err)
+			}
+			exec(t, pool, `INSERT INTO d_note_tags (workspace_id, note_id, tag_id) SELECT n.workspace_id, n.id, t.id FROM d_note n, d_tag t WHERE t.name = 'a'`)
+			link := func(whose string) string {
+				return `INSERT INTO d_note_tags (note_id, tag_id) SELECT '` + one(t, pool, `SELECT id::text FROM d_note WHERE title = '`+whose+`'`) + `'::uuid, '` + one(t, pool, `SELECT id::text FROM d_tag WHERE name = 'b'`) + `'::uuid`
+			}
+			n("agent", `SELECT FROM d_note_tags`, "", total)
+			n("asker", `SELECT FROM d_note_tags`, "", 1)
+			n("agent", `DELETE FROM d_note_tags`, "", 1)
+			n("agent", link("agent"), "", 1)
+			n("agent", link("all"), refusedRight, 0)
+			n("all", link("agent"), "", 1)
+			n("asker", link("asker"), "PT403 not_allowed", 0)
+			n("fixer", link("fixer"), "", 1)
+			n("fixer", link("agent"), refusedRight, 0)
+			n("fixer", link("program"), refusedRight, 0)
+		})
+	})
+}
+
+func TestOwnAndGivingRoles(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		pool, ws := ownDB(t, env, ownBundle(), "all", "lead", "agent", "asker")
+		exec(t, pool, `INSERT INTO scalars_access.org_members SELECT id, 'new', 'member' FROM scalars_access.orgs`)
+		give := func(role, code string) {
+			t.Helper()
+			_, err := at.By("lead", ws).Exec(pool, `INSERT INTO scalars_access.members (workspace_id, user_id, roles) VALUES ($1, 'new', $2)`, ws, []string{role})
+			if at.Code(err) != code {
+				t.Errorf("give %s: %v, want %q", role, err, code)
+			}
+			exec(t, pool, `DELETE FROM scalars_access.members WHERE user_id = 'new'`)
+		}
+		give("agent", "")
+		give("asker", "")
+		give("lead", "")
+		give("all", "PT403 not_allowed")
+		if _, err := at.By("lead", ws).Exec(pool, `DELETE FROM scalars_access.members WHERE user_id = 'all'`); at.Code(err) != "PT403 not_allowed" {
+			t.Errorf("touching somebody with more: %v", err)
+		}
+		if _, err := at.By("lead", ws).Exec(pool, `DELETE FROM scalars_access.members WHERE user_id = 'agent'`); err != nil {
+			t.Errorf("touching somebody with less: %v", err)
+		}
+	})
+}
+
+// The rights follow what set says, and the rows stay.
+func TestSetChanges(t *testing.T) {
+	set := func(field, from, to string) string {
+		s := `{"kind":"set_db","target":{"level":"field","domain":"d","model":"note","field":"` + field + `"},"key":"set"`
+		if from != "" {
+			s += `,"from":"` + from + `"`
+		}
+		if to != "" {
+			s += `,"to":"` + to + `"`
+		}
+		return s + "}"
+	}
+	raw := ownBundle([2]string{"[" + set("title", "", "once") + "," + set("code", "once", "") + "," + set("state", "later", "never") + "]",
+		"[" + set("state", "never", "later") + "," + set("code", "", "once") + "," + set("title", "once", "") + "]"})
+	onBoth(t, func(t *testing.T, env string) {
+		pool, ws := ownDB(t, env, raw)
+		if _, err := at.By("boss", ws).Exec(pool, `INSERT INTO d_note (title) VALUES ('x')`); err != nil {
+			t.Fatal(err)
+		}
+		look := func(when, title, code, state string) {
+			t.Helper()
+			for f, want := range map[string]string{"title": title, "code": code, "state": state} {
+				if _, err := at.By("boss", ws).Exec(pool, `UPDATE d_note SET `+f+` = 'y'`); at.Code(err) != want {
+					t.Errorf("%s: %s: %v, want %q", when, f, err, want)
+				}
+			}
+			if count(t, pool, `SELECT count(*) FROM d_note`) != 1 {
+				t.Errorf("%s: the row went", when)
+			}
+			noDrift(t, pool, raw)
+		}
+		look("before", "", refusedRight, "")
+		mustRun(t, pool, ownJob(raw, nil))
+		look("after", refusedRight, "", refusedRight)
+		back := ownJob(raw, intp(1))
+		back.Action = scalarsdb.Rollback
+		mustRun(t, pool, back)
+		look("back", "", refusedRight, "")
+	})
+}
+
+// Rules of a join table name the record's table, which must not hold up what
+// happens to it.
+func TestRecordOfAJoinTableGoes(t *testing.T) {
+	const tag = `{"name":"string"}`
+	const tags = `"domain":"d","model":"note","name":"tags","definition":{"type":"link","to":"tag","many":true},"index":5`
+	const shared = `"target":{"level":"model","domain":"d","model":"note"},"key":"access"`
+	note := ownDomain[strings.Index(ownDomain, `"note":`)+7 : strings.LastIndex(ownDomain, `,"tag":`)]
+	for name, v := range map[string][2]string{
+		"the many link":     {`[{"kind":"remove_field",` + tags + `}]`, `[{"kind":"add_field",` + tags + `}]`},
+		"the model":         {`[{"kind":"remove_model","domain":"d","name":"note","definition":` + note + `,"index":0}]`, `[{"kind":"add_model","domain":"d","name":"note","definition":` + note + `,"index":0}]`},
+		"the model's name":  {`[{"kind":"rename_model","domain":"d","from":"note","to":"memo","rewrites":[]}]`, `[{"kind":"rename_model","domain":"d","from":"memo","to":"note","rewrites":[],"reversed":true}]`},
+		"access altogether": {`[{"kind":"remove_model","domain":"d","name":"note","definition":` + note + `,"index":0},{"kind":"add_model","domain":"d","name":"note","definition":{"title":"string","tags":{"type":"link","to":"tag","many":true}},"index":0},{"kind":"set_db",` + `"target":{"level":"model","domain":"d","model":"tag"},"key":"access","to":"shared"},{"kind":"set_db",` + shared + `,"to":"shared"}]`, ``},
+	} {
+		if v[1] == "" {
+			v[1] = `[{"kind":"set_db",` + shared + `,"from":"shared"},{"kind":"set_db","target":{"level":"model","domain":"d","model":"tag"},"key":"access","from":"shared"},{"kind":"remove_model","domain":"d","name":"note","definition":{"title":"string","tags":{"type":"link","to":"tag","many":true}},"index":0},{"kind":"add_model","domain":"d","name":"note","definition":` + note + `,"index":0}]`
+		}
+		t.Run(name, func(t *testing.T) {
+			raw := ownBundle(v)
+			onBoth(t, func(t *testing.T, env string) {
+				pool, _ := ownDB(t, env, raw)
+				before := shape(t, pool)
+				mustRun(t, pool, ownJob(raw, nil))
+				noDrift(t, pool, raw)
+				back := ownJob(raw, intp(1))
+				back.Action = scalarsdb.Rollback
+				mustRun(t, pool, back)
+				noDrift(t, pool, raw)
+				if after := shape(t, pool); after != before {
+					t.Errorf("not the same after going back:\n%s\n%s", before, after)
+				}
+			})
+		})
+	}
+}
+
+func TestAnEarlierBuildsDatabase(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		pool, _ := at.New(t, env)
+		mustRun(t, pool, deskJob(intp(1)))
+		exec(t, pool, `ALTER TABLE scalars_api.rights DROP COLUMN own CASCADE; UPDATE scalars_api.settings SET version = 2`)
+		before := shape(t, pool)
+		refused := func(what string, err error) {
+			t.Helper()
+			if codeOf(err) != scalarsdb.APINotPrepared || !strings.Contains(err.Error(), "earlier build") {
+				t.Errorf("%s: %v", what, err)
+			}
+		}
+		_, err := run(t, pool, deskJob(nil))
+		refused("apply", err)
+		_, err = scalarsdb.ApplyRoles(context.Background(), rolesOf(`{}`), false, pool)
+		refused("roles", err)
+		if shape(t, pool) != before {
+			t.Error("something changed")
+		}
+	})
+}

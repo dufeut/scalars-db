@@ -14,12 +14,14 @@ var RuleNames = []string{"scalars_wall", "scalars_read", "scalars_add", "scalars
 
 // Rules is the SQL that gives a table, which has none and has row rules
 // switched on, its rules and the signed-in role its rights. Nobody else has
-// any afterwards.
+// any afterwards. record is the table whose rows t's belong to, when t is a
+// join table: links are for whoever the record is for. Without it nobody has
+// links of their own.
 //
 // The wall is restrictive: other rules can't open it. What is in brackets
 // runs once for a statement, not for each row. No rule names an author's
 // field, so none keeps a field from being changed or dropped.
-func Rules(t *physical.Table, role string) []string {
+func Rules(t, record *physical.Table, role string) []string {
 	name, user := tq(t), physical.Quote(role)
 	out := []string{fmt.Sprintf("REVOKE ALL ON %s FROM PUBLIC, %s", name, user)}
 	add := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
@@ -30,30 +32,52 @@ func Rules(t *physical.Table, role string) []string {
 	case models.AccessWorkspace:
 		ws := physical.Quote(t.Column(physical.WorkspaceKey).Name)
 		add("CREATE POLICY scalars_wall ON %s AS RESTRICTIVE TO PUBLIC USING (%s = (SELECT scalars_api.workspace()))", name, ws)
-		rule := func(rule, command, clause, action string) {
-			add("CREATE POLICY %s ON %s FOR %s TO %s %s (%s = (SELECT scalars_api.can(%s, '%s')))", rule, name, command, user, clause, ws, lit(t.Model), action)
+		join, mine := t.Key != t.Model, "false"
+		switch {
+		case !join:
+			mine = physical.Quote(t.Column(physical.AuthorKey).Name) + " = (SELECT scalars_api.sub())"
+		case record != nil:
+			col := func(key string) string { return "p." + physical.Quote(record.Column(key).Name) }
+			mine = fmt.Sprintf("EXISTS (SELECT FROM %s p WHERE %s = %s.%s AND %s = %[3]s.%[6]s AND %[7]s = (SELECT scalars_api.sub()))", tq(record),
+				col(physical.WorkspaceKey), physical.Quote(t.Name), ws, col("id"), physical.Quote(t.Column("owner").Name), col(physical.AuthorKey))
 		}
-		var fields []string // the author's columns; the two links of a join table
+		rule := func(rule, command, clause, action string) {
+			whose := ""
+			if action != "add" { // whoever adds a row makes it their own
+				whose = fmt.Sprintf(" AND ((SELECT scalars_api.all_rows(%s, '%s')) OR %s)", lit(t.Model), action, mine)
+			}
+			add("CREATE POLICY %s ON %s FOR %s TO %s %s (%s = (SELECT scalars_api.can(%s, '%s'))%s)", rule, name, command, user, clause, ws, lit(t.Model), action, whose)
+		}
+		added, changed := []string{}, []string{} // the author's columns; the two links of a join table
+		if !join {
+			added = append(added, "id")
+		}
 		for _, c := range t.Columns {
-			if c.Key != physical.WorkspaceKey && c.Key != "id" {
-				fields = append(fields, c.Key)
+			if c.Platform() {
+				continue
+			}
+			if c.Set == "" || c.Set == models.SetOnce {
+				added = append(added, c.Key)
+			}
+			if c.Set == "" || c.Set == models.SetLater {
+				changed = append(changed, c.Key)
 			}
 		}
 		rule("scalars_read", "SELECT", "USING", "read")
-		if t.Key != t.Model { // whoever may change a record may change its links
+		if join { // whoever may change a record may change its links
 			rule("scalars_add", "INSERT", "WITH CHECK", "change")
 			rule("scalars_delete", "DELETE", "USING", "change")
-			add("GRANT SELECT, DELETE, INSERT (%s) ON %s TO %s", colNames(t, fields), name, user)
+			add("GRANT SELECT, DELETE, INSERT (%s) ON %s TO %s", colNames(t, added), name, user)
 			break
 		}
 		rule("scalars_add", "INSERT", "WITH CHECK", "add")
 		rule("scalars_change", "UPDATE", "USING", "change")
 		rule("scalars_delete", "DELETE", "USING", "delete")
 		update := ""
-		if len(fields) > 0 {
-			update = ", UPDATE (" + colNames(t, fields) + ")"
+		if len(changed) > 0 {
+			update = ", UPDATE (" + colNames(t, changed) + ")"
 		}
-		add("GRANT SELECT, DELETE, INSERT (%s)%s ON %s TO %s", colNames(t, append([]string{"id"}, fields...)), update, name, user)
+		add("GRANT SELECT, DELETE, INSERT (%s)%s ON %s TO %s", colNames(t, added), update, name, user)
 	}
 	return out
 }
@@ -95,7 +119,7 @@ func (p *planner) rules() []Statement {
 				add("%s", sql)
 			}
 		}
-		for _, sql := range Rules(t, p.role) {
+		for _, sql := range Rules(t, p.last.Table(t.Model), p.role) {
 			add("%s", sql)
 		}
 	}
@@ -158,7 +182,7 @@ func (p *planner) rules() []Statement {
 	if len(gone) > 0 {
 		// Emptied, not deleted: without its line a role would have what a wider
 		// line gives, should a model of this name come (back).
-		add("UPDATE scalars_api.rights SET actions = '{}' WHERE model IN (%s)", strings.Join(gone, ", "))
+		add("UPDATE scalars_api.rights SET actions = '{}', own = '{}' WHERE model IN (%s)", strings.Join(gone, ", "))
 	}
 	if len(taken) > 0 {
 		add("DELETE FROM scalars_api.rights WHERE model IN (%s)", strings.Join(taken, ", "))
@@ -174,7 +198,9 @@ func (p *planner) rules() []Statement {
 
 // sameRules: whether a table that was a has the rules and rights of b.
 func sameRules(a, b *physical.Table) bool {
-	return a.Access == b.Access && a.Model == b.Model && slices.EqualFunc(a.Columns, b.Columns, func(x, y *physical.Column) bool { return x.Key == y.Key && x.Name == y.Name })
+	return a.Access == b.Access && a.Model == b.Model && slices.EqualFunc(a.Columns, b.Columns, func(x, y *physical.Column) bool {
+		return x.Key == y.Key && x.Name == y.Name && x.Set == y.Set
+	})
 }
 
 // modelAccess is the rows of scalars_api.models, as SQL.

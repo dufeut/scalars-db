@@ -33,18 +33,18 @@ func TestRules(t *testing.T) {
 		"crm:customer": {
 			`REVOKE ALL ON "crm_customer" FROM PUBLIC, "app""user"`,
 			strings.ReplaceAll(wall, "%s", `"crm_customer"`),
-			`CREATE POLICY scalars_read ON "crm_customer" FOR SELECT TO "app""user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'read')))`,
+			`CREATE POLICY scalars_read ON "crm_customer" FOR SELECT TO "app""user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'read')) AND ((SELECT scalars_api.all_rows('crm:customer', 'read')) OR "created_by" = (SELECT scalars_api.sub())))`,
 			`CREATE POLICY scalars_add ON "crm_customer" FOR INSERT TO "app""user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'add')))`,
-			`CREATE POLICY scalars_change ON "crm_customer" FOR UPDATE TO "app""user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')))`,
-			`CREATE POLICY scalars_delete ON "crm_customer" FOR DELETE TO "app""user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'delete')))`,
+			`CREATE POLICY scalars_change ON "crm_customer" FOR UPDATE TO "app""user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')) AND ((SELECT scalars_api.all_rows('crm:customer', 'change')) OR "created_by" = (SELECT scalars_api.sub())))`,
+			`CREATE POLICY scalars_delete ON "crm_customer" FOR DELETE TO "app""user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'delete')) AND ((SELECT scalars_api.all_rows('crm:customer', 'delete')) OR "created_by" = (SELECT scalars_api.sub())))`,
 			`GRANT SELECT, DELETE, INSERT ("id", "name"), UPDATE ("name") ON "crm_customer" TO "app""user"`,
 		},
 		"crm:customer.in": {
 			`REVOKE ALL ON "crm_customer_in" FROM PUBLIC, "app""user"`,
 			strings.ReplaceAll(wall, "%s", `"crm_customer_in"`),
-			`CREATE POLICY scalars_read ON "crm_customer_in" FOR SELECT TO "app""user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'read')))`,
-			`CREATE POLICY scalars_add ON "crm_customer_in" FOR INSERT TO "app""user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')))`,
-			`CREATE POLICY scalars_delete ON "crm_customer_in" FOR DELETE TO "app""user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')))`,
+			`CREATE POLICY scalars_read ON "crm_customer_in" FOR SELECT TO "app""user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'read')) AND ((SELECT scalars_api.all_rows('crm:customer', 'read')) OR EXISTS (SELECT FROM "crm_customer" p WHERE p."workspace_id" = "crm_customer_in"."workspace_id" AND p."id" = "crm_customer_in"."customer_id" AND p."created_by" = (SELECT scalars_api.sub()))))`,
+			`CREATE POLICY scalars_add ON "crm_customer_in" FOR INSERT TO "app""user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')) AND ((SELECT scalars_api.all_rows('crm:customer', 'change')) OR EXISTS (SELECT FROM "crm_customer" p WHERE p."workspace_id" = "crm_customer_in"."workspace_id" AND p."id" = "crm_customer_in"."customer_id" AND p."created_by" = (SELECT scalars_api.sub()))))`,
+			`CREATE POLICY scalars_delete ON "crm_customer_in" FOR DELETE TO "app""user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')) AND ((SELECT scalars_api.all_rows('crm:customer', 'change')) OR EXISTS (SELECT FROM "crm_customer" p WHERE p."workspace_id" = "crm_customer_in"."workspace_id" AND p."id" = "crm_customer_in"."customer_id" AND p."created_by" = (SELECT scalars_api.sub()))))`,
 			`GRANT SELECT, DELETE, INSERT ("customer_id", "country_id") ON "crm_customer_in" TO "app""user"`,
 		},
 		"ref:country": {
@@ -59,12 +59,35 @@ func TestRules(t *testing.T) {
 		},
 		"ops:secret": {`REVOKE ALL ON "ops_secret" FROM PUBLIC, "app""user"`},
 	} {
-		if got := strings.Join(sqlplan.Rules(s.Table(key), `app"user`), "\n"); got != strings.Join(want, "\n") {
+		if got := strings.Join(sqlplan.Rules(s.Table(key), s.Table(s.Table(key).Model), `app"user`), "\n"); got != strings.Join(want, "\n") {
 			t.Errorf("%s:\n%s\nwant\n%s", key, got, strings.Join(want, "\n"))
 		}
 	}
-	if got := strings.Join(sqlplan.Rules(s.Table("crm:empty"), "u"), "\n"); strings.Contains(got, "UPDATE (") || !strings.Contains(got, `INSERT ("id")`) {
+	if got := strings.Join(sqlplan.Rules(s.Table("crm:empty"), nil, "u"), "\n"); strings.Contains(got, "UPDATE (") || !strings.Contains(got, `INSERT ("id")`) {
 		t.Errorf("a model without fields: %s", got)
+	}
+}
+
+func TestRulesWithSet(t *testing.T) {
+	grant := func(fields string) string {
+		t.Helper()
+		v, err := jsonx.Decode([]byte(`{"$db":{"access":"workspace"},"d":{"m":{` + fields + `}}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := physical.Build(v.(*jsonx.Object), catalog.Default())
+		if err != nil {
+			t.Fatal(err)
+		}
+		all := sqlplan.Rules(s.Table("d:m"), nil, "u")
+		return all[len(all)-1]
+	}
+	const once, later, never = `"once":{"type":"string","$db":{"set":"once"}}`, `"later":{"type":"string","nullable":true,"$db":{"set":"later"}}`, `"never":{"type":"string","nullable":true,"$db":{"set":"never"}}`
+	if got, want := grant(`"any":"string",`+once+","+later+","+never), `GRANT SELECT, DELETE, INSERT ("id", "any", "once"), UPDATE ("any", "later") ON "d_m" TO "u"`; got != want {
+		t.Errorf("%s, want %s", got, want)
+	}
+	if got, want := grant(once+","+never), `GRANT SELECT, DELETE, INSERT ("id", "once") ON "d_m" TO "u"`; got != want {
+		t.Errorf("%s, want %s", got, want)
 	}
 }
 
@@ -117,7 +140,7 @@ func TestRulesFollowARename(t *testing.T) {
 		`[{"kind":"remove_model","domain":"d","name":"a","definition":{"n":"string"},"index":2},{"kind":"rename_model","domain":"d","from":"z","to":"a","rewrites":[],"reversed":true}]`), 2, false)
 	has(taken, `('d:a', 'd:z')`)
 	again := textOf(t, renaming(`[{"kind":"remove_model","domain":"d","name":"a","definition":{"n":"string"},"index":0},{"kind":"add_model","domain":"d","name":"a","definition":{"n":"string"},"index":0}]`, `[]`), 2, false)
-	has(again, `UPDATE scalars_api.rights SET actions = '{}' WHERE model IN ('d:a')`)
+	has(again, `UPDATE scalars_api.rights SET actions = '{}', own = '{}' WHERE model IN ('d:a')`)
 
 	// Two that swap their names.
 	swap := textOf(t, renaming(`[{"kind":"rename_model","domain":"d","from":"a","to":"t","rewrites":[]},{"kind":"rename_model","domain":"d","from":"b","to":"a","rewrites":[]},{"kind":"rename_model","domain":"d","from":"t","to":"b","rewrites":[]}]`, `[]`), 2, false)

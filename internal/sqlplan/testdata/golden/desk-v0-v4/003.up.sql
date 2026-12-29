@@ -1,5 +1,6 @@
 CREATE TABLE "desk_note" (
   "workspace_id" uuid DEFAULT scalars_api.workspace() NOT NULL,
+  "created_by" text DEFAULT scalars_api.signed_in(),
   "id" scalars.uuid_v7 DEFAULT scalars_api.new_id() NOT NULL,
   "text" scalars.string NOT NULL,
   "case_id" scalars.uuid_v7 NOT NULL,
@@ -41,21 +42,21 @@ DROP POLICY IF EXISTS scalars_change ON "help_case";
 DROP POLICY IF EXISTS scalars_delete ON "help_case";
 REVOKE ALL ON "help_case" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_wall ON "help_case" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
-CREATE POLICY scalars_read ON "help_case" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:case', 'read')));
+CREATE POLICY scalars_read ON "help_case" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:case', 'read')) AND ((SELECT scalars_api.all_rows('help:case', 'read')) OR "created_by" = (SELECT scalars_api.sub())));
 CREATE POLICY scalars_add ON "help_case" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('help:case', 'add')));
-CREATE POLICY scalars_change ON "help_case" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:case', 'change')));
-CREATE POLICY scalars_delete ON "help_case" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:case', 'delete')));
+CREATE POLICY scalars_change ON "help_case" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:case', 'change')) AND ((SELECT scalars_api.all_rows('help:case', 'change')) OR "created_by" = (SELECT scalars_api.sub())));
+CREATE POLICY scalars_delete ON "help_case" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:case', 'delete')) AND ((SELECT scalars_api.all_rows('help:case', 'delete')) OR "created_by" = (SELECT scalars_api.sub())));
 GRANT SELECT, DELETE, INSERT ("id", "title", "year", "number", "status", "customer_id", "assignee", "priority"), UPDATE ("title", "year", "number", "status", "customer_id", "assignee", "priority") ON "help_case" TO "app_user";
 REVOKE ALL ON "help_note" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_wall ON "help_note" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
-CREATE POLICY scalars_read ON "help_note" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:note', 'read')));
+CREATE POLICY scalars_read ON "help_note" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:note', 'read')) AND ((SELECT scalars_api.all_rows('help:note', 'read')) OR "created_by" = (SELECT scalars_api.sub())));
 CREATE POLICY scalars_add ON "help_note" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('help:note', 'add')));
-CREATE POLICY scalars_change ON "help_note" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:note', 'change')));
-CREATE POLICY scalars_delete ON "help_note" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:note', 'delete')));
+CREATE POLICY scalars_change ON "help_note" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:note', 'change')) AND ((SELECT scalars_api.all_rows('help:note', 'change')) OR "created_by" = (SELECT scalars_api.sub())));
+CREATE POLICY scalars_delete ON "help_note" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:note', 'delete')) AND ((SELECT scalars_api.all_rows('help:note', 'delete')) OR "created_by" = (SELECT scalars_api.sub())));
 GRANT SELECT, DELETE, INSERT ("id", "text", "case_id"), UPDATE ("text", "case_id") ON "help_note" TO "app_user";
 DELETE FROM scalars_api.models;
 INSERT INTO scalars_api.models (model, access) VALUES ('ref:country', 'shared'), ('ops:secret', 'private'), ('crm:customer', 'workspace'), ('crm:contact', 'workspace'), ('help:case', 'workspace'), ('help:note', 'workspace');
-UPDATE scalars_api.rights SET actions = '{}' WHERE model IN ('desk:tag');
+UPDATE scalars_api.rights SET actions = '{}', own = '{}' WHERE model IN ('desk:tag');
 DELETE FROM scalars_api.rights WHERE model IN ('help:*', 'help:case');
 UPDATE scalars_api.rights r SET model = '>' || m.new FROM (VALUES ('desk:*', 'help:*'), ('desk:case', 'help:case')) m(old, new) WHERE r.model = m.old;
 UPDATE scalars_api.rights SET model = pg_catalog.substr(model, 2) WHERE pg_catalog.starts_with(model, '>');

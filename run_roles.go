@@ -112,7 +112,7 @@ func setRoles(ctx context.Context, tx pgx.Tx, roles *access.Roles, check bool) (
 	if err != nil {
 		return nil, err
 	}
-	rows, err = tx.Query(ctx, `SELECT role, model, actions FROM scalars_api.rights ORDER BY role COLLATE "C", model COLLATE "C"`)
+	rows, err = tx.Query(ctx, `SELECT role, model, actions, own FROM scalars_api.rights ORDER BY role COLLATE "C", model COLLATE "C"`)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +140,7 @@ func setRoles(ctx context.Context, tx pgx.Tx, roles *access.Roles, check bool) (
 		return nil, err
 	}
 	for _, r := range roles.Rights() {
-		if _, err := tx.Exec(ctx, `INSERT INTO scalars_api.rights (role, model, actions) VALUES ($1, $2, $3)`, r.Role, r.Model, r.Actions); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO scalars_api.rights (role, model, actions, own) VALUES ($1, $2, $3, $4)`, r.Role, r.Model, r.Actions, r.Own); err != nil {
 			return nil, err
 		}
 	}
@@ -186,11 +186,17 @@ func unknownModel(known map[string]string, pattern string) string {
 
 func roleChanges(had []string, rights []access.Right, roles *access.Roles) []string {
 	var out []string
-	say := func(a []string) string {
-		if len(a) == 0 {
+	say := func(r access.Right) string {
+		if len(r.Actions) == 0 {
 			return "none"
 		}
-		return strings.Join(a, ", ")
+		words := slices.Clone(r.Actions)
+		for i, a := range words {
+			if slices.Contains(r.Own, a) {
+				words[i] += " (own)"
+			}
+		}
+		return strings.Join(words, ", ")
 	}
 	find := func(in []access.Right, r access.Right) int {
 		return slices.IndexFunc(in, func(o access.Right) bool { return o.Role == r.Role && o.Model == r.Model })
@@ -208,14 +214,14 @@ func roleChanges(had []string, rights []access.Right, roles *access.Roles) []str
 	for _, r := range rights {
 		switch i := find(roles.Rights(), r); {
 		case i < 0 && slices.Contains(roles.Names(), r.Role):
-			out = append(out, fmt.Sprintf("%s: remove %s (%s)", r.Role, r.Model, say(r.Actions)))
-		case i >= 0 && !slices.Equal(roles.Rights()[i].Actions, r.Actions):
-			out = append(out, fmt.Sprintf("%s: change %s from %s to %s", r.Role, r.Model, say(r.Actions), say(roles.Rights()[i].Actions)))
+			out = append(out, fmt.Sprintf("%s: remove %s (%s)", r.Role, r.Model, say(r)))
+		case i >= 0 && say(roles.Rights()[i]) != say(r):
+			out = append(out, fmt.Sprintf("%s: change %s from %s to %s", r.Role, r.Model, say(r), say(roles.Rights()[i])))
 		}
 	}
 	for _, r := range roles.Rights() {
 		if find(rights, r) < 0 {
-			out = append(out, fmt.Sprintf("%s: add %s (%s)", r.Role, r.Model, say(r.Actions)))
+			out = append(out, fmt.Sprintf("%s: add %s (%s)", r.Role, r.Model, say(r)))
 		}
 	}
 	return out

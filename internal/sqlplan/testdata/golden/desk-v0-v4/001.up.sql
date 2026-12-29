@@ -15,6 +15,7 @@ CREATE TABLE "ops_secret" (
 ALTER TABLE "ops_secret" ENABLE ROW LEVEL SECURITY;
 CREATE TABLE "crm_customer" (
   "workspace_id" uuid DEFAULT scalars_api.workspace() NOT NULL,
+  "created_by" text DEFAULT scalars_api.signed_in(),
   "id" scalars.uuid_v7 DEFAULT scalars_api.new_id() NOT NULL,
   "name" scalars.string NOT NULL,
   "email" scalars.email NOT NULL,
@@ -33,6 +34,7 @@ CREATE TABLE "crm_customer_sells_in" (
 ALTER TABLE "crm_customer_sells_in" ENABLE ROW LEVEL SECURITY;
 CREATE TABLE "crm_contact" (
   "workspace_id" uuid DEFAULT scalars_api.workspace() NOT NULL,
+  "created_by" text DEFAULT scalars_api.signed_in(),
   "id" scalars.uuid_v7 DEFAULT scalars_api.new_id() NOT NULL,
   "name" scalars.string NOT NULL,
   "customer_id" scalars.uuid_v7 NOT NULL,
@@ -41,6 +43,7 @@ CREATE TABLE "crm_contact" (
 ALTER TABLE "crm_contact" ENABLE ROW LEVEL SECURITY;
 CREATE TABLE "desk_ticket" (
   "workspace_id" uuid DEFAULT scalars_api.workspace() NOT NULL,
+  "created_by" text DEFAULT scalars_api.signed_in(),
   "id" scalars.uuid_v7 DEFAULT scalars_api.new_id() NOT NULL,
   "title" scalars.string NOT NULL,
   "year" scalars.int32 NOT NULL,
@@ -61,6 +64,7 @@ CREATE TABLE "desk_ticket_tags" (
 ALTER TABLE "desk_ticket_tags" ENABLE ROW LEVEL SECURITY;
 CREATE TABLE "desk_tag" (
   "workspace_id" uuid DEFAULT scalars_api.workspace() NOT NULL,
+  "created_by" text DEFAULT scalars_api.signed_in(),
   "id" scalars.uuid_v7 DEFAULT scalars_api.new_id() NOT NULL,
   "name" scalars.string NOT NULL,
   CONSTRAINT "desk_tag_pkey" PRIMARY KEY ("workspace_id", "id")
@@ -94,43 +98,43 @@ GRANT SELECT ON "ref_country" TO "app_user";
 REVOKE ALL ON "ops_secret" FROM PUBLIC, "app_user";
 REVOKE ALL ON "crm_customer" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_wall ON "crm_customer" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
-CREATE POLICY scalars_read ON "crm_customer" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'read')));
+CREATE POLICY scalars_read ON "crm_customer" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'read')) AND ((SELECT scalars_api.all_rows('crm:customer', 'read')) OR "created_by" = (SELECT scalars_api.sub())));
 CREATE POLICY scalars_add ON "crm_customer" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'add')));
-CREATE POLICY scalars_change ON "crm_customer" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')));
-CREATE POLICY scalars_delete ON "crm_customer" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'delete')));
+CREATE POLICY scalars_change ON "crm_customer" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')) AND ((SELECT scalars_api.all_rows('crm:customer', 'change')) OR "created_by" = (SELECT scalars_api.sub())));
+CREATE POLICY scalars_delete ON "crm_customer" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'delete')) AND ((SELECT scalars_api.all_rows('crm:customer', 'delete')) OR "created_by" = (SELECT scalars_api.sub())));
 GRANT SELECT, DELETE, INSERT ("id", "name", "email", "credit", "country_id"), UPDATE ("name", "email", "credit", "country_id") ON "crm_customer" TO "app_user";
 REVOKE ALL ON "crm_customer_sells_in" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_wall ON "crm_customer_sells_in" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
-CREATE POLICY scalars_read ON "crm_customer_sells_in" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'read')));
-CREATE POLICY scalars_add ON "crm_customer_sells_in" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')));
-CREATE POLICY scalars_delete ON "crm_customer_sells_in" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')));
+CREATE POLICY scalars_read ON "crm_customer_sells_in" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'read')) AND ((SELECT scalars_api.all_rows('crm:customer', 'read')) OR EXISTS (SELECT FROM "crm_customer" p WHERE p."workspace_id" = "crm_customer_sells_in"."workspace_id" AND p."id" = "crm_customer_sells_in"."customer_id" AND p."created_by" = (SELECT scalars_api.sub()))));
+CREATE POLICY scalars_add ON "crm_customer_sells_in" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')) AND ((SELECT scalars_api.all_rows('crm:customer', 'change')) OR EXISTS (SELECT FROM "crm_customer" p WHERE p."workspace_id" = "crm_customer_sells_in"."workspace_id" AND p."id" = "crm_customer_sells_in"."customer_id" AND p."created_by" = (SELECT scalars_api.sub()))));
+CREATE POLICY scalars_delete ON "crm_customer_sells_in" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')) AND ((SELECT scalars_api.all_rows('crm:customer', 'change')) OR EXISTS (SELECT FROM "crm_customer" p WHERE p."workspace_id" = "crm_customer_sells_in"."workspace_id" AND p."id" = "crm_customer_sells_in"."customer_id" AND p."created_by" = (SELECT scalars_api.sub()))));
 GRANT SELECT, DELETE, INSERT ("customer_id", "country_id") ON "crm_customer_sells_in" TO "app_user";
 REVOKE ALL ON "crm_contact" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_wall ON "crm_contact" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
-CREATE POLICY scalars_read ON "crm_contact" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:contact', 'read')));
+CREATE POLICY scalars_read ON "crm_contact" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:contact', 'read')) AND ((SELECT scalars_api.all_rows('crm:contact', 'read')) OR "created_by" = (SELECT scalars_api.sub())));
 CREATE POLICY scalars_add ON "crm_contact" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('crm:contact', 'add')));
-CREATE POLICY scalars_change ON "crm_contact" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:contact', 'change')));
-CREATE POLICY scalars_delete ON "crm_contact" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:contact', 'delete')));
+CREATE POLICY scalars_change ON "crm_contact" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:contact', 'change')) AND ((SELECT scalars_api.all_rows('crm:contact', 'change')) OR "created_by" = (SELECT scalars_api.sub())));
+CREATE POLICY scalars_delete ON "crm_contact" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:contact', 'delete')) AND ((SELECT scalars_api.all_rows('crm:contact', 'delete')) OR "created_by" = (SELECT scalars_api.sub())));
 GRANT SELECT, DELETE, INSERT ("id", "name", "customer_id"), UPDATE ("name", "customer_id") ON "crm_contact" TO "app_user";
 REVOKE ALL ON "desk_ticket" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_wall ON "desk_ticket" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
-CREATE POLICY scalars_read ON "desk_ticket" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:ticket', 'read')));
+CREATE POLICY scalars_read ON "desk_ticket" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:ticket', 'read')) AND ((SELECT scalars_api.all_rows('desk:ticket', 'read')) OR "created_by" = (SELECT scalars_api.sub())));
 CREATE POLICY scalars_add ON "desk_ticket" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('desk:ticket', 'add')));
-CREATE POLICY scalars_change ON "desk_ticket" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:ticket', 'change')));
-CREATE POLICY scalars_delete ON "desk_ticket" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:ticket', 'delete')));
+CREATE POLICY scalars_change ON "desk_ticket" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:ticket', 'change')) AND ((SELECT scalars_api.all_rows('desk:ticket', 'change')) OR "created_by" = (SELECT scalars_api.sub())));
+CREATE POLICY scalars_delete ON "desk_ticket" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:ticket', 'delete')) AND ((SELECT scalars_api.all_rows('desk:ticket', 'delete')) OR "created_by" = (SELECT scalars_api.sub())));
 GRANT SELECT, DELETE, INSERT ("id", "title", "year", "number", "status", "customer_id", "assignee"), UPDATE ("title", "year", "number", "status", "customer_id", "assignee") ON "desk_ticket" TO "app_user";
 REVOKE ALL ON "desk_ticket_tags" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_wall ON "desk_ticket_tags" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
-CREATE POLICY scalars_read ON "desk_ticket_tags" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:ticket', 'read')));
-CREATE POLICY scalars_add ON "desk_ticket_tags" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('desk:ticket', 'change')));
-CREATE POLICY scalars_delete ON "desk_ticket_tags" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:ticket', 'change')));
+CREATE POLICY scalars_read ON "desk_ticket_tags" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:ticket', 'read')) AND ((SELECT scalars_api.all_rows('desk:ticket', 'read')) OR EXISTS (SELECT FROM "desk_ticket" p WHERE p."workspace_id" = "desk_ticket_tags"."workspace_id" AND p."id" = "desk_ticket_tags"."ticket_id" AND p."created_by" = (SELECT scalars_api.sub()))));
+CREATE POLICY scalars_add ON "desk_ticket_tags" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('desk:ticket', 'change')) AND ((SELECT scalars_api.all_rows('desk:ticket', 'change')) OR EXISTS (SELECT FROM "desk_ticket" p WHERE p."workspace_id" = "desk_ticket_tags"."workspace_id" AND p."id" = "desk_ticket_tags"."ticket_id" AND p."created_by" = (SELECT scalars_api.sub()))));
+CREATE POLICY scalars_delete ON "desk_ticket_tags" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:ticket', 'change')) AND ((SELECT scalars_api.all_rows('desk:ticket', 'change')) OR EXISTS (SELECT FROM "desk_ticket" p WHERE p."workspace_id" = "desk_ticket_tags"."workspace_id" AND p."id" = "desk_ticket_tags"."ticket_id" AND p."created_by" = (SELECT scalars_api.sub()))));
 GRANT SELECT, DELETE, INSERT ("ticket_id", "tag_id") ON "desk_ticket_tags" TO "app_user";
 REVOKE ALL ON "desk_tag" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_wall ON "desk_tag" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
-CREATE POLICY scalars_read ON "desk_tag" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:tag', 'read')));
+CREATE POLICY scalars_read ON "desk_tag" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:tag', 'read')) AND ((SELECT scalars_api.all_rows('desk:tag', 'read')) OR "created_by" = (SELECT scalars_api.sub())));
 CREATE POLICY scalars_add ON "desk_tag" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('desk:tag', 'add')));
-CREATE POLICY scalars_change ON "desk_tag" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:tag', 'change')));
-CREATE POLICY scalars_delete ON "desk_tag" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:tag', 'delete')));
+CREATE POLICY scalars_change ON "desk_tag" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:tag', 'change')) AND ((SELECT scalars_api.all_rows('desk:tag', 'change')) OR "created_by" = (SELECT scalars_api.sub())));
+CREATE POLICY scalars_delete ON "desk_tag" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:tag', 'delete')) AND ((SELECT scalars_api.all_rows('desk:tag', 'delete')) OR "created_by" = (SELECT scalars_api.sub())));
 GRANT SELECT, DELETE, INSERT ("id", "name"), UPDATE ("name") ON "desk_tag" TO "app_user";
 DELETE FROM scalars_api.models;
 INSERT INTO scalars_api.models (model, access) VALUES ('ref:country', 'shared'), ('ops:secret', 'private'), ('crm:customer', 'workspace'), ('crm:contact', 'workspace'), ('desk:ticket', 'workspace'), ('desk:tag', 'workspace');

@@ -25,7 +25,7 @@ func rightsIn(t *testing.T, pool *pgxpool.Pool) string {
 	t.Helper()
 	var s string
 	if err := pool.QueryRow(context.Background(), `SELECT coalesce((SELECT string_agg(role, ' ' ORDER BY role) FROM scalars_api.roles), '') || '|' ||
-		coalesce((SELECT string_agg(role || ' ' || model || ' ' || actions::text, '; ' ORDER BY role, model COLLATE "C") FROM scalars_api.rights), '')`).Scan(&s); err != nil {
+		coalesce((SELECT string_agg(role || ' ' || model || ' ' || actions::text || CASE WHEN own <> '{}' THEN ' own ' || own::text ELSE '' END, '; ' ORDER BY role, model COLLATE "C") FROM scalars_api.rights), '')`).Scan(&s); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -66,6 +66,14 @@ func TestApplyRoles(t *testing.T) {
 		res = do(`{"sales":{"crm:*":"read"},"agent":{"desk:ticket":"full"},"none":{},"new":{"*":"read"}}`, false)
 		if text := strings.Join(res.Changes, "\n"); len(res.Changes) != 4 || !strings.Contains(text, "crm:*") || !strings.Contains(text, "$members") || len(res.Unreached) != 0 {
 			t.Errorf("changes %q, unreached %q", res.Changes, res.Unreached)
+		}
+
+		res = do(`{"sales":{"crm:*":{"read":"all","add":"all","change":"own"}},"agent":{"desk:ticket":"full"},"none":{},"new":{"*":"read"}}`, false)
+		if !slices.Equal(res.Changes, []string{"sales: change crm:* from read to read, add, change (own)"}) || !strings.Contains(rightsIn(t, pool), "sales crm:* {read,add,change} own {change}") {
+			t.Errorf("changes %q, rights %s", res.Changes, rightsIn(t, pool))
+		}
+		if res = do(`{"sales":{"crm:*":"write"},"agent":{"desk:ticket":"full"},"none":{},"new":{"*":"read"}}`, true); len(res.Changes) != 1 {
+			t.Errorf("only whose rows changed: %q", res.Changes)
 		}
 
 		before := rightsIn(t, pool)

@@ -18,7 +18,7 @@ var accessSQL string
 
 // Version is that of access.sql. A change of the file needs a higher one, or
 // databases that have it already never get the change.
-const Version = 2
+const Version = 3
 
 // Settings is what a database knows about who may come in: the signed-in role,
 // whose tokens it trusts and for which app they must be.
@@ -38,6 +38,15 @@ func Load(ctx context.Context, q Querier) (*Settings, error) {
 	var there bool
 	if err := q.QueryRow(ctx, `SELECT pg_catalog.to_regclass('scalars_api.settings') IS NOT NULL`).Scan(&there); err != nil || !there {
 		return nil, wrap("look for the access settings", err)
+	}
+	// Before version 3 no table said who added a row, and tables with rows can't
+	// get it after the fact.
+	var current bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_attribute WHERE attrelid = pg_catalog.to_regclass('scalars_api.rights') AND attname = 'own' AND NOT attisdropped)`).Scan(&current); err != nil {
+		return nil, wrap("look for the access settings", err)
+	}
+	if !current {
+		return nil, errs.New(errs.APINotPrepared, "the database was made by an earlier build, whose tables don't say who added a row; it can't be brought up to date, so make a new one")
 	}
 	s := &Settings{}
 	err := q.QueryRow(ctx, `SELECT user_role, issuer, audience, source, version FROM scalars_api.settings`).Scan(&s.UserRole, &s.Issuer, &s.Audience, &s.Source, &s.Version)

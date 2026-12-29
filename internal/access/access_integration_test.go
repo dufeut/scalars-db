@@ -473,7 +473,7 @@ func TestMemberLog(t *testing.T) {
 				want(t, sql, err, byRules)
 			}
 		}
-		for _, f := range []string{"may_give('" + w + "', '{all}')", "signed_in()", "actions_of('all', 'x:y')"} {
+		for _, f := range []string{"may_give('" + w + "', '{all}')", "allows('{all}', 'x:y', 'read', true)", "actions_of('all', 'x:y', true)"} {
 			_, err := ann.Exec(pool, "SELECT scalars_api."+f)
 			want(t, f, err, byRules)
 		}
