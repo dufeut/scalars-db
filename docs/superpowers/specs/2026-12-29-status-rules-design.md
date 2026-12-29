@@ -1,6 +1,6 @@
 # Rules that depend on a status: design
 
-Date: 2026-12-29. Status: **written for the owner's approval; nothing is built.** Decided by the owner the same day:
+Date: 2026-12-29. Status: **approved by the owner on 2026-12-29, with `"others"` and `matches`; nothing is built yet.** Also decided that day:
 an approval is a record that moves the status, the rules are triggers made by `scalars-db`, and the JSON covers the
 common rules only.
 
@@ -21,8 +21,8 @@ so each app has triggers written by hand. All 13 apps in `backend-template` were
 
 What others do, and why we don't take one of them: `docs/research/2026-12-29-status-rules.md`.
 
-The third is the most common, so it is part of this. *Whose* the linked row is ("nobody decides on their own
-expense") isn't: that is the next design.
+The third is the most common, so it is part of this. Of *whose* the linked row is, only "nobody decides on their own
+expense" is; the rest is the next design.
 
 ## The principle: common rules in JSON, the rest in SQL
 
@@ -42,6 +42,7 @@ It holds for the whole scalars family, and is in the instructions of each reposi
     "delete": { "status": ["draft", "rejected"] }
   },
   "title": "string",
+  "amount_cents": "int32",
   "status": {
     "type": "enum", "values": ["draft", "submitted", "approved", "rejected"],
     "$db": {
@@ -56,12 +57,13 @@ It holds for the whole scalars family, and is in the instructions of each reposi
 },
 "decision": {
   "$db": {
-    "add": { "expense.status": ["submitted"] },
+    "add": { "expense.status": ["submitted"], "expense.created_by": "others" },
     "then": { "expense.status": "decision" },
     "delete": "never"
   },
   "expense": { "type": "link", "to": "expense", "$db": { "set": "once", "on_delete": "cascade" } },
-  "decision": { "type": "enum", "values": ["approved", "rejected"], "$db": { "set": "once" } }
+  "decision": { "type": "enum", "values": ["approved", "rejected"], "$db": { "set": "once" } },
+  "amount_cents": { "type": "int32", "$db": { "set": "once", "matches": "expense.amount_cents" } }
 }
 ```
 
@@ -99,6 +101,7 @@ It holds for the whole scalars family, and is in the instructions of each reposi
 | `then` | model | after a row is added, the linked row's status becomes the value of this field |
 | `moves` | status field | from each status, the ones that a person may set |
 | `needs` | status field | to reach this status, every row below has one of these values |
+| `matches` | field | a new row must send the value that this field of the linked row has now |
 | `since` | `date_time` field | since when the status is one of these; empty while it isn't |
 
 **Conditions.** `add`, `change`, `delete` and `since` hold `{ "<field>": [values] }`.
@@ -109,6 +112,9 @@ It holds for the whole scalars family, and is in the instructions of each reposi
 - Several fields must all hold. There is no "or".
 - A link that is empty has nothing to check, so it holds: an inspection without a template can be added.
 
+**`"<link>.created_by": "others"`**, only in `add`: whoever added the linked row can't add this one, `owner` included. A row that a
+program added is nobody's, so anybody can.
+
 **`change`** looks at the row **as it was before the request**.
 
 - The row's own fields that it names, here `status`, aren't locked by it; `moves` is for those. So a submitted
@@ -117,6 +123,12 @@ It holds for the whole scalars family, and is in the instructions of each reposi
 - With a link, both the row it led to and the one it leads to now must allow it.
 
 **`add`** is also checked when the link of an existing row is changed to another row.
+
+**`matches`** names a field of the linked row with the same type, stored in one column and not as JSON. A page that shows an old amount can't approve the
+new one. An empty link has nothing to match.
+
+**`then`, `matches` and `"others"` are about the moment a row is added.** So the link they use, and the field with `matches`, need
+`"set": "once"`; otherwise somebody could change them the next moment.
 
 **`moves`**: a status without a list is final. A status that no list leads to can't be set by hand, by nobody, also not
 by `owner`. It needs `"set": "later"`, or a new row could start anywhere.
@@ -129,7 +141,8 @@ status, without the status that needs something; otherwise an empty answer could
 The model must also have `add` on the same status: that says from where. It isn't bound by `moves`, as it is the other way to
 reach a status. It can't lead to a status with `needs`.
 
-**`since`** is filled in when the status enters the list, kept while it stays in it, and emptied when it leaves. It follows
+**`since`** is filled in when the status enters the list, kept while it stays in it, and emptied when it leaves. Only entering and
+leaving do something, so rows from before the setting stay as they are. It follows
 the status for everybody, also for a `then` and for the owner's programs, which may give a time of their own when it enters.
 It needs a nullable field, and `"set": "never"` where there is access.
 
@@ -146,14 +159,17 @@ do something; these settings say *when* it can be done, for everybody.
 | `wrong_status` | 409 | `add`, `change` or `delete` doesn't hold now |
 | `wrong_move` | 409 | `moves` doesn't lead there |
 | `not_ready` | 409 | `needs` isn't met |
+| `changed_meanwhile` | 409 | `matches`: the linked row has another value now |
+| `not_your_own` | 403 | `"others"`: the linked row is one's own |
 | `needs_read_committed` | 500 | a move with `needs` in a transaction of another isolation level: a mistake of the program, not of the person |
 | Postgres's `42501` | 403 | deleting where `delete` is `"never"` |
 
-The detail names the model, the field, its status and those that are allowed, never another value.
+The detail names the model, the field, its status and those that are allowed, never another value. For
+`changed_meanwhile` it names the field, not the value.
 
 - **A request that touches many rows is refused as a whole** if one of them is locked. Rows that a person's roles don't let
   them change are still skipped without a word, as today.
-- Who may add to a row can learn its status by trying, also without the right to read it. Nobody without the right to
+- Who may add to a row can learn its status, and the value that `matches` compares, by trying, also without the right to read it. Nobody without the right to
   add does, nor anybody of another workspace.
 
 ## How it works
@@ -166,7 +182,7 @@ writes `decision` again.
 | --- | --- | --- |
 | `BEFORE INSERT OR UPDATE` | `since` | it fills in a value; runs for everybody |
 | `BEFORE UPDATE OR DELETE` | `change`, `delete`, `moves`, `needs`, `add` for a changed link | after the row rules chose the rows, so others' rows tell nothing |
-| `AFTER INSERT` | `add`, `then` | **not before**: Postgres looks at the right to add only after `BEFORE` triggers, so one would tell a status to somebody without the right |
+| `AFTER INSERT` | `add` with `"others"`, `then`, `matches` | **not before**: Postgres looks at the right to add only after `BEFORE` triggers, so one would tell a status to somebody without the right |
 | on join tables | `change` | links belong to their record |
 
 - All but `since` have `WHEN (row_security_active(...))`, as in `access.sql`. So who is bound can't differ from access, and
@@ -178,19 +194,25 @@ writes `decision` again.
 - A move with `needs` is refused unless the transaction is `READ COMMITTED`, Postgres's default. At the stricter levels it can miss a
   row that was added a moment ago (measured), and `SERIALIZABLE` helps only if everybody uses it.
 - `"delete": "never"` is no trigger: the right to delete isn't granted.
+- `since` runs last of the `BEFORE` ones. Otherwise the time it empties on the way back to `draft` would count as an edit of a locked row.
+- The functions name columns, and Postgres doesn't rename in them. So where a step renames or drops something that one names, it is written
+  again in the same transaction; otherwise a `backfill` in that revision fails (tried).
+- They are in a schema of their own, `scalars_rules`, which nobody else may use, so the API doesn't show them.
 - No trigger names a column in its definition (`UPDATE OF`, `WHEN`), so none stops Postgres from dropping a field.
 
 **Tried on Postgres 16 and 18** (2026-12-29, throwaway databases, SQL written by hand): each error above but `"never"`; a person without the right to add gets the
 rule's error and not the status; two decisions in one statement; two approvers at once (the second is refused, one decision
 stays); an unanswered row added while the parent is being finished (`not_ready`); deleting an expense takes rows below with it that nobody
-could delete alone; the owner's login isn't bound and can drop the field. Not tried: a changed link, join tables, speed,
-`needs` with many rows. The plan starts with those.
+could delete alone; the owner's login isn't bound and can drop the field. 
+Also a changed link (both ends count), an upsert into a finished inspection, links in join tables, one's own expense, and an amount that changes while it is
+decided. The rules cost about 0.04 ms for each row changed (50,000 rows: 0.2 s without, 2.1 to 2.5 s with), and finishing an inspection with 50,000 answers takes about
+10 ms.
 
 ## Held against the 13 apps
 
 | App | In JSON | Stays SQL or differs |
 | --- | --- | --- |
-| expenses | frozen when submitted or approved, moves, decisions, payments only on approved ones, decisions stay | the decision's amount must be the expense's; editing a rejected one takes two requests |
+| expenses | frozen when submitted or approved, moves, decisions, payments only on approved ones, decisions stay, nobody decides on their own, the amount is the one they saw | editing a rejected one takes two requests |
 | inspections | finished ones and their answers frozen, every answer has a result, no archived template, `finished_at` | at least one answer; copying the template's questions |
 | work orders | done only when the list is, closed ones' items and materials frozen, `closed_at` | none |
 | assets, hiring | no loan of a retired asset, no application to a closed opening | none |
@@ -202,12 +224,11 @@ could delete alone; the owner's login isn't bound and can drop the field. Not tr
 Files weren't part of the comparison (photos of an answer are also two links away). Contracts, notes and okrs have no
 such rules.
 
-**The amount of a decision is about money:** without its trigger, an approver with an old page approves an amount they never saw. The
-expenses app must keep that trigger.
+**A tag of a finished record can still be deleted** as a tag, and its links go with it: Postgres does that itself.
 
 ## What changes in the parts
 
-- **Contract:** the seven keys in `db-settings.json` and in the format's page; `set_db` steps can hold objects; the errors in
+- **Contract:** the eight keys in `db-settings.json` and in the format's page; `set_db` steps can hold objects; the errors in
   `scalars-access-1.md`.
 - **`check`** refuses each misuse above with the place and the reason, also a value that the enum doesn't have.
   It warns of a status that no move, `then` or default leads to.
@@ -240,30 +261,17 @@ expenses app must keep that trigger.
 1. **In the models, under `$db` (chosen).** They are true for everybody, so they aren't the roles'.
 2. A file of its own for how work moves on. It would name the same fields again, and renames would break it.
 
-`then` covers one app of the 13, fewer than the principle asks for. It is in because the owner chose to approve by a
+`then`, `matches` and `"others"` cover one app of the 13, fewer than the principle asks for. `matches` and `"others"` are in by the owner's choice: there it is about
+money, and self-approval is what others refuse by default. `then` is in because the owner chose to approve by a
 record, and without it every such app needs a trigger.
 
-## Open, for the owner
-
-**Nobody decides on their own expense, now or later?** It was left for the next design, on whose the linked row is. The research says to
-take this one case now: Frappe refuses self-approval by default. It would be one more condition, on the linked row's `created_by`:
-
-```json
-"add": { "expense.status": ["submitted"], "expense.created_by": "others" }
-```
-
-The person who adds the decision may not be the one who added the expense, `owner` included. A row that a program added is nobody's, so
-anybody may decide on it. Only `"others"`, only in `add`. Tried on Postgres 16 and 18.
-
-**The amount that the approver saw, as a setting?** `"matches": "expense.amount_cents"` on the decision's `amount_cents`: a new row is
-refused unless it sends the value that the linked row has now (`changed_meanwhile`, 409). It takes the place of the trigger that the expenses app
-would have to keep. Only one app needs it, but there it is about money. Tried in the same way, also while the amount changes.
+## Later
 
 More ideas from other projects, for later: `docs/research/2026-12-29-ideas-to-take.md`.
 
 ## Not in this
 
-- Whose the linked row is; rules that differ by role; "or"; more than one link away; freezing only some fields (one app).
+- Whose the linked row is, beyond `"others"`; rules that differ by role; "or"; more than one link away; freezing only some fields (one app).
 - `then` with a fixed value, or by a change instead of a new row. No app needs the first, and the second is a chain.
 - A log of all status changes.
 

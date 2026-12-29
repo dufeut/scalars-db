@@ -101,8 +101,8 @@ may not fit, and later would refuse the rows an app adds while a backfill runs. 
 - Known: a setting of a field that scalars doesn't have, such as `min`, is ignored without a word.
 
 Next: rules that depend on a status, also the status of a linked row. The design,
-`docs/superpowers/specs/2026-12-29-status-rules-design.md`, waits for the owner's approval; then
-its plan. After that: whose the linked row is; Studio's side of access; `api-gateway`.
+`docs/superpowers/specs/2026-12-29-status-rules-design.md`, is approved; the plan, `docs/superpowers/plans/2026-12-29-status-rules.md`,
+waits for the owner's review. After that: whose the linked row is; Studio's side of access; `api-gateway`.
 
 ## Running the tests
 
