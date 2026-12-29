@@ -238,6 +238,72 @@ func TestSetChanges(t *testing.T) {
 	})
 }
 
+func attackOwn(t *testing.T, pool *pgxpool.Pool) *scalarsdb.Result {
+	t.Helper()
+	res, err := run(t, pool, scalarsdb.Job{Action: scalarsdb.Attack, Bundle: ownBundle(), Roles: rolesOf(ownRoles)})
+	if err != nil {
+		t.Fatalf("attack: %v", err)
+	}
+	return res
+}
+
+func TestAttackKnowsSet(t *testing.T) {
+	note := `"public"."d_note"`
+	for _, b := range []struct{ name, sql, action, what string }{
+		{"as it should be", "", "", ""},
+		{"once, changed", `GRANT UPDATE (code) ON d_note TO ` + at.User, "change", "code"},
+		{"later, added", `GRANT INSERT (state) ON d_note TO ` + at.User, "add", "state"},
+		{"never, added", `GRANT INSERT (done) ON d_note TO ` + at.User, "add", "done"},
+		{"never, changed", `GRANT UPDATE (done) ON d_note TO ` + at.User, "change", "done"},
+		{"later, not changed", `REVOKE UPDATE (state) ON d_note FROM ` + at.User, "change", "is allowed, but fails"},
+		{"once, not added", `REVOKE INSERT (code) ON d_note FROM ` + at.User, "add", "is allowed, but fails"},
+	} {
+		t.Run(b.name, func(t *testing.T) {
+			onBoth(t, func(t *testing.T, env string) {
+				pool, _ := at.New(t, env)
+				mustRun(t, pool, ownJob(ownBundle(), nil))
+				if b.sql == "" {
+					noDrift(t, pool, ownBundle())
+					if res := attackOwn(t, pool); len(res.Findings) > 0 {
+						t.Error(show(res.Findings))
+					}
+					return
+				}
+				exec(t, pool, b.sql)
+				if res := attackOwn(t, pool); !found(res.Findings, note, b.action, b.what) {
+					t.Errorf("attack: not noticed; found\n%s", show(res.Findings))
+				}
+				if got := drift(t, pool, ownBundle()); len(got) == 0 {
+					t.Error("drift: not noticed")
+				}
+			})
+		})
+	}
+}
+
+// What drift says when the rules of one's own rows go, or what they stand on.
+func TestDriftKnowsOwnRows(t *testing.T) {
+	for sql, want := range map[string]string{
+		`ALTER POLICY scalars_delete ON d_note USING (workspace_id = (SELECT scalars_api.can('d:note', 'delete')))`:  "scalars_delete",
+		`ALTER POLICY scalars_read ON d_note_tags USING (workspace_id = (SELECT scalars_api.can('d:note', 'read')))`: "scalars_read",
+		`ALTER TABLE d_note ALTER COLUMN created_by DROP DEFAULT`:                                                    "created_by",
+		`ALTER TABLE d_note DROP COLUMN created_by CASCADE`:                                                          "created_by",
+		`DROP TABLE d_note CASCADE`:                         "d_note",
+		`GRANT UPDATE (created_by) ON d_note TO ` + at.User: "created_by",
+	} {
+		t.Run(want, func(t *testing.T) {
+			onBoth(t, func(t *testing.T, env string) {
+				pool, _ := at.New(t, env)
+				mustRun(t, pool, ownJob(ownBundle(), nil))
+				exec(t, pool, sql)
+				if got := strings.Join(drift(t, pool, ownBundle()), "\n"); !strings.Contains(got, want) {
+					t.Errorf("%s: drift says\n%s", sql, got)
+				}
+			})
+		})
+	}
+}
+
 // Rules of a join table name the record's table, which must not hold up what
 // happens to it.
 func TestRecordOfAJoinTableGoes(t *testing.T) {

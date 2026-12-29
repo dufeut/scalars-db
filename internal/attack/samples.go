@@ -150,6 +150,8 @@ func (a *attack) own(t *physical.Table, key, ws string) string {
 		return lit(a.ws[ws])
 	case key == "id":
 		return lit(a.ids[t.Key+ws])
+	case key == physical.AuthorKey:
+		return lit(a.staff[ws])
 	}
 	for _, fk := range t.ForeignKeys {
 		if fk.Columns[len(fk.Columns)-1] != key {
@@ -165,6 +167,13 @@ func (a *attack) own(t *physical.Table, key, ws string) string {
 
 // value is own for a try, which may be without a workspace.
 func (a *attack) value(t *physical.Table, key, ws string) string { return a.own(t, key, a.home(ws)) }
+
+// theirs makes the row of ws of t p's own. Of a join table it is the record
+// that has somebody who added it.
+func (a *attack) theirs(p *person, t *physical.Table, ws string) string {
+	record := a.Schema.Table(t.Model)
+	return "UPDATE " + tableName(record) + " SET " + column(record, physical.AuthorKey) + " = " + lit(p.id) + " WHERE " + column(record, physical.WorkspaceKey) + " = " + lit(a.ws[ws]) + "; "
+}
 
 // without deletes, as the owner, the row of ws of t and what holds it.
 func (a *attack) without(t *physical.Table, ws string) string {

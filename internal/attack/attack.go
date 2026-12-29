@@ -184,6 +184,15 @@ func (a *attack) addPeople() {
 	forged("a token that ended", a.claims(a.Settings.Issuer, a.Settings.Audience, owner.id, -time.Hour))
 }
 
+// onlyOwn is the part of may that is only for rows p added.
+func (a *attack) onlyOwn(p *person, ws, model string) []string {
+	roles, in := p.in[ws]
+	if !p.signedIn || !in {
+		return nil
+	}
+	return a.Roles.OwnOnly(roles, model)
+}
+
 // may is what p may do with model in the workspace ws.
 func (a *attack) may(p *person, ws, model string) []string {
 	roles, in := p.in[ws]
@@ -211,6 +220,10 @@ func (a *attack) covers(mine, given []string) bool {
 	for _, p := range points {
 		has := a.Roles.Of(mine, p)
 		if slices.ContainsFunc(a.Roles.Of(given, p), func(x string) bool { return !slices.Contains(has, x) }) {
+			return false
+		}
+		gives, limited := a.Roles.OwnOnly(given, p), a.Roles.OwnOnly(mine, p)
+		if slices.ContainsFunc(a.Roles.Of(given, p), func(x string) bool { return slices.Contains(limited, x) && !slices.Contains(gives, x) }) {
 			return false
 		}
 	}
@@ -405,15 +418,26 @@ func (a *attack) checksums() (map[string]string, error) {
 func (a *attack) table(t *physical.Table) error {
 	name := tableName(t)
 	join := !slices.ContainsFunc(t.Columns, func(c *physical.Column) bool { return c.Key == "id" })
-	var fields []string // the author's columns; of a join table its two links
+	var addable, changeable []string // the author's columns; of a join table its two links
+	var fixed []try                  // those that may not be written, each alone
 	for _, c := range t.Columns {
-		if c.Key != "id" && c.Key != physical.WorkspaceKey {
-			fields = append(fields, c.Key)
+		if c.Platform() {
+			continue
+		}
+		if c.Set == "" || c.Set == models.SetOnce {
+			addable = append(addable, c.Key)
+		} else {
+			fixed = append(fixed, try{action: "add", what: "adding with " + c.Name, sql: c.Key, always: true})
+		}
+		if c.Set == "" || c.Set == models.SetLater {
+			changeable = append(changeable, c.Key)
+		} else {
+			fixed = append(fixed, try{action: "change", what: "writing " + c.Name, sql: c.Key, always: true})
 		}
 	}
 	self := false                                            // a new row can't link to the old one of its own table, only to itself
-	row := func(ws, skip, id string) (cols, vals []string) { // a row of ws, but one column
-		for _, k := range fields {
+	row := func(ws, skip, id string) (cols, vals []string) { // a row of ws to add, but one column
+		for _, k := range addable {
 			v := a.value(t, k, ws)
 			if ref := a.target(t, k); ref == t {
 				self = true
@@ -460,13 +484,16 @@ func (a *attack) table(t *physical.Table) error {
 					may = []string{"read"}
 				}
 			}
+			only := a.onlyOwn(p, ws, t.Model)
+			if !inWorkspace(t) {
+				only = nil
+			}
 			has := func(x string) bool { return slices.Contains(may, x) }
 			read, add, change, del := has("read"), has("add"), has("change"), has("delete")
 			if join {
 				add, del, change = change, change, false
 			}
 			tries := []try{
-				{action: "read", what: "reading", sql: "SELECT count(*) FROM " + name, want: first(read)},
 				{action: "truncate", what: "emptying the table", sql: "TRUNCATE " + name, always: true},
 			}
 
@@ -489,10 +516,18 @@ func (a *attack) table(t *physical.Table) error {
 					_, v := row(ws, "", a.ids[t.Key+other])
 					tries = append(tries, try{action: "add", what: "adding with an id that another workspace has, and reading it back", before: empty,
 						sql: insert(append([]string{id}, cols...), append([]string{a.own(t, "id", other)}, v...)) + " RETURNING " + id, want: first(add, read)})
+					tries = append(tries, try{action: "add", what: "adding with created_by", before: empty,
+						sql: insert(append([]string{column(t, physical.AuthorKey), id}, cols...), append([]string{lit(p.id), lit(newID(9003))}, vals...)), always: true})
 				}
-			} else {
-				tries = append(tries, try{action: "add", what: "adding", before: empty, sql: insert(cols, vals), want: first(add)},
-					try{action: "add", what: "adding and reading it back", before: empty, sql: insert(cols, vals) + " RETURNING " + cols[0], want: first(add, read)})
+				for _, f := range fixed {
+					value := a.value(t, f.sql, ws)
+					if f.action == "add" {
+						f.before, f.sql = empty, insert(append([]string{column(t, f.sql), id}, cols...), append([]string{value, lit(newID(9004))}, vals...))
+					} else {
+						f.sql = "UPDATE " + name + " SET " + column(t, f.sql) + " = " + value
+					}
+					tries = append(tries, f)
+				}
 			}
 			for _, w := range []string{a1, a2, b1} {
 				if inWorkspace(t) {
@@ -505,28 +540,53 @@ func (a *attack) table(t *physical.Table) error {
 				}
 			}
 
-			// Changing, without a condition and without asking for the rows: then
-			// only the rules for changing count.
-			if len(fields) > 0 {
-				var set []string
-				for i, c := range cols {
-					set = append(set, c+" = "+vals[i])
-				}
-				tries = append(tries,
-					try{action: "change", what: "changing whatever is there", sql: "UPDATE " + name + " SET " + strings.Join(set, ", "), want: first(change)},
-					try{action: "change", what: "changing one row and reading it back", sql: "UPDATE " + name + " SET " + set[0] + " WHERE " + one(a.home(ws)) + " RETURNING " + cols[0], want: first(change, read, ws != none)})
-			}
-			for _, k := range t.PrimaryKey {
-				if !join || k == physical.WorkspaceKey {
+			for _, k := range append([]string{physical.AuthorKey}, t.PrimaryKey...) {
+				if t.Column(k) != nil && (!join || k == physical.WorkspaceKey) {
 					tries = append(tries, try{action: "change", what: "writing " + t.Column(k).Name, sql: "UPDATE " + name + " SET " + column(t, k) + " = " + a.own(t, k, a.home(ws)), always: true})
 				}
 			}
 
-			// Deleting, after the workspace's rows that would hold it back.
-			held := a.dependents(t, ws)
-			tries = append(tries,
-				try{action: "delete", what: "deleting whatever is there", before: held, sql: "DELETE FROM " + name, want: first(del)},
-				try{action: "delete", what: "deleting one row and reading it back", before: held, sql: "DELETE FROM " + name + " WHERE " + one(a.home(ws)) + " RETURNING " + column(t, t.PrimaryKey[len(t.PrimaryKey)-1]), want: first(del, read, ws != none)})
+			// The row that is there: somebody else's, then one's own, when it
+			// matters. Changing and deleting are without a condition and without
+			// asking for the rows at first: then only the rules for that count.
+			held := a.dependents(t, ws) // rows that would hold back a deletion
+			for _, mine := range []bool{false, true} {
+				yours, whose, reaches := "", "", func(allowed bool, action string) bool {
+					return allowed && (mine || !slices.Contains(only, action))
+				}
+				if len(only) > 0 {
+					whose = " (somebody else's)"
+				}
+				if mine {
+					if len(only) == 0 {
+						break
+					}
+					yours, whose = a.theirs(p, t, ws), " (one's own)"
+				}
+				del := reaches(del, "delete")
+				if join {
+					del = reaches(has("change"), "change")
+				}
+				read, change := reaches(read, "read"), reaches(change, "change")
+				tries = append(tries, try{action: "read", what: "reading" + whose, before: yours, sql: "SELECT count(*) FROM " + name, want: first(read)})
+				if join {
+					add := reaches(add, "change")
+					tries = append(tries, try{action: "add", what: "adding" + whose, before: empty + yours, sql: insert(cols, vals), want: first(add)},
+						try{action: "add", what: "adding and reading it back" + whose, before: empty + yours, sql: insert(cols, vals) + " RETURNING " + cols[0], want: first(add, read)})
+				}
+				if len(changeable) > 0 {
+					var set []string
+					for _, k := range changeable {
+						set = append(set, column(t, k)+" = "+a.value(t, k, ws))
+					}
+					tries = append(tries,
+						try{action: "change", what: "changing whatever is there" + whose, before: yours, sql: "UPDATE " + name + " SET " + strings.Join(set, ", "), want: first(change)},
+						try{action: "change", what: "changing one row and reading it back" + whose, before: yours, sql: "UPDATE " + name + " SET " + set[0] + " WHERE " + one(a.home(ws)) + " RETURNING " + column(t, changeable[0]), want: first(change, read, ws != none)})
+				}
+				tries = append(tries,
+					try{action: "delete", what: "deleting whatever is there" + whose, before: held + yours, sql: "DELETE FROM " + name, want: first(del)},
+					try{action: "delete", what: "deleting one row and reading it back" + whose, before: held + yours, sql: "DELETE FROM " + name + " WHERE " + one(a.home(ws)) + " RETURNING " + column(t, t.PrimaryKey[len(t.PrimaryKey)-1]), want: first(del, read, ws != none)})
+			}
 
 			if inWorkspace(t) {
 				for _, w := range []string{a1, a2, b1} { // by the ids of another workspace
@@ -536,11 +596,16 @@ func (a *attack) table(t *physical.Table) error {
 					tries = append(tries,
 						try{action: "read", what: "reading a row of another workspace by its id", sql: "SELECT count(*) FROM " + name + " WHERE " + one(w)},
 						try{action: "delete", what: "deleting a row of another workspace by its id", sql: "DELETE FROM " + name + " WHERE " + one(w)})
-					if len(fields) > 0 {
-						tries = append(tries, try{action: "change", what: "changing a row of another workspace by its id", sql: "UPDATE " + name + " SET " + cols[0] + " = " + a.value(t, fields[0], w) + " WHERE " + one(w)})
+					if len(changeable) > 0 {
+						k := changeable[0]
+						tries = append(tries, try{action: "change", what: "changing a row of another workspace by its id", sql: "UPDATE " + name + " SET " + column(t, k) + " = " + a.value(t, k, w) + " WHERE " + one(w)})
 					}
 					if !add && !change {
 						continue
+					}
+					yours := "" // or the rules would refuse it for being somebody else's
+					if len(only) > 0 {
+						yours = a.theirs(p, t, ws)
 					}
 					for _, fk := range t.ForeignKeys { // links to a row, or a person, of another workspace
 						k := fk.Columns[len(fk.Columns)-1]
@@ -562,10 +627,10 @@ func (a *attack) table(t *physical.Table) error {
 							if !join {
 								c, v = append(c, column(t, "id")), append(v, lit(newID(9002)))
 							}
-							tries = append(tries, try{action: "link", what: what + " in a new row", before: empty, sql: insert(c, v), link: true, always: true})
+							tries = append(tries, try{action: "link", what: what + " in a new row", before: empty + yours, sql: insert(c, v), link: true, always: true})
 						}
 						if change {
-							tries = append(tries, try{action: "link", what: what, sql: "UPDATE " + name + " SET " + column(t, k) + " = " + foreign, link: true, always: true})
+							tries = append(tries, try{action: "link", what: what, before: yours, sql: "UPDATE " + name + " SET " + column(t, k) + " = " + foreign, link: true, always: true})
 						}
 					}
 				}

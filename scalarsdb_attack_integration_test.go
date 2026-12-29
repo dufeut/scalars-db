@@ -31,7 +31,9 @@ func deskRoles(version int) []byte {
 		"agent":{"%[2]s:*":"write","crm:*":"read","$members":{"read":"all","add":"all"}},
 		"lead":{"*":"full","$members":"full","$workspace":"write"},
 		"reporter":{"%[1]s":{"read":"all","add":"all"}},
-		"blind":{"crm:customer":["add"]},
+		"blind":{"crm:customer":{"add":"all"}},
+		"asker":{"%[1]s":{"read":"own","add":"all"},"crm:*":{"read":"own","add":"all","change":"own"}},
+		"writer":{"*":{"read":"all","add":"all","change":"own","delete":"own"},"$members":"full"},
 		"sales":{"*":"read","crm:*":"full","%[1]s":"none"}}`, ticket, desk))
 }
 
