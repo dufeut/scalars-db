@@ -64,7 +64,7 @@ Postgres generator are recorded in
     added, the linked row's status becomes the value of that field.
   - `$db` of a field: `moves`, on a status, lists for each status those it may become. `needs`, on a status, says what every
     row below must have to reach it: `{ "<status>": { "model.field": [values] } }`, with `domain:model.field` for another
-    domain. `matches`, `"link.field"`: a new row must send the value that field has now. `since`, on a `date_time`: since
+    domain. `matches`, `"link.field"`: a new row must send the value that field has now. `since`, on a `date_time` without a `default`: since
     when the row's own fields have these values.
   - The three renames also rename in them, in every model of the file, without a rewrite listed; removing a field that
     one of them names is refused. In a `set_db` step they are objects, but for `matches` and `"never"`.

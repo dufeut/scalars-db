@@ -149,7 +149,7 @@ undo that: it is refused if `add` allows a value that is enough and the field ha
 **`since`** is filled in when the status enters the list, kept while it stays in it, and emptied when it leaves. Only entering and
 leaving do something, so rows from before the setting stay as they are. It follows
 the status for everybody, also for a `then` and for the owner's programs, which may give a time of their own when it enters.
-It needs a nullable field, and `"set": "never"` where there is access.
+It needs a nullable field without a `default`, which would give a new draft a time, and `"set": "never"` where there is access.
 
 **Who is bound.** Everybody who comes through the API, `owner` too; not the login that owns the tables. That is
 exactly who the access rules bind. So all but `since` need a model with access `workspace`. Roles keep saying *who* may
@@ -175,7 +175,7 @@ The detail names the model, the field, its status and those that are allowed, ne
 - **A request that touches many rows is refused as a whole** if one of them is locked. Rows that a person's roles don't let
   them change are still skipped without a word, as today.
 - Who may add to a row can learn its status, and the value that `matches` compares, by trying, also without the right to read it. Nobody without the right to
-  add does, nor anybody of another workspace.
+  add or change does (who may change a row learns the status of a parent by linking to it), nor anybody of another workspace.
 
 ## How it works
 

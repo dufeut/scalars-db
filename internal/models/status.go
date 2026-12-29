@@ -633,6 +633,9 @@ func (r *statusReader) since(name string, def, v any) ([]Since, string) {
 	if !IsNullable(r.f, r.d, def, r.cat) {
 		return nil, "the field must be nullable, as it is empty at other times"
 	}
+	if db, _ := fieldDB(def); db != nil && has(db, defaultKey) {
+		return nil, fmt.Sprintf("it can't have a %q, which would give a new row a time in any status", defaultKey)
+	}
 	if AccessOf(r.f, r.d, r.m) == AccessWorkspace {
 		if why := r.whyNotSet(name, SetNever, "as the database fills it in"); why != "" {
 			return nil, why

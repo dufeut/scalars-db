@@ -71,7 +71,7 @@ issuer, and accepts a token without an audience or an end.
 - The rights of each role, in `scalars-roles/1`. The actions are `read`, `add`, `change`, `delete`,
   each for all rows or only for those the person added (`created_by`, their `sub`).
 - When something can be done, in the bundle too: rules on a status. They hold for every role, `owner` too, and are looked at
-  after the rights, so nobody without the right to add learns a status.
+  after the rights, so nobody without the right to add or change learns a status.
 - Closed unless allowed. The wall holds whatever the roles say.
 
 ## Who is in which workspace

@@ -620,6 +620,43 @@ func TestDecision(t *testing.T) {
 	})
 }
 
+// What gets past the rules, as docs/access.md says: a function with the owner's
+// rights, and what Postgres itself does when a row that others link to goes.
+func TestStatusPassedBy(t *testing.T) {
+	raw := inWorkspaces(`{"period":{"open":"boolean"},
+		"expense":{"$db":{"change":{"period.open":[true]}},"title":"string",
+			"period":{"type":"link","to":"period","nullable":true,"$db":{"on_delete":"set_null"}},
+			"payer":{"type":"string","nullable":true,"$db":{"person":"member","on_delete":"set_null"}},
+			"status":{"type":"enum","values":["submitted","approved"],"$db":{"default":"submitted","set":"later"}}},
+		"decision":{"$db":{"add":{"expense.status":["submitted"]},"then":{"expense.status":"decision"},"delete":"never"},
+			"expense":{"type":"link","to":"expense","$db":{"set":"once","on_delete":"cascade"}},"decision":{"type":"enum","values":["approved"],"$db":{"set":"once"}}},
+		"share":{"$db":{"delete":{"expense.status":["submitted"]}},"expense":{"type":"link","to":"expense"},
+			"who":{"type":"string","$db":{"person":"member","on_delete":"cascade"}}}}`)
+	onBoth(t, func(t *testing.T, env string) {
+		s := newStatusDB(t, env, raw, nil)
+		s.owner(`INSERT INTO d_period (workspace_id, id, open) VALUES ($ws, #30, false);
+			INSERT INTO d_expense (workspace_id, id, title, period_id, payer, status) VALUES ($ws, #10, 'x', #30, 'reader', 'submitted'), ($ws, #11, 'x', #30, NULL, 'approved');
+			INSERT INTO d_decision (workspace_id, id, expense_id, decision) VALUES ($ws, #20, #11, 'approved');
+			INSERT INTO d_share (workspace_id, id, expense_id, who) VALUES ($ws, #40, #11, 'reader')`)
+		exec(t, s.pool, `CREATE FUNCTION approve(e uuid) RETURNS void LANGUAGE sql SECURITY DEFINER AS $$ INSERT INTO public.d_decision (expense_id, decision) VALUES (e, 'approved') $$`)
+		exec(t, s.pool, `GRANT EXECUTE ON FUNCTION approve TO `+at.User)
+		s.try("boss", 1, `INSERT INTO d_decision (expense_id, decision) VALUES (#10, 'approved')`, `SELECT FROM d_expense WHERE id = #10 AND status = 'approved'`)
+		s.try("boss", 1, `SELECT approve(#10)`, `SELECT FROM d_expense e JOIN d_decision ON expense_id = e.id WHERE e.id = #10 AND status = 'submitted'`)
+
+		const rename, noPeriod = `UPDATE d_expense SET title = 'y' WHERE id = #10`, `DELETE FROM d_period WHERE id = #30`
+		s.try("boss", wrongStatus, rename)
+		s.try("boss", 1, noPeriod, rename)
+
+		const leaves = `DELETE FROM scalars_access.members WHERE user_id = 'reader'`
+		s.try("boss", wrongStatus, `UPDATE d_expense SET payer = NULL WHERE id = #10`)
+		s.try("boss", 1, leaves, `SELECT FROM d_expense WHERE id = #10 AND payer IS NULL`)
+		s.try("boss", wrongStatus, `DELETE FROM d_share`)
+		s.try("boss", 0, leaves, `SELECT FROM d_share`)
+		s.try("boss", refusedRight, `DELETE FROM d_decision`)
+		s.try("boss", 0, leaves, `DELETE FROM d_expense WHERE id = #11`, `SELECT FROM d_decision`)
+	})
+}
+
 // Errors come in their order also when each is about another row.
 func TestDecisionOnTwo(t *testing.T) {
 	const thing = `{"$db":{"access":"workspace"},"open":"boolean","n":{"type":"int32","$db":{"default":1}}}`
@@ -962,15 +999,7 @@ func TestTwoDecideAtOnce(t *testing.T) {
 		if got := holder.end(nil); got != "" {
 			t.Fatal(got)
 		}
-		var first, second string
-		select {
-		case err := <-one.done:
-			first = one.end(err)
-			second = two.end(<-two.done)
-		case err := <-two.done:
-			first = two.end(err)
-			second = one.end(<-one.done)
-		}
+		first, second := endBoth(one, two)
 		if first != "" || second != wrongStatus {
 			t.Errorf("the first: %q, the second: %q", first, second)
 		}
@@ -978,6 +1007,71 @@ func TestTwoDecideAtOnce(t *testing.T) {
 			t.Errorf("afterwards: %s", got)
 		}
 	})
+}
+
+// Two people at once make a trigger of the author's change the same linked row.
+// The rules hold it by then, each with a lock that the other's change waits for,
+// so the trigger must have locked it before them, as the page shows.
+func TestStatusPageLocksFirst(t *testing.T) {
+	raw, triggers := statusPage(t)
+	answer := func(id string) string { return `UPDATE app_answer SET result = 'ok' WHERE id = ` + id }
+	reply := func(string) string { return `INSERT INTO app_answer (inspection_id, question) VALUES (#10, 'y')` }
+	for name, c := range map[string]struct {
+		does   func(id string) string
+		before string // the trigger that locks is dropped
+		want   string // of the two, in order of the text
+	}{
+		"two changes":                  {answer, "", `["" ""]`},
+		"two new rows":                 {reply, "", `["" ""]`},
+		"two changes without the lock": {answer, `DROP TRIGGER a_lock_inspection ON app_answer`, `["" "40P01"]`},
+		"two new rows without it":      {reply, `DROP TRIGGER a_lock_inspection ON app_answer`, `["" "40P01"]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBoth(t, func(t *testing.T, env string) {
+				s := newStatusDB(t, env, raw, nil)
+				exec(t, s.pool, triggers[1])
+				if c.before != "" {
+					exec(t, s.pool, c.before)
+				}
+				s.owner(`INSERT INTO app_inspection (workspace_id, id, title) VALUES ($ws, #10, 'x');
+					INSERT INTO app_answer (workspace_id, id, inspection_id, question) VALUES ($ws, #20, #10, 'x'), ($ws, #21, #10, 'x');
+					UPDATE app_inspection SET answered_at = NULL`)
+				holder, one, two := s.session(""), s.session("boss"), s.session("all")
+				// It lets the rules look, and no one change: so both have looked
+				// before either goes on.
+				if err := holder.run(`SELECT FROM app_inspection WHERE id = #10 FOR SHARE`); err != nil {
+					t.Fatal(err)
+				}
+				one.waits(c.does("#20"), holder)
+				two.waits(c.does("#21"), holder, one)
+				if got := holder.end(nil); got != "" {
+					t.Fatal(got)
+				}
+				first, second := endBoth(one, two)
+				got := []string{first, second}
+				slices.Sort(got)
+				if fmt.Sprintf("%q", got) != c.want {
+					t.Errorf("%q, want %s", got, c.want)
+				}
+				if n := count(t, s.pool, `SELECT count(*) FROM app_inspection WHERE answered_at IS NOT NULL`); n != 1 {
+					t.Error("the inspection wasn't touched")
+				}
+			})
+		})
+	}
+}
+
+// endBoth ends two requests that run, in the order in which they come back.
+func endBoth(one, two *session) (first, second string) {
+	select {
+	case err := <-one.done:
+		first = one.end(err)
+		second = two.end(<-two.done)
+	case err := <-two.done:
+		first = two.end(err)
+		second = one.end(<-one.done)
+	}
+	return first, second
 }
 
 func oneOf(t *testing.T, s statusDB, sql string) string {

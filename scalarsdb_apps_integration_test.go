@@ -311,8 +311,10 @@ INSERT INTO inspections_answer (workspace_id, id, inspection_id, question, posit
 	}))
 }
 
-// What docs/access.md shows for rules on a status is tried as it stands there.
-func TestStatusPage(t *testing.T) {
+// statusPage is what docs/access.md shows for rules on a status, as it stands
+// there: its samples as a bundle, and its two examples of triggers.
+func statusPage(t *testing.T) (raw []byte, triggers []string) {
+	t.Helper()
 	page, err := os.ReadFile("docs/access.md")
 	if err != nil {
 		t.Fatal(err)
@@ -326,17 +328,23 @@ func TestStatusPage(t *testing.T) {
 		}
 		return all
 	}
-	samples, trigger := blocks("json"), blocks("sql")
-	if len(samples) != 2 || len(trigger) != 1 {
-		t.Fatalf("%d samples and %d triggers in the page", len(samples), len(trigger))
+	samples, triggers := blocks("json"), blocks("sql")
+	if len(samples) != 2 || len(triggers) != 2 {
+		t.Fatalf("%d samples and %d examples of triggers in the page", len(samples), len(triggers))
 	}
 	const access = `{"kind":"set_db","target":{"level":"project"},"key":"access","%s":"workspace"},{"kind":"set_db","target":{"level":"project"},"key":"id_default","%[1]s":"uuidv7"}`
 	const domain = `{"kind":"%s_domain","name":"app","contents":{%s}}`
 	models := strings.Join(samples, ",")
-	raw := bundletest.Make("p", [2]string{"[" + fmt.Sprintf(access, "to") + "," + fmt.Sprintf(domain, "add", models) + "]", "[" + fmt.Sprintf(domain, "remove", models) + "," + fmt.Sprintf(access, "from") + "]"})
+	return bundletest.Make("p", [2]string{"[" + fmt.Sprintf(access, "to") + "," + fmt.Sprintf(domain, "add", models) + "]", "[" + fmt.Sprintf(domain, "remove", models) + "," + fmt.Sprintf(access, "from") + "]"}), triggers
+}
+
+func TestStatusPage(t *testing.T) {
+	raw, triggers := statusPage(t)
 	onBoth(t, func(t *testing.T, env string) {
 		s := newStatusDB(t, env, raw, nil)
-		exec(t, s.pool, trigger[0])
+		for _, sql := range triggers {
+			exec(t, s.pool, sql)
+		}
 		s.owner(`INSERT INTO app_inspection (workspace_id, id, title) VALUES ($ws, #10, 'answered'), ($ws, #11, 'without answers'), ($ws, #12, 'not yet');
 			INSERT INTO app_answer (workspace_id, inspection_id, question, result) VALUES ($ws, #10, 'x', 'ok'), ($ws, #12, 'x', NULL)`)
 		finish := `UPDATE app_inspection SET status = 'finished' WHERE id = `

@@ -93,6 +93,7 @@ An inspection that finishes only when every question is answered, and is then a 
   "$db": { "add": { "template.archived": [false] }, "change": { "status": ["draft"] }, "delete": { "status": ["draft"] } },
   "template": { "type": "link", "to": "template", "nullable": true, "$db": { "set": "once" } },
   "title": "string",
+  "answered_at": { "type": "date_time", "nullable": true, "$db": { "set": "never" } },
   "status": {
     "type": "enum", "values": ["draft", "finished"],
     "$db": {
@@ -135,7 +136,7 @@ What each needs, or `check` refuses it:
   not as JSON. `"others"`: `"set": "once"` on its link.
 - `needs`: a required enum; in the model below exactly one link to this model, and `add` and `change` on this very status,
   neither allowing the one that needs something. The field below may be empty; that isn't ready.
-- `since`: a nullable `date_time`, with `"set": "never"` where the model has access `workspace`, and only fields of the row itself.
+- `since`: a nullable `date_time` without a `default`, with `"set": "never"` where the model has access `workspace`, and only fields of the row itself.
 
 How they work:
 
@@ -163,6 +164,15 @@ How they work:
 - Rows that are there are neither checked nor changed when a setting is added.
 - `check` refuses a setting that can't work, with the place and the reason, and warns of a status that nothing leads to.
 
+What gets past them:
+
+- **The login that owns the tables, and your own `SECURITY DEFINER` functions**, are free, and `then` doesn't run for them either: a program that adds a
+  decision must set the expense's status itself. Only `since` is for every login.
+- **What the database does by `on_delete`.** A decision with `"delete": "never"` goes with its expense. A member who
+  leaves empties a `person` field of a locked row, or takes the row along with `cascade`.
+- **`set_null` on a link unlocks a row**, as an empty link has nothing to check: an expense under a closed period can be changed once
+  the period is deleted. Give the period a `delete` too, or the link `"on_delete": "restrict"`.
+
 ### What doesn't fit
 
 The settings are for what many apps need. The rest is an ordinary trigger of yours. This one asks for
@@ -182,12 +192,44 @@ CREATE TRIGGER z_has_answers BEFORE UPDATE ON app_inspection
   FOR EACH ROW EXECUTE FUNCTION inspection_has_answers();
 ```
 
+**A trigger that changes the linked row must lock it first.** The rules hold that row so that its status stays, and
+two people at once would each wait for the other: one gets `40P01` (deadlock). So a first trigger, whose name sorts
+before `scalars_`, takes the stronger lock. Here each answer writes down when its inspection was last answered:
+
+```sql
+CREATE FUNCTION answer_locks_inspection() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  PERFORM FROM public.app_inspection
+    WHERE workspace_id = NEW.workspace_id AND id = NEW.inspection_id FOR NO KEY UPDATE;
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER a_lock_inspection BEFORE INSERT OR UPDATE ON app_answer
+  FOR EACH ROW EXECUTE FUNCTION answer_locks_inspection();
+
+CREATE FUNCTION answer_touches_inspection() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  UPDATE public.app_inspection SET answered_at = now()
+    WHERE workspace_id = NEW.workspace_id AND id = NEW.inspection_id;
+  RETURN NULL;
+END $$;
+
+CREATE TRIGGER z_touch_inspection AFTER INSERT OR UPDATE ON app_answer
+  FOR EACH ROW EXECUTE FUNCTION answer_touches_inspection();
+```
+
+They are `SECURITY DEFINER` because nobody may write `answered_at` through the API. Such a function passes all rules, so it must name
+the workspace itself.
+
 - Run it as the login that runs `apply`, after `apply`. `PT409` becomes HTTP 409.
 - **The name decides the order.** Postgres runs a row's `BEFORE` triggers by name, and those of the settings are called
   `scalars_1_rules` and `scalars_2_since`. A name after them, such as `z_...`, runs when the rules hold and the
-  time is filled in, and what it changes itself isn't checked any more: right for an `updated_at`. What a trigger with a name
-  before them, such as `a_...`, changes is checked as if the person had sent it.
-- It binds every login, a program of yours too. It reads other tables with the rights of the person who asks.
+  time is filled in, and what it changes in its own row isn't checked any more: right for an `updated_at`. What a trigger with a name
+  before them, such as `a_...`, changes there is checked as if the person had sent it. For a lock on the linked row only
+  a name before them will do.
+- It binds every login, a program of yours too. Unless it is `SECURITY DEFINER`, it reads other tables with the rights of the person who asks.
 - The functions of the settings are in the schema `scalars_rules`, which is made again as needed: put nothing of yours there.
   `apply`, `rollback` and `drift` leave your triggers alone. So when a field is renamed, change your function too.
 - Leave columns out of the `CREATE TRIGGER` line (`UPDATE OF`, `WHEN`): Postgres would then refuse to drop them in a
@@ -311,7 +353,7 @@ From requests:
 | `sign_in` | 401 | no user, or the token ended or has no `exp`, or its issuer or audience isn't the one given to `apply` |
 | `choose_workspace` | 400 | send `X-Workspace-Id` with an id |
 | `not_allowed_in_workspace` | 403 | not a member, or there is no such workspace |
-| `not_allowed` | 403 | a member, whose roles don't allow this. Who may not add never learns a status |
+| `not_allowed` | 403 | a member, whose roles don't allow this. Who may not add or change never learns a status |
 | `wrong_status` | 409 | `add`, `change` or `delete` doesn't hold now; the details name the field, its status and those that are allowed |
 | `wrong_move` | 409 | `moves` doesn't lead there |
 | `not_ready` | 409 | a row below doesn't have what `needs` asks for |
@@ -359,7 +401,8 @@ From the commands:
   of their workspace has a unique value, or an id. Never of another workspace.
 - When a record goes, rows that link to it with `cascade` go too, whoever added them.
 - `drift` doesn't report triggers you put on the models' own tables, only those it made itself.
-- Who may add to a row can find out its status, and the value that `matches` compares, by trying, also without the right to read it.
+- Who may add to a row, or change the link of one so that it leads there, can find out its status by trying, also without
+  the right to read it. Who may add can find out the value that `matches` compares, too.
 - A request that is running when somebody is removed still ends normally.
 - One org alone can't be restored from a backup.
 - A filter on a decimal, or for text inside a text, uses no index beside row

@@ -232,6 +232,8 @@ func TestStatusRefused(t *testing.T) {
 		// since.
 		"since on a date":           {exp(`"closed_at":{"type":"date_time"`, `"closed_at":{"type":"date"`), `expenses:expense.closed_at: $db "since": only a date_time`},
 		"since on a required field": {exp(`"type":"date_time","nullable":true,"$db":{`, `"type":"date_time","$db":{"default":"now",`), `must be nullable`},
+		"since with a default":      {exp(`"set":"never",`, `"set":"never","default":"now",`), `expenses:expense.closed_at: $db "since": it can't have a "default"`},
+		"without access either":     {`{"d":{"m":{"on":"boolean","at":` + strings.Replace(sinceOn, `"since"`, `"default":"now","since"`, 1) + `}}}`, `it can't have a "default"`},
 		"since given by people":     {exp(`"set":"never",`, ``), `needs "set": "never"`},
 
 		// Models that have no such rules.

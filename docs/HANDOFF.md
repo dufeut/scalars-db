@@ -119,7 +119,8 @@ plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.
   template's questions into a new inspection.
 - Known: `attack` can't try `needs_read_committed`, as it is one transaction, and sees only that the function changed. It tries one
   allowed and one forbidden value for each condition, and warns of what it can't try.
-- Known: two approvers at the same instant can get `40P01` when the status is part of a `unique`.
+- Known: two approvers at the same instant can get `40P01` when the status is part of a `unique`. So can an author's trigger that changes
+  the linked row without locking it first; the page says how, and `TestStatusPageLocksFirst` shows both.
 
 **Known, not fixed, both older than the rules on a status:**
 
