@@ -181,7 +181,6 @@ func TestStatusBreaksAreNoticed(t *testing.T) {
 	}
 }
 
-// The signed-in role is the server's, so this one has a role of its own.
 // TestStatusBreaksTogether opens holes in tables that have nothing to do with
 // each other, all in one database, as that takes less time.
 func TestStatusBreaksTogether(t *testing.T) {
@@ -225,6 +224,7 @@ func TestStatusBreaksTogether(t *testing.T) {
 	})
 }
 
+// The signed-in role is the server's, so this one has a role of its own.
 func TestBreakBypass(t *testing.T) {
 	const role = "scalars_test_bypass"
 	onBoth(t, func(t *testing.T, env string) {

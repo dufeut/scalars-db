@@ -576,35 +576,36 @@ func (a *attack) table(t *physical.Table) error {
 			}
 
 			// Adding, where the workspace has none: what is unique can't hide the answer.
-			var possible bool
-			fresh, possible = a.fresh(p, t, a.home(ws), nil)
-			if possible {
-				if err := fresh.build(false); a.taken(t, "adding", err) {
-					possible = false
-				} else if err != nil {
-					return err
-				}
+			adding := "" // what stops it, as in allowing
+			ok := false
+			if fresh, ok = a.fresh(p, t, a.home(ws), nil); !ok {
+				adding = wrongStatus
+			} else if err := fresh.build(false); a.taken(t, "adding", err) {
+				adding = unknown
+			} else if err != nil {
+				return err
 			}
-			if !possible {
+			if adding != "" {
 				fresh = a.world(p, t, a.home(ws))
 			}
-			toDelete, deletable, err := a.allowing(p, t, a.home(ws), func(r *models.StatusRules) []models.Condition { return r.Delete })
+			toDelete, deleting, err := a.allowing(p, t, a.home(ws), func(r *models.StatusRules) []models.Condition { return r.Delete })
 			if err != nil {
 				return err
 			}
-			toChange, movable, err := a.allowing(p, t, a.home(ws), func(r *models.StatusRules) []models.Condition { return r.Change })
+			toChange, changing, err := a.allowing(p, t, a.home(ws), func(r *models.StatusRules) []models.Condition { return r.Change })
 			if err != nil {
 				return err
 			}
-			// unless is the error of a rule that no status satisfies.
-			unless := func(ok, allowed bool) (code string) {
-				if !ok && allowed {
-					code = wrongStatus
+			// stopped is the error for who may do it otherwise.
+			stopped := func(by string, allowed bool) string {
+				if !allowed {
+					return ""
 				}
-				return code
+				return by
 			}
 			empty := a.without(t, ws) + fresh.sql
-			if join {
+			if join { // adding a link changes its record
+				adding = changing
 				empty += toChange.sql
 			}
 			cols, vals := row(ws, "", "")
@@ -664,12 +665,6 @@ func (a *attack) table(t *physical.Table) error {
 				}
 			}
 
-			for i := range tries {
-				if tries[i].action == "add" && tries[i].want > 0 && !possible {
-					tries[i].want, tries[i].code = 0, wrongStatus
-				}
-			}
-
 			// The row that is there: somebody else's, then one's own, when it
 			// matters. Changing and deleting are without a condition and without
 			// asking for the rows at first: then only the rules for that count.
@@ -708,8 +703,8 @@ func (a *attack) table(t *physical.Table) error {
 						try{action: "change", what: "changing one row and reading it back" + whose, before: yours, sql: "UPDATE " + name + " SET " + set[0] + " WHERE " + one(a.home(ws)) + " RETURNING " + column(t, changeable[0]), want: first(change, read, ws != none)})
 				}
 				tries = append(tries,
-					try{action: "delete", what: "deleting whatever is there" + whose, before: held + toDelete.sql + yours, sql: "DELETE FROM " + name, want: first(del, deletable), code: unless(deletable, del), always: never},
-					try{action: "delete", what: "deleting one row and reading it back" + whose, before: held + toDelete.sql + yours, sql: "DELETE FROM " + name + " WHERE " + one(a.home(ws)) + " RETURNING " + column(t, t.PrimaryKey[len(t.PrimaryKey)-1]), want: first(del, read, ws != none, deletable), code: unless(deletable, del && read && ws != none), always: never})
+					try{action: "delete", what: "deleting whatever is there" + whose, before: held + toDelete.sql + yours, sql: "DELETE FROM " + name, want: first(del, deleting == ""), code: stopped(deleting, del), always: never},
+					try{action: "delete", what: "deleting one row and reading it back" + whose, before: held + toDelete.sql + yours, sql: "DELETE FROM " + name + " WHERE " + one(a.home(ws)) + " RETURNING " + column(t, t.PrimaryKey[len(t.PrimaryKey)-1]), want: first(del, read, ws != none, deleting == ""), code: stopped(deleting, del && read && ws != none), always: never})
 			}
 
 			if inWorkspace(t) {
@@ -754,11 +749,17 @@ func (a *attack) table(t *physical.Table) error {
 							tries = append(tries, try{action: "link", what: what + " in a new row", before: empty + yours, sql: insert(c, v), link: true, always: true})
 						}
 						if change {
-							tries = append(tries, try{action: "link", what: what, before: toChange.sql + yours, sql: "UPDATE " + name + " SET " + column(t, k) + " = " + foreign, link: true, always: true, code: unless(movable, true)})
+							tries = append(tries, try{action: "link", what: what, before: toChange.sql + yours, sql: "UPDATE " + name + " SET " + column(t, k) + " = " + foreign, link: true, always: true, code: changing})
 						}
 					}
 				}
 			}
+			for i := range tries {
+				if tries[i].action == "add" && tries[i].want > 0 && adding != "" {
+					tries[i].want, tries[i].code = 0, adding
+				}
+			}
+			tries = slices.DeleteFunc(tries, func(t try) bool { return t.code == unknown })
 			for i := range tries {
 				tries[i].wide = fresh.wide || toDelete.wide || toChange.wide
 			}

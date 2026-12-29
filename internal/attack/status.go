@@ -21,6 +21,9 @@ const (
 	// No try can meet it: all of them are in one transaction, and that is READ
 	// COMMITTED. That the functions have it is for drift to say.
 	needsReadCommitted = "PT500 needs_read_committed"
+	// Not one of the database's: attack can't tell what must come, so it leaves
+	// the try out.
+	unknown = "unknown"
 )
 
 // tells: whether an error says something of a status, which is for nobody
@@ -86,8 +89,9 @@ func (a *attack) fresh(p *person, t *physical.Table, ws string, broken *models.C
 
 // allowing is a world in which all that list gives of the rules of t holds,
 // without more rows of t itself. Of a join table it is change of its record that counts.
-// It is false when no status does that, as a row may link to itself.
-func (a *attack) allowing(p *person, t *physical.Table, ws string, list func(*models.StatusRules) []models.Condition) (*world, bool, error) {
+// stops is wrongStatus when no status does that, as a row may link to itself, and
+// unknown when attack found no rows for it; the world is then as it was.
+func (a *attack) allowing(p *person, t *physical.Table, ws string, list func(*models.StatusRules) []models.Condition) (w *world, stops string, err error) {
 	var conditions []models.Condition
 	join := t.Key != t.Model
 	if join {
@@ -95,23 +99,23 @@ func (a *attack) allowing(p *person, t *physical.Table, ws string, list func(*mo
 	} else if t.Status != nil {
 		conditions = list(t.Status)
 	}
-	w := a.world(p, t, ws)
+	w = a.world(p, t, ws)
 	if t.Access != models.AccessWorkspace || len(conditions) == 0 {
-		return w, true, nil
+		return w, "", nil
 	}
 	if !join { // more rows of the record are in nobody's way
 		conditions = w.alone(conditions)
 	}
 	if !w.hold(conditions, nil) {
-		return a.world(p, t, ws), false, nil
+		return a.world(p, t, ws), wrongStatus, nil
 	}
 	if err := w.build(false); a.taken(t, "changing or deleting", err) {
-		return a.world(p, t, ws), false, nil
+		return a.world(p, t, ws), unknown, nil
 	} else if err != nil {
-		return w, false, err
+		return w, "", err
 	}
 	w.place()
-	return w, true, nil
+	return w, "", nil
 }
 
 // ofRecord is what must hold for a change of the record of the join table t.
@@ -240,7 +244,7 @@ func (a *attack) untried(t *physical.Table) {
 			look(ruled(key, c), why)
 		}
 	}
-	const why = "no row that is possible breaks it alone"
+	const why = "attack found no rows that break it alone"
 	conditions("add", why, t.Status.Add)
 	conditions("delete", why, t.Status.Delete)
 	if later := writable(t, models.SetLater); len(later) > 0 {
@@ -423,8 +427,9 @@ func (s *trier) changing() {
 			if of := a.target(t, e.key); of == nil {
 				v = w.member(s.ws)
 			} else {
+				state, _ := allowed(t, e.key, of) // or it would be no edit
 				var err error
-				if v, err = w.another(of, s.ws, "", allowed(slices.Concat(rules.Change, rules.Add), e.key, of)); !s.made(what, err) {
+				if v, err = w.another(of, s.ws, "", state); !s.made(what, err) {
 					return "", false
 				}
 			}
@@ -530,17 +535,20 @@ func (s *trier) changing() {
 	}
 }
 
-// allowed is what list wants of a row of of that link leads to.
-func allowed(list []models.Condition, link string, of *physical.Table) map[string]string {
-	state := map[string]string{}
+// allowed is what a row of of must be like for link to lead to it before and
+// after a change; false when nothing is.
+func allowed(t *physical.Table, link string, of *physical.Table) (map[string]string, bool) {
+	list, state := slices.Concat(t.Status.Change, t.Status.Add), map[string]string{}
 	for _, c := range list {
 		if c.Link == link && !c.Others {
-			if v, ok := pick(of.Column(c.Field), on(list, link, c.Field), nil); ok {
-				state[c.Field] = lit(v)
+			v, ok := pick(of.Column(c.Field), on(list, link, c.Field), nil)
+			if !ok {
+				return nil, false
 			}
+			state[c.Field] = lit(v)
 		}
 	}
-	return state
+	return state, true
 }
 
 // goes is a status that field, which has no moves, may become from another one.

@@ -263,7 +263,8 @@ func (w *world) newID() string {
 	return lit(newID(9100 + w.ids))
 }
 
-// taken is why a try can't be made: no row of t may have what another one has.
+// taken is why a try isn't made: the rows for it would have the same in what is
+// unique. Others may do, as attack doesn't look for every way.
 type taken struct {
 	t *physical.Table
 	u *physical.Unique
@@ -276,7 +277,7 @@ func (e *taken) Error() string {
 			names = append(names, e.t.Column(k).Key)
 		}
 	}
-	return "there can't be two rows of " + e.t.Key + " with the same " + strings.Join(names, ", ")
+	return "attack found no rows for it: two of " + e.t.Key + " would have the same " + strings.Join(names, ", ")
 }
 
 // taken: whether err is that; then it is noted that what isn't tried.

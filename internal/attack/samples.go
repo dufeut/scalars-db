@@ -425,7 +425,12 @@ func (a *attack) statusSamples() error {
 			} else if !t.Column(k).NotNull && a.own(t, k, a1) != "NULL" {
 				a.edits[t.Key] = append(a.edits[t.Key], edit{k, "NULL"})
 			} else if a.isLink(t, k) {
-				links = append(links, edit{key: k})
+				of := a.target(t, k)
+				if _, ok := allowed(t, k, of); ok {
+					links = append(links, edit{key: k})
+				} else {
+					a.note(t, "whether change binds %s: add and change allow no row of %s in common", k, of.Key)
+				}
 			} else if len(t.Column(k).Values) > 0 {
 				a.note(t, "whether change binds %s: there is no other value for it", k)
 			} else {
