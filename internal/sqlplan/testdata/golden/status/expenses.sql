@@ -1,0 +1,124 @@
+CREATE FUNCTION "scalars_rules"."expenses:expense rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+DECLARE
+  k record;
+  edited boolean;
+  moves text[];
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF (OLD."status"::text = ANY (ARRAY['draft', 'rejected']::text[])) IS NOT TRUE THEN
+      RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = pg_catalog.concat('expenses:expense: "status" is "', OLD."status"::text, '", and "delete" of expenses:expense allows only ', '"draft", "rejected"');
+    END IF;
+    RETURN OLD;
+  END IF;
+  edited := NEW."workspace_id" IS DISTINCT FROM OLD."workspace_id"
+    OR NEW."created_by" IS DISTINCT FROM OLD."created_by"
+    OR NEW."id" IS DISTINCT FROM OLD."id"
+    OR NEW."title" IS DISTINCT FROM OLD."title"
+    OR NEW."amount_cents" IS DISTINCT FROM OLD."amount_cents"
+    OR NEW."closed_at" IS DISTINCT FROM OLD."closed_at";
+  IF edited AND (OLD."status"::text = ANY (ARRAY['draft']::text[])) IS NOT TRUE THEN
+    RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = pg_catalog.concat('expenses:expense: "status" is "', OLD."status"::text, '", and "change" of expenses:expense allows only ', '"draft"');
+  END IF;
+  IF NEW."status"::text IS DISTINCT FROM OLD."status"::text THEN
+    moves := CASE OLD."status"::text WHEN 'draft' THEN ARRAY['submitted']::text[] WHEN 'rejected' THEN ARRAY['draft']::text[] WHEN 'submitted' THEN ARRAY['draft']::text[] ELSE '{}' END;
+    IF (NEW."status"::text = ANY (moves)) IS NOT TRUE THEN
+      RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_move', DETAIL = pg_catalog.concat('expenses:expense: "status" is "', OLD."status"::text, '", and "moves" of expenses:expense allows only ', CASE WHEN moves = '{}' THEN 'nothing' ELSE '"' || pg_catalog.array_to_string(moves, '", "') || '"' END);
+    END IF;
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."expenses:expense rules"() FROM PUBLIC;
+CREATE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON "public"."expenses_expense" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_expense"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:expense rules"();
+CREATE FUNCTION "scalars_rules"."expenses:expense since"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $rules$
+DECLARE
+  holds boolean;
+  held boolean;
+  given boolean;
+BEGIN
+  holds := (NEW."status"::text = ANY (ARRAY['approved', 'rejected']::text[])) IS TRUE;
+  held := false;
+  given := NEW."closed_at" IS NOT NULL;
+  IF TG_OP = 'UPDATE' THEN
+    held := (OLD."status"::text = ANY (ARRAY['approved', 'rejected']::text[])) IS TRUE;
+    given := given AND NEW."closed_at" IS DISTINCT FROM OLD."closed_at";
+  END IF;
+  IF holds AND NOT held AND NOT given THEN
+    NEW."closed_at" := pg_catalog.now();
+  ELSIF held AND NOT holds THEN
+    NEW."closed_at" := NULL;
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."expenses:expense since"() FROM PUBLIC;
+CREATE TRIGGER scalars_2_since BEFORE INSERT OR UPDATE ON "public"."expenses_expense" FOR EACH ROW EXECUTE FUNCTION "scalars_rules"."expenses:expense since"();
+CREATE FUNCTION "scalars_rules"."expenses:expense.tags rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+DECLARE
+  k record;
+  edited boolean;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    FOR k IN SELECT r."id" AS id, r."status"::text AS s1 FROM "public"."expenses_expense" r WHERE r."workspace_id" = OLD."workspace_id" AND r."id" = OLD."expense_id" FOR SHARE LOOP
+      IF (k.s1 = ANY (ARRAY['draft']::text[])) IS NOT TRUE THEN
+        RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = pg_catalog.concat('expenses:expense: "status" is "', k.s1, '", and "change" of expenses:expense allows only ', '"draft"');
+      END IF;
+    END LOOP;
+    RETURN OLD;
+  END IF;
+  edited := NEW."workspace_id" IS DISTINCT FROM OLD."workspace_id"
+    OR NEW."expense_id" IS DISTINCT FROM OLD."expense_id"
+    OR NEW."tag_id" IS DISTINCT FROM OLD."tag_id";
+  IF edited THEN
+    FOR k IN SELECT r."id" AS id, r."status"::text AS s1 FROM "public"."expenses_expense" r WHERE r."workspace_id" = OLD."workspace_id" AND r."id" = ANY (ARRAY[OLD."expense_id", NEW."expense_id"]) ORDER BY r."id" FOR SHARE LOOP
+      IF (k.s1 = ANY (ARRAY['draft']::text[])) IS NOT TRUE THEN
+        RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = pg_catalog.concat('expenses:expense: "status" is "', k.s1, '", and "change" of expenses:expense allows only ', '"draft"');
+      END IF;
+    END LOOP;
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."expenses:expense.tags rules"() FROM PUBLIC;
+CREATE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON "public"."expenses_expense_tags" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_expense_tags"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:expense.tags rules"();
+CREATE FUNCTION "scalars_rules"."expenses:expense.tags added"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+DECLARE
+  k record;
+BEGIN
+  FOR k IN SELECT r."id" AS id, r."status"::text AS s1 FROM "public"."expenses_expense" r WHERE r."workspace_id" = NEW."workspace_id" AND r."id" = NEW."expense_id" FOR SHARE LOOP
+    IF (k.s1 = ANY (ARRAY['draft']::text[])) IS NOT TRUE THEN
+      RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = pg_catalog.concat('expenses:expense: "status" is "', k.s1, '", and "change" of expenses:expense allows only ', '"draft"');
+    END IF;
+  END LOOP;
+  RETURN NULL;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."expenses:expense.tags added"() FROM PUBLIC;
+CREATE TRIGGER scalars_3_added AFTER INSERT ON "public"."expenses_expense_tags" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_expense_tags"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:expense.tags added"();
+CREATE FUNCTION "scalars_rules"."expenses:decision rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+DECLARE
+  k record;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  IF NEW."expense_id" IS DISTINCT FROM OLD."expense_id" THEN
+    FOR k IN SELECT r."id" AS id, r."status"::text AS s1 FROM "public"."expenses_expense" r WHERE r."workspace_id" = OLD."workspace_id" AND r."id" = NEW."expense_id" FOR SHARE LOOP
+      IF (k.s1 = ANY (ARRAY['submitted']::text[])) IS NOT TRUE THEN
+        RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = pg_catalog.concat('expenses:expense: "status" is "', k.s1, '", and "add" of expenses:decision allows only ', '"submitted"');
+      END IF;
+    END LOOP;
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."expenses:decision rules"() FROM PUBLIC;
+CREATE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON "public"."expenses_decision" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_decision"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:decision rules"();
+CREATE FUNCTION "scalars_rules"."expenses:decision added"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+DECLARE
+  k record;
+BEGIN
+  FOR k IN SELECT r."id" AS id, r."status"::text AS s1 FROM "public"."expenses_expense" r WHERE r."workspace_id" = NEW."workspace_id" AND r."id" = NEW."expense_id" FOR SHARE LOOP
+    IF (k.s1 = ANY (ARRAY['submitted']::text[])) IS NOT TRUE THEN
+      RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = pg_catalog.concat('expenses:expense: "status" is "', k.s1, '", and "add" of expenses:decision allows only ', '"submitted"');
+    END IF;
+  END LOOP;
+  RETURN NULL;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."expenses:decision added"() FROM PUBLIC;
+CREATE TRIGGER scalars_3_added AFTER INSERT ON "public"."expenses_decision" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_decision"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:decision added"()

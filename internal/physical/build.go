@@ -2,6 +2,7 @@ package physical
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -226,6 +227,9 @@ func (b *builder) entity(d, m string, model *jsonx.Object) error {
 	if err := tb.uniques(); err != nil {
 		return err
 	}
+	if err := tb.status(); err != nil {
+		return err
+	}
 	b.out.Tables = append(b.out.Tables, t)
 	b.out.Tables = append(b.out.Tables, tb.joins...)
 	return nil
@@ -244,6 +248,30 @@ func (tb *tableBuilder) uniques() error {
 			names[i] = tb.t.Column(f).Name // it fits, so each is one column
 		}
 		tb.t.Uniques = append(tb.t.Uniques, &Unique{Name: UniqueName(tb.t.Name, names), Columns: tb.t.inWorkspace(fields...)})
+	}
+	return nil
+}
+
+// status adds what a status allows, as far as it fits, to the table and its join
+// tables: the links of a record are changed with it.
+func (tb *tableBuilder) status() error {
+	s, err := models.StatusOf(tb.f, tb.domain, tb.model, tb.cat)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(*s, models.StatusRules{}) {
+		tb.t.Status = s
+	}
+	if len(s.Change) == 0 {
+		return nil
+	}
+	change := make([]models.Condition, len(s.Change))
+	for i, c := range s.Change {
+		c.Link = strings.TrimSuffix("owner."+c.Link, ".")
+		change[i] = c
+	}
+	for _, j := range tb.joins {
+		j.Status = &models.StatusRules{Change: change}
 	}
 	return nil
 }

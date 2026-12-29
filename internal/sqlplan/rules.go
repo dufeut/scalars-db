@@ -73,11 +73,14 @@ func Rules(t, record *physical.Table, role string) []string {
 		rule("scalars_add", "INSERT", "WITH CHECK", "add")
 		rule("scalars_change", "UPDATE", "USING", "change")
 		rule("scalars_delete", "DELETE", "USING", "delete")
-		update := ""
+		update, remove := "", "DELETE, "
+		if neverDeleted(t) {
+			remove = ""
+		}
 		if len(changed) > 0 {
 			update = ", UPDATE (" + colNames(t, changed) + ")"
 		}
-		add("GRANT SELECT, DELETE, INSERT (%s)%s ON %s TO %s", colNames(t, added), update, name, user)
+		add("GRANT SELECT, %sINSERT (%s)%s ON %s TO %s", remove, colNames(t, added), update, name, user)
 	}
 	return out
 }
@@ -90,16 +93,16 @@ func dropRules(t *physical.Table) []string {
 	return out
 }
 
-// rules ends a revision: the rules and rights of every table that is new or
-// whose access, model or columns changed, the list of models, and what the
-// roles may do, which follows the models' names. Until then a new table is
+// rules ends a revision: the rules on a status, the rules and rights of every
+// table that is new or whose access, model or columns changed, the list of
+// models, and what the roles may do, which follows the models' names. Until then a new table is
 // closed and an old one keeps its rules, so no moment is more open than before
 // or after the revision.
 func (p *planner) rules() []Statement {
 	if p.last == nil {
 		return nil
 	}
-	var out []Statement
+	out := p.status()
 	add := func(format string, args ...any) {
 		out = append(out, Statement{SQL: fmt.Sprintf(format, args...)})
 	}
@@ -196,9 +199,11 @@ func (p *planner) rules() []Statement {
 	return out
 }
 
+func neverDeleted(t *physical.Table) bool { return t.Status != nil && t.Status.Never }
+
 // sameRules: whether a table that was a has the rules and rights of b.
 func sameRules(a, b *physical.Table) bool {
-	return a.Access == b.Access && a.Model == b.Model && slices.EqualFunc(a.Columns, b.Columns, func(x, y *physical.Column) bool {
+	return a.Access == b.Access && a.Model == b.Model && neverDeleted(a) == neverDeleted(b) && slices.EqualFunc(a.Columns, b.Columns, func(x, y *physical.Column) bool {
 		return x.Key == y.Key && x.Name == y.Name && x.Set == y.Set
 	})
 }

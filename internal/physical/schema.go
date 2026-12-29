@@ -10,7 +10,11 @@
 // WorkspaceKey, which its keys, uniques and links start with, and AuthorKey.
 package physical
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/dufeut/scalars-db/internal/models"
+)
 
 // WorkspaceKey is the key of the column that holds a row's workspace.
 const WorkspaceKey = "$workspace"
@@ -35,7 +39,10 @@ type Schema struct {
 
 // Table is one table. Access is "" in a project without access rules, else
 // workspace, shared or private. Model is the key of the model its rights go
-// by: that of a join table is its owner.
+// by: that of a join table is its owner. Status is what a status allows, nil for
+// everything. A join table has the Change of its record, for whatever is done to
+// it: Link is "owner" for a field of the record, and "owner.<link>" for one of the
+// row that a link of the record leads to.
 type Table struct {
 	Key, Schema, Name string
 	Access, Model     string
@@ -44,6 +51,7 @@ type Table struct {
 	ForeignKeys       []*ForeignKey
 	Uniques           []*Unique
 	Indexes           []*Index
+	Status            *models.StatusRules
 }
 
 // Column is one column. Check is one expression (several are ANDed), empty

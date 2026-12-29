@@ -20,7 +20,8 @@ type differ struct {
 	pre, batch, post []Statement
 	droppedFK        map[string]bool // table key + "\x00" + fkID
 	fills            []fill
-	touched          map[string]bool // table key + "\x00" + column key: columns whose values the step changes
+	was              map[string]*writtenStatus // before the step, by the keys of after
+	touched          map[string]bool           // table key + "\x00" + column key: columns whose values the step changes
 }
 
 // fill is a column added or changed nullable, to be backfilled then set NOT
@@ -35,18 +36,22 @@ type fill struct {
 // diff is the SQL from before to after, in the order of the design: schemas,
 // enum types, dropped foreign keys, renames, new tables, new columns (with
 // data moves), changed columns, dropped columns, dropped tables, dropped enum
-// types, then new foreign keys and indexes. A backfill splits the result into
-// three segments: everything with the column nullable, the batches, then SET
-// NOT NULL.
+// types, then new foreign keys and indexes, and the rules on a status that name
+// what the step changed. A backfill splits the result into three segments:
+// everything with the column nullable, the batches, then SET NOT NULL.
 func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, error) {
 	if p.origins == nil {
 		p.origins, p.holding, p.first, p.dropped = originsOf(before), holdingOf(before), before, map[*physical.Column]bool{}
+		p.written = writtenIn(before)
 	}
 	p.holding = p.holding.follow(h) // the keys of after, as in d.b
-	d := &differ{p: p, b: h.remap(before), a: after, h: h, from: p.origins, droppedFK: map[string]bool{}, touched: map[string]bool{}}
+	d := &differ{p: p, b: h.remap(before), a: after, h: h, from: p.origins, droppedFK: map[string]bool{}, touched: map[string]bool{}, was: map[string]*writtenStatus{}}
 	p.origins = p.origins.follow(h, after)
 	p.last = after
 	p.firsts, p.checks = d.follow(p.firsts), d.follow(p.checks)
+	for key, w := range p.written {
+		d.was[h.table(key)] = w
+	}
 	d.accessChanges()
 	d.schemas()
 	if err := d.enums(); err != nil {
@@ -71,6 +76,7 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 	d.outside()
 	d.duplicates()
 	d.firsts()
+	d.keepStatus()
 	// A new enum value cannot be used in the transaction that adds it, so
 	// the ADD VALUEs commit first, in a segment nothing is merged into.
 	segs := appendSegments(nil, Segment{Statements: d.enumAdds, sealed: true})

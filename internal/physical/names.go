@@ -62,7 +62,7 @@ func constraintName(table, column, suffix string) string {
 // itself.
 func reservedSchema(s string) bool {
 	switch s {
-	case "scalars", "scalars_db", "scalars_api", "scalars_access", "public", "information_schema":
+	case "scalars", "scalars_db", "scalars_api", "scalars_access", "scalars_rules", "public", "information_schema":
 		return true
 	}
 	return strings.HasPrefix(s, "pg_")

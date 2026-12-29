@@ -120,6 +120,7 @@ type planner struct {
 	dropped     map[*physical.Column]bool // columns from before without their default for now
 	firsts      map[colKey]*first         // the last place of each default
 	checks      map[colKey]*first         // the last place of each check that isn't in its ADD COLUMN
+	written     map[string]*writtenStatus // the rules on a status in the database, by table key
 	last        *physical.Schema          // after the last diff
 	built       *physical.Schema          // of the models file builtOf: the next step starts from it
 	builtOf     *jsonx.Object
