@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
+	"github.com/dufeut/scalars-db/internal/access"
+	"github.com/dufeut/scalars-db/internal/attack"
 	"github.com/dufeut/scalars-db/internal/drift"
 	"github.com/dufeut/scalars-db/internal/errs"
 	"github.com/dufeut/scalars-db/internal/history"
@@ -43,8 +46,11 @@ func (r *runner) drift(ctx context.Context) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	diffs, err := drift.Compare(ctx, tx, want)
+	diffs, err := r.differences(ctx, tx, want)
 	if err != nil {
+		if e := (*errs.Error)(nil); errors.As(err, &e) {
+			return nil, err
+		}
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("scalarsdb: compare with the database: %w", ctx.Err())
 		}
@@ -55,7 +61,7 @@ func (r *runner) drift(ctx context.Context) (*Result, error) {
 			case "42704", "3F000":
 				return nil, &errs.Error{Code: errs.ScalarsMissing, Err: err, Message: fmt.Sprintf("a type the models use is not in the database: %v", err)}
 			case "42501", "25006":
-				why = "; drift makes temporary tables to compare with, so it needs the TEMPORARY privilege on the database, and a primary server"
+				why = "; drift makes temporary tables to compare with, so it needs the TEMPORARY privilege on the database (with access rules also CREATE), and a primary server"
 			}
 		}
 		return nil, &errs.Error{Code: failCode(err), Err: err, Message: fmt.Sprintf("compare with the database: %v%s", err, why)}
@@ -64,6 +70,48 @@ func (r *runner) drift(ctx context.Context) (*Result, error) {
 		res.Differences = append(res.Differences, Difference(d))
 	}
 	return res, nil
+}
+
+// differences also looks at what access rules rest on, when there are any:
+// the tables and functions they ask, the signed-in role, and anything beside
+// the models that it reaches.
+func (r *runner) differences(ctx context.Context, tx pgx.Tx, want *physical.Schema) ([]drift.Difference, error) {
+	if !slices.ContainsFunc(want.Tables, func(t *physical.Table) bool { return t.Access != "" }) {
+		return drift.Compare(ctx, tx, want, "")
+	}
+	s, err := access.Load(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if s == nil {
+		return nil, errs.New(errs.APINotPrepared, "the project has access rules, and scalars_api.settings, which says for whom, is gone")
+	}
+	out, err := drift.Compare(ctx, tx, want, s.UserRole)
+	if err != nil {
+		return nil, err
+	}
+	more, err := drift.Platform(ctx, tx, *s)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, more...)
+	if err := access.Ready(ctx, tx, *s); err != nil {
+		var e *errs.Error
+		if !errors.As(err, &e) {
+			return nil, err
+		}
+		out = append(out, drift.Difference{State: drift.Changed, Kind: drift.Role, Name: s.UserRole, Have: e.Message})
+	}
+	open, err := attack.Inventory(ctx, tx, want, s.UserRole)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range open { // the other kinds are compared above
+		if o.Kind == drift.Relation || o.Kind == drift.Function {
+			out = append(out, drift.Difference{State: drift.Extra, Kind: o.Kind, Name: o.Name, Have: o.What})
+		}
+	}
+	return out, nil
 }
 
 // appliedSnapshot is the models file at the version the database is at.

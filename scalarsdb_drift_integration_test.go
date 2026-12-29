@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	scalarsdb "github.com/dufeut/scalars-db"
+	at "github.com/dufeut/scalars-db/internal/accesstest"
+	"github.com/dufeut/scalars-db/internal/bundletest"
 	"github.com/dufeut/scalars-db/internal/testdb"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -206,4 +208,90 @@ func TestPlanCountsDrops(t *testing.T) {
 	if len(got) != 1 || len(got[0]) != 1 || !got[0][0].Estimated || got[0][0].Rows < 25000 || got[0][0].Rows > 35000 {
 		t.Errorf("want an estimate near 30000, got %v", got)
 	}
+}
+
+// With access rules, drift also looks at rules, rights and what is beside the
+// models.
+func TestDriftSeesRulesAndRights(t *testing.T) {
+	user := at.User
+	onBoth(t, func(t *testing.T, env string) {
+		t.Run("untouched", func(t *testing.T) {
+			t.Parallel()
+			pool, _ := at.New(t, env)
+			for _, v := range []int{1, 2, 3, 4} {
+				job := deskJob(intp(v))
+				job.ConfirmDestroy = true
+				mustRun(t, pool, job)
+				noDrift(t, pool, bundletest.Desk())
+			}
+			// Beside the models, but closed.
+			exec(t, pool, `CREATE TABLE side (); CREATE VIEW v AS SELECT 1; CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'`)
+			noDrift(t, pool, bundletest.Desk())
+		})
+		t.Run("rolled back", func(t *testing.T) {
+			t.Parallel()
+			pool, _ := at.New(t, env)
+			mustRun(t, pool, deskJob(intp(3)))
+			for _, v := range []int{2, 1} {
+				mustRun(t, pool, scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: bundletest.Desk(), To: intp(v), ConfirmDestroy: true})
+				noDrift(t, pool, bundletest.Desk())
+			}
+		})
+		t.Run("every type, with schemas", func(t *testing.T) {
+			t.Parallel()
+			pool, _ := at.New(t, env)
+			job := apply(everyType(""), nil)
+			job.UserRole, job.Issuer, job.Audience = user, at.Iss, at.Aud
+			mustRun(t, pool, job)
+			noDrift(t, pool, job.Bundle)
+		})
+		t.Run("changed", func(t *testing.T) {
+			t.Parallel()
+			for _, c := range []struct {
+				do   string
+				want []string
+			}{
+				{`CREATE POLICY more ON crm_customer USING (true)`, []string{`extra rule "crm_customer" more`}},
+				{`DROP POLICY scalars_wall ON crm_customer`, []string{`missing rule "crm_customer" scalars_wall`}},
+				{`DROP POLICY scalars_wall ON crm_customer; CREATE POLICY scalars_wall ON crm_customer USING (workspace_id = (SELECT scalars_api.workspace()))`, []string{`changed rule "crm_customer" scalars_wall`}},
+				{`ALTER POLICY scalars_read ON crm_customer USING (true)`, []string{`changed rule "crm_customer" scalars_read`}},
+				{`ALTER POLICY scalars_read ON crm_customer TO PUBLIC`, []string{`changed rule "crm_customer" scalars_read`}},
+				{`GRANT TRUNCATE ON crm_customer TO ` + user, []string{`changed right "crm_customer" ` + user}},
+				{`GRANT SELECT ON crm_customer TO PUBLIC`, []string{`extra right "crm_customer" PUBLIC`}},
+				{`GRANT UPDATE (workspace_id) ON crm_customer TO ` + user, []string{`extra right "crm_customer" ` + user + ` (workspace_id)`}},
+				{`REVOKE UPDATE (name) ON crm_customer FROM ` + user, []string{`changed right "crm_customer" ` + user + ` (name)`}},
+				{`GRANT SELECT ON ops_secret TO ` + user, []string{`extra right "ops_secret" ` + user}},
+				{`ALTER TABLE ops_secret DISABLE ROW LEVEL SECURITY`, []string{`changed row_rules "ops_secret" "ops_secret"`}},
+				{`CREATE OR REPLACE FUNCTION scalars_api.workspace() RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER AS 'SELECT NULL::uuid'`, []string{`changed function  scalars_api.workspace()`}},
+				{`ALTER FUNCTION scalars_api.sub() SECURITY INVOKER`, []string{`changed function  scalars_api.sub()`}},
+				{`CREATE FUNCTION scalars_api.more() RETURNS int LANGUAGE sql AS 'SELECT 1'`, []string{`extra function  scalars_api.more()`}},
+				{`GRANT EXECUTE ON FUNCTION scalars_api.may_give(uuid, text[]) TO ` + user, []string{`extra right scalars_api.may_give(uuid,text[]) ` + user}},
+				{`ALTER TABLE scalars_access.members DISABLE TRIGGER scalars_1_guard`, []string{`changed trigger scalars_access.members scalars_1_guard`}},
+				{`DROP TRIGGER scalars_1_guard ON scalars_access.members`, []string{`missing trigger scalars_access.members scalars_1_guard`}},
+				{`CREATE POLICY more ON scalars_access.members USING (true)`, []string{`extra rule scalars_access.members more`}},
+				{`GRANT INSERT (org_id) ON scalars_access.members TO ` + user, []string{`extra right scalars_access.members ` + user + ` (org_id)`}},
+				{`GRANT SELECT ON scalars_api.rights TO ` + user, []string{`extra right scalars_api.rights ` + user}},
+				{`ALTER TABLE scalars_api.settings DISABLE ROW LEVEL SECURITY`, []string{`changed row_rules scalars_api.settings scalars_api.settings`}},
+				{`ALTER TABLE scalars_access.org_members DROP CONSTRAINT org_members_role_check`, []string{`missing constraint scalars_access.org_members org_members_role_check`}},
+				{`CREATE VIEW scalars_access.everybody AS SELECT * FROM scalars_access.org_members`, []string{`extra relation  scalars_access.everybody`}},
+				{`CREATE VIEW v AS SELECT * FROM crm_customer; GRANT SELECT ON v TO ` + user, []string{`extra relation  v`}},
+				{`CREATE MATERIALIZED VIEW v AS SELECT * FROM crm_customer; GRANT SELECT ON v TO ` + user, []string{`extra relation  v`}},
+				{`CREATE TABLE x (a int); GRANT SELECT (a) ON x TO ` + user, []string{`extra relation  x`}},
+				{`CREATE SEQUENCE s; GRANT USAGE ON s TO ` + user, []string{`extra relation  s`}},
+				{`CREATE FUNCTION f() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'; GRANT EXECUTE ON FUNCTION f() TO PUBLIC`, []string{`extra function  f()`}},
+				{`GRANT CREATE ON SCHEMA public TO ` + user, []string{`changed role  ` + user}},
+				{`UPDATE scalars_api.settings SET version = 0`, []string{`changed function  scalars_api`}},
+			} {
+				t.Run("", func(t *testing.T) {
+					t.Parallel()
+					pool, _ := at.New(t, env)
+					mustRun(t, pool, deskJob(intp(1)))
+					exec(t, pool, c.do)
+					if got := drift(t, pool, bundletest.Desk()); !slices.Equal(got, c.want) {
+						t.Errorf("%s:\nwant %q\ngot  %q", c.do, c.want, got)
+					}
+				})
+			}
+		})
+	})
 }

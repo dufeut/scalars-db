@@ -25,7 +25,8 @@ const (
 	PlanRollback Action = "plan_rollback"
 	// Drift compares the database's tables with the models at the version it
 	// is at, to find what was changed by hand (Result.Differences). It changes
-	// nothing and takes no lock, but needs the TEMPORARY privilege.
+	// nothing and takes no lock on the tables, but needs the TEMPORARY
+	// privilege, and CREATE on the database when there are access rules.
 	Drift Action = "drift"
 	// Attack fills an empty database with orgs, people and rows, tries as each
 	// of them everything the rules should refuse and everything the roles of
@@ -150,8 +151,11 @@ type Finding struct {
 
 // Difference is one thing the database has otherwise than the models at its
 // version. State is missing, extra or changed; Kind is table, column,
-// constraint, index or enum. Table is quoted as in the SQL, and empty for an
-// enum. Want is what the models need, empty for an extra; Have is what the
+// constraint, index or enum, and with access rules also rule, right (Name is
+// who has it, and the column in brackets), row_rules, function, trigger,
+// relation (one beside the models that the signed-in role reaches) or role.
+// Table is quoted as in the SQL, the function for a right on one, and empty
+// for what is in no table. Want is what the models need, empty for an extra; Have is what the
 // database has, empty for a missing one.
 type Difference struct {
 	State string `json:"state"`

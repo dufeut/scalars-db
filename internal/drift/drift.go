@@ -17,6 +17,9 @@ import (
 const (
 	Table, Column, Constraint, Index, Enum = "table", "column", "constraint", "index", "enum"
 
+	// Of a project with access rules.
+	Rule, Right, RowRules, Function, Trigger, Relation, Role = "rule", "right", "row_rules", "function", "trigger", "relation", "role"
+
 	Missing, Extra, Changed = "missing", "extra", "changed"
 )
 
@@ -28,9 +31,9 @@ type Difference struct {
 	State, Kind, Table, Name, Want, Have string
 }
 
-// item is a column, constraint or index of a table; def is its definition
-// without its name.
-type item struct{ kind, name, def string }
+// item is a column, constraint, index, rule or right of a table; def is its
+// definition without its name.
+type item struct{ kind, table, name, def string }
 
 // itemsSQL describes everything of the table $1.$2 but its foreign keys, in a
 // fixed order. A NULL $1 is the session's temporary schema.
@@ -94,8 +97,9 @@ WHERE n.nspname = $1 AND t.typname = $2 ORDER BY e.enumsortorder`
 // caller must roll tx back.
 //
 // Only the models' own tables and enums are looked at, not other ones beside
-// them, and of these not column order, triggers, policies or grants.
-func Compare(ctx context.Context, tx pgx.Tx, want *physical.Schema) ([]Difference, error) {
+// them, and of these not column order or triggers. Row rules and rights are
+// looked at when the project has access rules, for the signed-in role user.
+func Compare(ctx context.Context, tx pgx.Tx, want *physical.Schema, user string) ([]Difference, error) {
 	// pg_temp last, or a temporary table's row type would hide an enum type
 	// of the same name.
 	if _, err := tx.Exec(ctx, `SET LOCAL search_path = public, pg_temp`); err != nil {
@@ -120,7 +124,7 @@ func Compare(ctx context.Context, tx pgx.Tx, want *physical.Schema) ([]Differenc
 		}
 	}
 	for _, t := range want.Tables {
-		ds, err := compareTable(ctx, tx, want, t, noEnum)
+		ds, err := compareTable(ctx, tx, want, t, noEnum, user)
 		if err != nil {
 			return nil, fmt.Errorf("table %s: %w", physical.QName(t.Schema, t.Name), err)
 		}
@@ -129,7 +133,7 @@ func Compare(ctx context.Context, tx pgx.Tx, want *physical.Schema) ([]Differenc
 	return out, nil
 }
 
-func compareTable(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physical.Table, noEnum map[string]bool) ([]Difference, error) {
+func compareTable(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physical.Table, noEnum map[string]bool, user string) ([]Difference, error) {
 	name := physical.QName(t.Schema, t.Name)
 	have, err := items(ctx, tx, schemaName(t.Schema), t.Name)
 	if err != nil {
@@ -143,6 +147,13 @@ func compareTable(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physica
 		return nil, err
 	}
 	have = append(have, fks...)
+	if t.Access != "" {
+		rs, err := rules(ctx, tx, schemaName(t.Schema), t.Name, name)
+		if err != nil {
+			return nil, err
+		}
+		have = append(have, rs...)
+	}
 
 	// A column of a missing enum type cannot be made; the enum is reported.
 	c := *t
@@ -152,14 +163,29 @@ func compareTable(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physica
 			c.Columns = append(c.Columns, col)
 			continue
 		}
-		have = slices.DeleteFunc(have, func(i item) bool { return i.kind == Column && i.name == col.Name })
+		have = slices.DeleteFunc(have, func(i item) bool {
+			return i.kind == Column && i.name == col.Name || i.kind == Right && strings.HasSuffix(i.name, " ("+col.Name+")")
+		})
 	}
-	if _, err := tx.Exec(ctx, "SAVEPOINT scalars_db_drift;\n"+sqlplan.TempTable(&c)); err != nil {
+	sql := sqlplan.TempTable(&c)
+	if t.Access != "" {
+		temp := c
+		temp.Schema = "pg_temp"
+		sql += ";\nALTER TABLE " + physical.QName(temp.Schema, temp.Name) + " ENABLE ROW LEVEL SECURITY;\n" + strings.Join(sqlplan.Rules(&temp, user), ";\n")
+	}
+	if _, err := tx.Exec(ctx, "SAVEPOINT scalars_db_drift;\n"+sql); err != nil {
 		return nil, err
 	}
 	want, err := items(ctx, tx, nil, t.Name)
 	if err != nil {
 		return nil, err
+	}
+	if t.Access != "" {
+		rs, err := rules(ctx, tx, nil, t.Name, name)
+		if err != nil {
+			return nil, err
+		}
+		want = append(want, rs...)
 	}
 	// Also gives back the temporary table's locks.
 	if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT scalars_db_drift; RELEASE SAVEPOINT scalars_db_drift"); err != nil {
@@ -169,23 +195,34 @@ func compareTable(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physica
 		want = append(want, foreignKey(s, t, fk))
 	}
 
+	for i := range want {
+		want[i].table = name
+	}
+	for i := range have {
+		have[i].table = name
+	}
+	return differences(want, have), nil
+}
+
+// differences is how have differs from want, in want's order.
+func differences(want, have []item) []Difference {
 	var out []Difference
 	for _, w := range want {
-		i := slices.IndexFunc(have, func(h item) bool { return h.kind == w.kind && h.name == w.name })
+		i := slices.IndexFunc(have, func(h item) bool { return h.kind == w.kind && h.table == w.table && h.name == w.name })
 		switch {
 		case i < 0:
-			out = append(out, Difference{State: Missing, Kind: w.kind, Table: name, Name: w.name, Want: w.def})
+			out = append(out, Difference{State: Missing, Kind: w.kind, Table: w.table, Name: w.name, Want: w.def})
 		case have[i].def != w.def:
-			out = append(out, Difference{State: Changed, Kind: w.kind, Table: name, Name: w.name, Want: w.def, Have: have[i].def})
+			out = append(out, Difference{State: Changed, Kind: w.kind, Table: w.table, Name: w.name, Want: w.def, Have: have[i].def})
 		}
 		if i >= 0 {
 			have = slices.Delete(have, i, i+1)
 		}
 	}
 	for _, h := range have {
-		out = append(out, Difference{State: Extra, Kind: h.kind, Table: name, Name: h.name, Have: h.def})
+		out = append(out, Difference{State: Extra, Kind: h.kind, Table: h.table, Name: h.name, Have: h.def})
 	}
-	return out, nil
+	return out
 }
 
 func foreignKey(s *physical.Schema, t *physical.Table, fk *physical.ForeignKey) item {
@@ -197,7 +234,7 @@ func foreignKey(s *physical.Schema, t *physical.Table, fk *physical.ForeignKey) 
 	for i, k := range fk.Columns {
 		cols[i] = physical.Quote(t.Column(k).Name)
 	}
-	return item{Constraint, fk.Name, fmt.Sprintf(`FOREIGN KEY (%s) REFERENCES %s (%s) ON DELETE %s`,
+	return item{kind: Constraint, name: fk.Name, def: fmt.Sprintf(`FOREIGN KEY (%s) REFERENCES %s (%s) ON DELETE %s`,
 		strings.Join(cols, ", "), ref, strings.Join(refCols, ", "), fk.OnDeleteSQL(t))}
 }
 
@@ -210,7 +247,11 @@ func schemaName(s string) string {
 }
 
 func items(ctx context.Context, tx pgx.Tx, schema any, table string) ([]item, error) {
-	rows, err := tx.Query(ctx, itemsSQL, schema, table)
+	return query(ctx, tx, itemsSQL, schema, table)
+}
+
+func query(ctx context.Context, tx pgx.Tx, sql string, args ...any) ([]item, error) {
+	rows, err := tx.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
