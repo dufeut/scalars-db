@@ -1,0 +1,169 @@
+# Access by workspace
+
+With one setting, the database itself keeps each customer's rows apart, and
+lets each person do only what their roles allow. It works for whatever talks
+to the database as the signed-in role: PostgREST, or a program of your own.
+
+    org  ->  workspaces  ->  rows
+      \-> people, each with roles in each workspace
+
+What each part between a person and the data must do is in
+[`contract/scalars-access-1.md`](../contract/scalars-access-1.md).
+
+## In the models
+
+`"$db": { "access": "workspace" }` at the project turns it on. Each model can
+then say otherwise in its own `$db`:
+
+| `access` of a model | Who reaches its rows |
+| --- | --- |
+| `workspace`, also when left out | members of the row's workspace, as far as their roles allow |
+| `shared` | everybody signed in reads them; nobody changes them through the API. For lists such as countries |
+| `private` | nobody through the API |
+
+- Each table of a workspace gets a column `workspace_id`. Postgres fills it in
+  from the request; nobody can write it.
+- `unique` counts within a workspace, and a link can't lead into another one.
+- `"$db": { "person": "member" }` on a string field means it holds the id of a
+  member of the row's workspace. When that person leaves, `on_delete` decides:
+  the field is emptied (`set_null`), or the row goes (`cascade`). A required
+  field needs `cascade`.
+- Turning access on, or changing it for a model, is refused while the table has
+  rows (`access_needs_empty_table`): nobody could say whose they are.
+
+## A first project
+
+You need Postgres 16.16, 17.12, 18.7 or newer. Older ones have known holes in
+row rules, and `apply` refuses them (`server_too_old`).
+
+`app_owner` is the login that runs `apply`, and `app_user` the signed-in role.
+
+**1. Prepare the server**, once for each database. Roles belong to the server,
+so this needs a login that may make them; read the SQL first:
+
+    scalars-db api-roles --user-role app_user --owner app_owner > api-roles.sql
+    psql "$ADMIN_URL" -f api-roles.sql
+
+**2. Apply.** The first time, say who may come in: the signed-in role, whose
+tokens to trust, and what this app is called in them.
+
+    export SCALARS_DB_URL=postgres://app_owner:...@localhost:5432/app
+    scalars-db apply app.migrations.json \
+      --user-role app_user --issuer https://login.example.com --audience my-app
+
+The database remembers all three. Issuer and audience can be given again to
+change them; the role can't be changed.
+
+**3. Say what each role may do**, in a file next to the code:
+
+```json
+{
+  "format": "scalars-roles/1",
+  "roles": {
+    "manager": { "*": "full", "$members": "full", "$workspace": "write" },
+    "agent": { "desk:*": "write", "crm:*": "read" },
+    "sales": { "*": "full", "hr:*": "none" }
+  }
+}
+```
+
+| Word | Means |
+| --- | --- |
+| `read` | read |
+| `write` | read, add, change |
+| `full` | read, add, change, delete |
+| `none` | nothing; takes away what a wider line gives |
+| a list | exactly these: `["read", "add"]` |
+
+The closest line counts, and it alone: `domain:model`, then `domain:*`, then
+`*`. `$members` is who else is in the workspace, `$workspace` its name. Both
+must be named; `*` doesn't reach them. The role `owner` is always there and may
+do everything.
+
+    scalars-db roles roles.json           # make it so
+    scalars-db roles roles.json --check   # only show what would change
+
+Run it after each `apply` too: models that are new, or came back in a
+rollback, may need a line.
+
+**4. Try to break in**, in CI, with a fresh database each time (steps 1 and 2):
+
+    scalars-db attack app.migrations.json --roles roles.json
+
+It fills the database with orgs, people and rows, tries as each of them what
+must fail and what must work, and undoes it all. `0 findings` and exit 0 mean
+nothing was open. It refuses a database with rows in it. If it can't think of a
+value for a field, it says which; give some in a file with `--samples`:
+`{ "crm:customer.tax_id": ["12-345"] }`.
+
+**5. Look for changes made by hand**, now and then, in production:
+
+    scalars-db drift app.migrations.json
+
+It names a rule, right, function or trigger that is missing, extra or changed,
+and any view, table or function beside the models that `app_user` reaches.
+
+## Using it from a program
+
+PostgREST does this by itself. A program of your own does the same three
+things in each transaction, after it has checked the token's signature:
+
+```sql
+BEGIN;
+SELECT set_config('request.jwt.claims', '{"iss":"https://login.example.com","aud":"my-app","sub":"user-1"}', true),
+       set_config('request.headers', '{"x-workspace-id":"0198..."}', true);
+SET LOCAL ROLE app_user;
+-- queries
+COMMIT;
+```
+
+A new customer starts with `SELECT * FROM scalars_access.create_org('Acme')`,
+which makes an org and its first workspace, with the caller as the owner of
+both. `scalars_access.create_workspace(org, name)` adds one. People are rows of
+`scalars_access.org_members` and `scalars_access.members`; whoever manages
+members can only give rights they have themselves.
+
+`SET LOCAL ROLE` is not a lock: SQL that a stranger wrote could undo it. Never
+run text from a user as SQL in such a transaction.
+
+## Errors
+
+From requests:
+
+| Error | HTTP | What to do |
+| --- | --- | --- |
+| `sign_in` | 401 | no user, or the token's issuer or audience isn't the one given to `apply` |
+| `choose_workspace` | 400 | send `X-Workspace-Id` with an id |
+| `not_allowed_in_workspace` | 403 | not a member, or there is no such workspace |
+| `not_allowed` | 403 | a member, whose roles don't allow this |
+| `unknown_role` | 400 | the role isn't in the roles file; run `roles` |
+| `org_needs_owner` | 409 | make somebody else an owner first |
+
+From the commands:
+
+| Error | What to do |
+| --- | --- |
+| `api_role_missing` | run the SQL of `api-roles`, or pass `--user-role` |
+| `api_identity_missing` | pass `--issuer` and `--audience` |
+| `api_not_prepared` | the signed-in role could walk around the rules; the message says how. Run the SQL of `api-roles` again |
+| `server_too_old` | update Postgres within its major version |
+| `access_needs_empty_table` | empty the table, or start in a new database |
+| `invalid_roles` | the roles file is wrong; the message says where |
+| `role_in_use` | somebody still has a role that the file no longer has |
+| `attack_needs_empty` | use a fresh database |
+| `attack_needs_sample` | give a value in the samples file |
+
+## What is not protected
+
+- **Whoever has the owner's login, or that of the API engine, can be anybody.**
+  Both are secrets.
+- A function you write that runs with the owner's rights (`SECURITY DEFINER`)
+  can go around the rules, and so can a view. `attack` and `drift` name those
+  that `app_user` reaches; checking them is up to you.
+- `drift` doesn't report triggers you put on the models' own tables.
+- A request that is running when somebody is removed still ends normally.
+- One org alone can't be restored from a backup.
+- A filter on a decimal, or for text inside a text, uses no index beside row
+  rules: it reads all rows of the workspace.
+- PostgREST can't filter by a field called `order`, `select`, `limit`,
+  `offset`, `and`, `or`, `not`, `on_conflict` or `columns`.

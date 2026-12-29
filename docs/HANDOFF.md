@@ -40,7 +40,24 @@ hand, remove the link first.
   already gives `sql_failed`, not `duplicate_values`; when a change of type can't
   convert a value, the `sql_failed` message holds that value, as before.
 
-Next, by the design of 2026-12-28 (access and unique): access with roles, then the attack test and the PostgREST page. Each has its own plan.
+**Access by workspace (2026-12-28):** for users `docs/access.md`; for other parts
+of the platform `contract/scalars-access-1.md`; why in the design of that day.
+
+- `internal/access/access.sql` is the part that is the same in every app. A change
+  of it needs a higher `access.Version`. Nothing older than 1 is out there.
+- `internal/sqlplan/rules.go` writes each table's rules, once, at the end of a
+  revision: until then a new table is closed and an old one keeps its rules.
+- `internal/attack` tries everything. `scalarsdb_breaks_integration_test.go` opens
+  about 35 holes on purpose, and the attack must notice each: when you add a rule,
+  add its hole. The same file stops a run after every statement.
+- `access.minServers`: raise it when Postgres publishes a hole in row rules.
+- The tests make the roles `scalars_test_owner` and `scalars_test_user` on the test
+  servers and leave them there.
+- Known, deferred: `external` (a central service for orgs and members); `check`
+  doesn't warn yet about field names PostgREST can't filter by.
+
+Next: the PostgREST page and the test `front`, Studio's side of access, then
+`api-gateway`. Each has its own plan.
 
 ## Running the tests
 

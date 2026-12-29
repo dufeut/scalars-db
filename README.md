@@ -1,7 +1,9 @@
 # scalars-db
 
 Applies Schema Studio `scalars-migrations/1` bundles to Postgres 16 or newer.
-It does migrations only: no introspection, no code generation, no auth.
+It does migrations only: no introspection, no code generation, no sign-in.
+With `access` in the models, the database also keeps workspaces apart and
+people to their roles: [docs/access.md](docs/access.md).
 `id_default: uuidv7` emits `DEFAULT uuidv7()`, which needs Postgres 18; on an
 older server, and on any server older than 16, the run refuses with
 `unsupported_server` before changing anything. Every refusal comes before the
@@ -36,6 +38,12 @@ With Go:
     scalars-db drift         <bundle>             show what was changed in the database by hand
     scalars-db check         <bundle>             verify the bundle; no database needed
 
+For projects with access rules ([docs/access.md](docs/access.md)):
+
+    scalars-db api-roles --user-role <r> --owner <login>    print the SQL that prepares a server and a database
+    scalars-db roles     <file> [--check]                   make the roles those of the file, or only compare
+    scalars-db attack    <bundle> --roles <file>            try to get past the rules of an empty database, and undo it
+
 `plan` and `plan-rollback` mark each revision that needs `--confirm-destroy`
 with ` (destructive)` after its name, and say below it which tables and columns
 go with their data and how many rows the table has now (an estimate, "about",
@@ -51,10 +59,14 @@ and exits 1 when something is missing, extra or changed:
       database: text NOT NULL
 
 It covers the columns, constraints, indexes and enums of the models' own
-tables. It does not look at other tables, column order, triggers, policies,
-grants or the `scalars` schema. It changes nothing, but makes temporary
-tables to compare with, so the role needs the `TEMPORARY` privilege (every
-role has it by default) and the server cannot be a read replica.
+tables. In a project with access rules it also covers row rules, rights, the
+schemas `scalars_api` and `scalars_access`, the signed-in role, and what that
+role reaches beside the models. It does not look at other tables, column
+order, triggers of the models' tables or the `scalars` schema; without access
+rules, not at policies and grants either. It changes nothing, but makes
+temporary tables to compare with, so the role needs the `TEMPORARY` privilege
+(every role has it by default), with access rules also `CREATE` on the
+database, and the server cannot be a read replica.
 
 Flags:
 
@@ -66,6 +78,7 @@ Flags:
 | `--skip-scalars` | do not install the scalars schema; only check that a `scalars` schema exists (its version is not checked: `scalars.sql` has no version marker) |
 | `--lock-timeout <d>` | wait this long for a connection and for another run on the database (default `30s`) |
 | `--table-lock-timeout <d>` | how long each statement waits for a table or row lock held by other work before the run fails with `table_locked` (default `5s`) |
+| `--user-role <r>`, `--issuer <url>`, `--audience <name>` | access rules: who may come in; needed by the first `apply` |
 | `--json` | print the result as JSON on stdout |
 
 `--json` prints `{"action", "current", "revisions": [{"version", "revision",
@@ -77,7 +90,7 @@ needs `--confirm-destroy`, and `revisions` is `[]`, never `null`, when empty.
 `rewrites`, only in plans that rewrite a table there is already, has the same
 form, for a table of any size.
 `drift` adds `"differences": [{"state", "kind", "table", "name", "want",
-"have"}]`, also `[]` when empty.
+"have"}]`, also `[]` when empty; `attack` adds `"findings"` in the same way.
 
 A backfill fills a required column in batches, then, with the
 table locked, fills rows written since and sets the column NOT NULL. A
@@ -142,7 +155,10 @@ second line when the error belongs to a revision. Codes: `invalid_bundle`,
 `ahead_of_bundle`, `ahead_of_target`, `rollback_beyond_bundle`,
 `partial_revision`, `destructive_not_confirmed`, `backfill_required`,
 `duplicate_values`, `enum_value_removed`, `unsupported_server`, `lock_timeout`,
-`table_locked`, `sql_failed`.
+`table_locked`, `sql_failed`; with access rules also `api_role_missing`,
+`api_identity_missing`, `api_not_prepared`, `server_too_old`, `invalid_roles`,
+`role_in_use`, `attack_needs_empty`, `attack_needs_sample` and
+`access_needs_empty_table`.
 
 `table_locked` means the app or another session was using the table, or that
 Postgres ended a deadlock with it by cancelling the run's statement. The wait

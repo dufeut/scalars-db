@@ -1,7 +1,8 @@
 # scalars-access/1
 
-**Draft, 2026-12-28. Nothing here is built, and it can still change.** It stays a draft until two
-different fronts pass the test in F. Why it is as it is: `docs/research/2026-12-28-access-contract.md`.
+**Draft, 2026-12-28. It can still change.** The database's part (B to E) is built, with the test
+`attack`; `external` and the test `front` are not. It stays a draft until two different fronts pass
+the test in F. Why it is as it is: `docs/research/2026-12-28-access-contract.md`.
 
 What each part between a user and the data must do, so that each can be replaced. MUST, SHOULD
 and MAY as in RFC 2119.
@@ -88,6 +89,8 @@ It MUST NOT be asked by the app for each request. So an app works while the serv
 | `choose_workspace` | 400 | no workspace, or it is not an id |
 | `not_allowed_in_workspace` | 403 | not a member, or it doesn't exist: the same answer |
 | `not_allowed` | 403 | a member, without the right |
+| `unknown_role` | 400 | a role given to a member that the app does not have |
+| `org_needs_owner` | 409 | the last owner of an org would be gone |
 
 ## F. How one proves it
 

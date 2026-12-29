@@ -12,6 +12,15 @@
   changes anything (`duplicate_values`). This holds for `one` links too, which
   failed half-way before (`sql_failed`).
 - Added: `set_db` with the level `model`, whose values are lists.
+- Added: access by workspace. `"$db": {"access": "workspace"}` at the project
+  gives each table row rules, and people roles in each workspace, all inside
+  the database. New commands `api-roles`, `roles` and `attack`, new flags
+  `--user-role`, `--issuer` and `--audience`. It needs Postgres 16.16, 17.12,
+  18.7 or newer. See `docs/access.md`.
+- Added: `drift` reports row rules, rights, functions and views changed by hand,
+  in a project with access rules.
+- Fixed: a field that is only `"link"`, without a target, crashed `check`. It is
+  refused.
 - Changed: installs scalars 0.12.0. An `email` column refuses capitals.
 - Fixed: a revision that changes or drops something it added itself, such as a
   field whose type changed before the first commit, no longer needs

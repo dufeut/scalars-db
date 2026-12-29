@@ -309,6 +309,11 @@ func execute(ctx context.Context, action scalarsdb.Action, path string, useDB bo
 	return err
 }
 
+// indent keeps the further lines of a function under its first one.
+func indent(s string) string {
+	return strings.ReplaceAll(strings.TrimSpace(s), "\n", "\n            ")
+}
+
 func printEvent(w io.Writer, e scalarsdb.Event) {
 	switch e.Kind {
 	case scalarsdb.ScalarsInstalled:
@@ -360,10 +365,10 @@ func printResult(w io.Writer, res *scalarsdb.Result) {
 			}
 			fmt.Fprintf(w, "%s %s %s\n", d.State, d.Kind, name)
 			if d.Want != "" {
-				fmt.Fprintf(w, "  models:   %s\n", d.Want)
+				fmt.Fprintf(w, "  models:   %s\n", indent(d.Want))
 			}
 			if d.Have != "" {
-				fmt.Fprintf(w, "  database: %s\n", d.Have)
+				fmt.Fprintf(w, "  database: %s\n", indent(d.Have))
 			}
 		}
 		switch {
