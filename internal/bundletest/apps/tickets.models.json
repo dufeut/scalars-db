@@ -4,15 +4,17 @@
     "ticket": {
       "title": "string",
       "description": { "type": "text", "nullable": true },
-      "priority": { "type": "enum", "values": ["low", "normal", "high"] },
-      "status": { "type": "enum", "values": ["open", "waiting", "solved"], "nullable": true, "$db": { "set": "later" } },
+      "priority": { "type": "enum", "values": ["low", "normal", "high"], "$db": { "default": "normal" } },
+      "status": { "type": "enum", "values": ["open", "waiting", "solved"], "$db": { "default": "open", "set": "later" } },
       "assignee": { "type": "string", "nullable": true, "$db": { "person": "member", "set": "later" } },
-      "solved_at": { "type": "date_time", "nullable": true, "$db": { "set": "never" } }
+      "solved_at": { "type": "date_time", "nullable": true, "$db": { "set": "never" } },
+      "created_at": { "type": "date_time", "$db": { "default": "now", "set": "never" } }
     },
     "reply": {
       "ticket": { "type": "link", "to": "ticket", "$db": { "set": "once", "on_delete": "cascade" } },
       "body": "text",
-      "internal": { "type": "boolean", "$db": { "set": "once" } }
+      "internal": { "type": "boolean", "$db": { "default": false, "set": "once" } },
+      "created_at": { "type": "date_time", "$db": { "default": "now", "set": "never" } }
     }
   }
 }

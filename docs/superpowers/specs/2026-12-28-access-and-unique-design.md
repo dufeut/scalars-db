@@ -130,8 +130,8 @@ Both need a function of the author's until then, or a program.
 
 The access of `tickets`, `expenses` and `inspections`, which have the hardest rules, is written in
 this JSON (`internal/bundletest/apps/`), applied and attacked: 0 findings. Beside it,
-`scalarsdb_apps_integration_test.go` holds the rules as `backend-template` has them, 88 cases from
-its permission files. 74 come out the same. These can't be written:
+`scalarsdb_apps_integration_test.go` holds the rules as `backend-template` has them, 98 cases from
+its permission files. 85 come out the same. These can't be written:
 
 | Rule of the app | What happens instead | Why |
 | --- | --- | --- |
@@ -140,7 +140,6 @@ its permission files. 74 come out the same. These can't be written:
 | nobody decides on their own expense | admins can | linked row |
 | who asked sees the public replies to their own ticket, and answers there | they see no replies | linked row |
 | the owner edits no expense or reply of somebody else, and deletes no expense of theirs and no decision | `owner` may do everything, but for fields with `set` | on purpose |
-| a new ticket is `open`, a new expense and inspection a `draft` | the status is empty until somebody sets it | no default values |
 
 These apps also have triggers (`*_rules.sql`) that refuse more. None can be written here, and all but
 one depend on a status or a linked row:
@@ -151,8 +150,8 @@ one depend on a status or a linked row:
 - no inspection from an archived template
 - `solved_at` and `finished_at` follow the status. That one is no rule but a value to fill in
 
-What the check taught that nobody had asked for: **a setting for a first value** is missing. It is small,
-needs no rule, and belongs beside `set`. Lists and views that these apps made by hand, and
+What the check taught that nobody had asked for: a setting for a first value was missing. It is built since
+(`2026-12-29-default-design.md`). Lists and views that these apps made by hand, and
 files, were not part of it.
 
 `attack` tries `own`, `created_by` and `set`, and notices each when it is broken on purpose.

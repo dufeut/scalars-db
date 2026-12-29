@@ -41,8 +41,10 @@ then say otherwise in its own `$db`:
   | `later` | no | yes |
   | `never` | no | no: for a trigger or a program of yours |
 
-  `later` and `never` need a nullable field: it starts empty, as there are no
-  default values yet. `set` isn't for links with `many`, nor for fields inside an
+  `later` and `never` need a field that is nullable or has a
+  [`default`](../README.md#first-values): `"$db": { "default": "open", "set": "later" }`.
+  A `created_at` is a `date_time` with `"$db": { "default": "now", "set": "never" }`.
+  `set` isn't for links with `many`, nor for fields inside an
   embedded model.
 - The word `org` is reserved for `access`, and refused for now.
 - Turning access on, or changing it for a model, is refused while the table has

@@ -392,3 +392,43 @@ func TestStoppedDefaults(t *testing.T) {
 		noDrift(t, pool, raw)
 	})
 }
+
+func TestAttackKnowsDefaults(t *testing.T) {
+	const models = `{"m":{"title":"string",
+		"state":{"type":"string","$db":{"default":"open","set":"later"}},
+		"kind":{"type":"string","nullable":true,"$db":{"default":"x"}},
+		"done":{"type":"date_time","nullable":true,"$db":{"default":"now","set":"never"}}},
+		"empty":{"at":{"type":"date_time","$db":{"default":"now","set":"never"}}},
+		"tree":{"up":{"type":"link","to":"tree"},"n":{"type":"int32","$db":{"default":0}}},
+		"list":{"$db":{"access":"shared"},"n":{"type":"int32","$db":{"default":0}}}}`
+	raw := bundletest.Make("def", [2]string{steps(fmt.Sprintf(ownProject, "to"), addD(models)), steps(dropD(models), fmt.Sprintf(ownProject, "from"))})
+	roles := rolesOf(`{"agent":{"d:*":{"read":"all","add":"all","change":"own","delete":"own"}},"asker":{"d:m":{"read":"own","add":"all"}}}`)
+	for _, b := range []struct{ name, sql, table, action, what string }{
+		{"as it should be", "", "", "", ""},
+		{"a required one gone", `ALTER TABLE d_m ALTER state DROP DEFAULT`, "d_m", "add", "state"},
+		{"an optional one gone", `ALTER TABLE d_m ALTER kind DROP DEFAULT`, "d_m", "add", "kind"},
+		{"one nobody writes gone", `ALTER TABLE d_m ALTER done DROP DEFAULT`, "d_m", "add", "done"},
+		{"a shared model's gone", `ALTER TABLE d_list ALTER n DROP DEFAULT`, "d_list", "add", "n"},
+		{"given too early", `GRANT INSERT (state) ON d_m TO ` + at.User, "d_m", "add", "state"},
+	} {
+		t.Run(b.name, func(t *testing.T) {
+			onBoth(t, func(t *testing.T, env string) {
+				pool, _ := at.New(t, env)
+				mustRun(t, pool, ownJob(raw, nil))
+				if b.sql != "" {
+					exec(t, pool, b.sql)
+				}
+				res, err := run(t, pool, scalarsdb.Job{Action: scalarsdb.Attack, Bundle: raw, Roles: roles})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if b.sql == "" && len(res.Findings) > 0 {
+					t.Error(show(res.Findings))
+				}
+				if b.sql != "" && !found(res.Findings, `"public"."`+b.table+`"`, b.action, b.what) {
+					t.Errorf("not noticed; found\n%s", show(res.Findings))
+				}
+			})
+		})
+	}
+}

@@ -68,8 +68,15 @@ of the platform `contract/scalars-access-1.md`; why in the design of that day.
   but reads badly in `member_log`; `external` (a central service for orgs and members);
   `front` doesn't test gateways with cookies yet.
 
-Next: a setting for a first value (`"status": "open"`) and rules that depend on a status
-or on a linked row, each with a design; Studio's side of access; then `api-gateway`. Each has its own plan.
+**First values (2026-12-29):** `default` in the `$db` of a field (`internal/models/default.go`,
+README, "First values"). `Column.First` is its SQL. They are written once, at the end of a
+revision (`internal/sqlplan/defaults.go`), as a field's type and its default may not fit between
+two steps, and so that no row that is there gets one. A probe asks Postgres first.
+
+- Known: a setting of a field that scalars doesn't have, such as `min`, is ignored without a word.
+
+Next: `min` and `max` in scalars; rules that depend on a status or on a linked row, with a design
+of their own; Studio's side of access; then `api-gateway`. Each has its own plan.
 
 ## Running the tests
 

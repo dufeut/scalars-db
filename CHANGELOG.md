@@ -20,6 +20,8 @@
 - Added: roles limited to the rows a person added (`"delete": "own"` in the roles file),
   a column `created_by` that says who did, and `"$db": {"set": "once"}`, `later` or
   `never` for fields that the API can't give at any time.
+- Added: `"$db": {"default": "open"}` on a field, the value of a new row that doesn't
+  give it. `"now"` on a `date_time` or `date` is the time of the request.
 - Added: `drift` reports row rules, rights, functions and views changed by hand,
   in a project with access rules.
 - Added: `docs/postgrest.md`, an API with PostgREST and Caddy, with tested

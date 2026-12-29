@@ -83,6 +83,11 @@ func (a *attack) fill() (stopped bool, err error) {
 			spaces = spaces[:1]
 		}
 		for _, ws := range spaces {
+			if ws == a1 {
+				if err := a.firsts(t); err != nil {
+					return false, err
+				}
+			}
 			var vals []string
 			for _, c := range t.Columns {
 				v := a.own(t, c.Key, ws)
@@ -104,6 +109,47 @@ func (a *attack) fill() (stopped bool, err error) {
 	}
 	a.base, err = a.checksums()
 	return false, err
+}
+
+// firsts looks, as the owner, whether a new row gets the first values that the
+// models give: a field left empty tells nobody that its default is gone.
+func (a *attack) firsts(t *physical.Table) error {
+	var cols, vals []string
+	for _, c := range t.Columns {
+		if v := a.own(t, c.Key, a1); c.First == "" && (c.NotNull || c.Key == physical.WorkspaceKey) {
+			cols, vals = append(cols, physical.Quote(c.Name)), append(vals, v)
+		}
+	}
+	insert := "INSERT INTO " + tableName(t) + " DEFAULT VALUES"
+	if len(cols) > 0 {
+		insert = "INSERT INTO " + tableName(t) + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(vals, ", ") + ")"
+	}
+	for _, c := range t.Columns {
+		if c.First == "" {
+			continue
+		}
+		sp, err := a.tx.Begin(a.ctx)
+		if err != nil {
+			return err
+		}
+		var given bool
+		err = sp.QueryRow(a.ctx, insert+" RETURNING "+physical.Quote(c.Name)+" IS NOT NULL").Scan(&given)
+		if undo := sp.Rollback(a.ctx); undo != nil {
+			return undo
+		}
+		var pg *pgconn.PgError
+		switch {
+		case errors.As(err, &pg) && pg.Code == "23502" && pg.ColumnName != c.Name:
+			continue // another's, which is asked about too
+		case err != nil && !errors.As(err, &pg):
+			return err
+		case err != nil:
+			a.find("the owner's login", "add", tableName(t), "a new row without %s fails: %s (%s)", c.Name, pg.Message, pg.Code)
+		case !given:
+			a.find("the owner's login", "add", tableName(t), "a new row without %s leaves it empty; its default is gone", c.Name)
+		}
+	}
+	return nil
 }
 
 // order is the tables in an order in which rows can be added: what a link

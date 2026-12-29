@@ -462,3 +462,46 @@ func TestHTTPOddKeys(t *testing.T) {
 		}
 	})
 }
+
+// The first values of a real app, seen through its API.
+func TestHTTPDefaults(t *testing.T) {
+	raw, roles := bundletest.App("tickets")
+	for name, server := range map[string]string{"pg16": "SCALARS_DB_TEST_URL", "pg18": "SCALARS_DB_TEST_URL_18"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := apitest.New(t, server, nil, func(pool *pgxpool.Pool) {
+				job := httpJob(1)
+				job.Bundle = raw
+				if _, err := scalarsdb.Run(context.Background(), job, pool); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := scalarsdb.ApplyRoles(context.Background(), roles, false, pool); err != nil {
+					t.Fatal(err)
+				}
+			})
+			ann := a.Token(nil)
+			var made []struct {
+				Workspace string `json:"workspace_id"`
+			}
+			r := a.Do("POST", a.Front+"/rpc/create_org", ann, `{"name":"Acme"}`, "Content-Profile", accessSchema)
+			if err := json.Unmarshal([]byte(r.Body), &made); err != nil || len(made) != 1 {
+				t.Fatal("create_org: ", r)
+			}
+			columns := ""
+			post := func(what, body string, status int, part string, headers ...string) {
+				t.Helper()
+				wantAnswer(t, what, a.Do("POST", a.Front+"/tickets_ticket?select=title,priority,status"+columns, ann, body, append(headers, "X-Workspace-Id", made[0].Workspace)...), status, part)
+			}
+			const give, fill = "return=representation", "return=representation, missing=default"
+			post("left out", `{"title":"a"}`, 201, `[{"title":"a","priority":"normal","status":"open"}]`, "Prefer", give)
+			post("given", `{"title":"a","priority":"low"}`, 201, `"priority":"low"`, "Prefer", give)
+			post("given too early", `{"title":"a","status":"solved"}`, 403, "42501", "Prefer", give)
+			post("never given", `{"title":"a","created_at":"2020-01-01T00:00:00Z"}`, 403, "42501", "Prefer", give)
+			const two = `[{"title":"a","priority":"low"},{"title":"b"}]`
+			post("two at once, without naming the columns", two, 400, "All object keys must match", "Prefer", fill)
+			columns = "&columns=title,priority"
+			post("two at once", two, 201, `{"title":"b","priority":"normal","status":"open"}`, "Prefer", fill)
+			post("two at once, without asking for defaults", two, 400, "23502", "Prefer", give)
+		})
+	}
+}

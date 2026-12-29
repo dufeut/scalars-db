@@ -1,6 +1,6 @@
 # A first value for a field: `default`
 
-Status: approved by the owner on 2026-12-29. Nothing is built yet.
+Status: approved by the owner on 2026-12-29, and built.
 
 ## Why
 
@@ -47,7 +47,7 @@ Each is refused with a message that names the field. None of the three apps need
 
 | Mistake | Found |
 | --- | --- |
-| a text for a number, a word that the enum doesn't have, a field where it isn't allowed | by `check`, without a database |
+| a text for a number, a word that the enum doesn't have, a word such as "today" for a time (Postgres would take it, and keep the day of the deployment), a field where it isn't allowed | by `check`, without a database |
 | a value that the type refuses, such as `"abc"` for a phone | by `apply`, before the revision changes anything |
 | an enum loses the word that is its default, or a type changes and the default no longer fits | the same two; the default must change in the same version |
 
@@ -65,7 +65,7 @@ row rules: a version may change a type in one step and the default in the next.
 - **The three apps** get their real defaults. Then the line "the status is empty" goes from the list of
   what can't be written.
 - **API page:** when several rows are added at once and only some give a field, PostgREST needs
-  `Prefer: missing=default`, or the others get `null`. To be tested over HTTP.
+  `Prefer: missing=default`, or the others get `null`; and `?columns=` with the fields that any gives.
 - **Studio:** nothing now. The JSON comes first, as decided.
 
 ## Approaches

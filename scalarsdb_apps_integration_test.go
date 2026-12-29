@@ -19,7 +19,6 @@ const (
 	byStatus  = "depends on a status"
 	byLink    = "depends on the linked row"
 	ownerFree = "the owner isn't bound by own"
-	noDefault = "there are no default values"
 )
 
 // appCase is one rule of an app as its permission files in backend-template
@@ -124,7 +123,11 @@ INSERT INTO tickets_reply (workspace_id, id, ticket_id, body, internal, created_
 		{f, "member", `INSERT INTO tickets_ticket (title, priority, assignee) VALUES ('y', 'low', 'mate')`, 0, "", 0},
 		{f, "member", `INSERT INTO tickets_ticket (title, priority, created_by) VALUES ('y', 'low', 'mate')`, 0, "", 0},
 		{f, "owner", `UPDATE tickets_ticket SET solved_at = now()`, 0, "", 0},
-		{f, "member", `WITH n AS (INSERT INTO tickets_ticket (title, priority) VALUES ('y', 'low') RETURNING status) SELECT FROM n WHERE status = 'open'`, 1, noDefault, 0},
+		{f, "member", `WITH n AS (INSERT INTO tickets_ticket (title, priority) VALUES ('y', 'low') RETURNING status) SELECT FROM n WHERE status = 'open'`, 1, "", 0},
+		{f, "viewer", `INSERT INTO tickets_ticket (title) VALUES ('y')`, 1, "", 0},
+		{f, "member", `INSERT INTO tickets_ticket (title, created_at) VALUES ('y', now())`, 0, "", 0},
+		{f, "owner", `UPDATE tickets_ticket SET created_at = now()`, 0, "", 0},
+		{r, "member", `WITH n AS (INSERT INTO tickets_reply (ticket_id, body) VALUES (#13, 'y') RETURNING internal) SELECT FROM n WHERE NOT internal`, 1, "", 0},
 
 		{r, "member", `SELECT FROM tickets_reply`, 3, "", 0},
 		{r, "viewer", `SELECT FROM tickets_reply`, 1, byLink, 0},
@@ -157,6 +160,9 @@ INSERT INTO expenses_payment (workspace_id, id, expense_id, paid_on, created_by)
 		{f, "viewer", add, 0, "", 0},
 		{f, "member", add, 1, "", 0},
 		{f, "member", `INSERT INTO expenses_expense (title, spent_on, category, amount_cents, currency, status) VALUES ('y', '2026-01-01', 'food', 5, 'USD', 'approved')`, 0, "", 0},
+		{f, "member", `WITH n AS (INSERT INTO expenses_expense (title, spent_on, amount_cents) VALUES ('y', '2026-01-01', 5) RETURNING *) SELECT FROM n WHERE (status, currency, category) = ('draft', 'USD', 'other')`, 1, "", 0},
+		{f, "member", `INSERT INTO expenses_expense (title, spent_on, amount_cents, created_at) VALUES ('y', '2026-01-01', 5, now())`, 0, "", 0},
+		{f, "owner", `UPDATE expenses_expense SET created_at = now()`, 0, "", 0},
 		{f, "mate", `UPDATE expenses_expense SET title = 'y'`, 0, "", 0},
 		{f, "admin", `UPDATE expenses_expense SET title = 'y'`, 1, "", 0},
 		{f, "member", `UPDATE expenses_expense SET title = 'y'`, 1, byStatus, 2},
@@ -200,6 +206,9 @@ INSERT INTO inspections_answer (workspace_id, id, inspection_id, question, posit
 		{f, "viewer", `INSERT INTO inspections_inspection (title, inspected_on) VALUES ('y', '2026-01-01')`, 0, "", 0},
 		{f, "member", `INSERT INTO inspections_inspection (title, inspected_on) VALUES ('y', '2026-01-01')`, 1, "", 0},
 		{f, "member", `INSERT INTO inspections_inspection (title, inspected_on, status) VALUES ('y', '2026-01-01', 'finished')`, 0, "", 0},
+		{f, "member", `WITH n AS (INSERT INTO inspections_inspection (title) VALUES ('y') RETURNING *) SELECT FROM n WHERE status = 'draft' AND inspected_on = (now() AT TIME ZONE 'UTC')::date`, 1, "", 0},
+		{f, "member", `INSERT INTO inspections_inspection (title, created_at) VALUES ('y', now())`, 0, "", 0},
+		{f, "owner", `UPDATE inspections_inspection SET created_at = now()`, 0, "", 0},
 		{f, "member", `UPDATE inspections_inspection SET title = 'y', status = 'finished'`, 3, "", 0},
 		{f, "viewer", `UPDATE inspections_inspection SET title = 'y'`, 0, "", 0},
 		{f, "owner", `UPDATE inspections_inspection SET template_id = #11`, 0, "", 0},

@@ -149,6 +149,25 @@ can be unique; lists, embedded models and what is stored as `jsonb` cannot.
 - Postgres can't index a very long text (about 2,700 bytes and up): it then
   refuses the row.
 
+## First values
+
+`"$db": { "default": "open" }` on a field gives a new row that value when it doesn't give one
+itself. It is a string, number, `true` or `false`, written as the field's own values are. A `null` that
+is given counts.
+
+`"default": "now"` on a `date_time` is the time of the request, and on a `date` its day in UTC. Which
+type to use:
+
+| What it is | Type |
+| --- | --- |
+| something happened: created, paid | `date_time`, kept in UTC; the app shows it in each person's own time |
+| an appointment: 9:00 in Madrid | `date_time_local` and a `timezone` beside it, so that it stays 9:00 there |
+| a day: a birthday, an invoice date | `date`. If it must be the person's own day, the app sends it: in UTC it can be tomorrow already |
+
+A default never changes rows that are there: a new required field still needs a backfill. Links, lists,
+objects, embedded models and binary fields have none, nor does a field that is unique by itself (but for `now`). A
+value that the field would refuse is refused before the revision starts (`unsupported_setting`).
+
 ## Errors
 
 Errors print as `error[<code>]: <message>`, with `  --> revision <n>` on a

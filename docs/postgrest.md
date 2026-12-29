@@ -122,6 +122,7 @@ with keys of their own.
 | With what it links to | `/desk_ticket?select=*,customer:crm_customer(name)`. With two links to the same model, say which: `country:ref_country!country_id(code)` |
 | Decimals | `select=credit::text`, as JavaScript rounds long numbers |
 | Add | `POST` with JSON. Leave `workspace_id` and `created_by` out. **Send an `id`** unless the project has `"$db": { "id_default": "uuidv7" }` |
+| Add several | `POST` with a list. If they don't all give the same fields, name those that any gives, `?columns=title,priority`, and send `Prefer: missing=default`: without it a field left out is `null`, not its default |
 | Change, delete | `PATCH`, `DELETE` with a filter. **Without one they reach every row of the workspace that the roles allow** |
 | How many | `Prefer: count=exact` |
 

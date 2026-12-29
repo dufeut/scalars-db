@@ -508,6 +508,16 @@ func (a *attack) table(t *physical.Table) error {
 				} else {
 					tries = append(tries, try{action: "add", what: "adding", before: empty, sql: insert(cols, vals), want: first(add)})
 				}
+				if slices.ContainsFunc(addable, func(k string) bool { return t.Column(k).First != "" }) {
+					c, v := []string{id}, []string{lit(newID(9005))}
+					_, given := row(ws, "", newID(9005))
+					for i, k := range addable {
+						if t.Column(k).First == "" {
+							c, v = append(c, cols[i]), append(v, given[i])
+						}
+					}
+					tries = append(tries, try{action: "add", what: "adding without what has a default", before: empty, sql: insert(c, v), want: first(add)})
+				}
 				other := b1
 				if ws == b1 {
 					other = a1

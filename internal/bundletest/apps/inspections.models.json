@@ -4,28 +4,32 @@
     "template": {
       "name": "string",
       "description": { "type": "text", "nullable": true },
-      "archived": "boolean"
+      "archived": { "type": "boolean", "$db": { "default": false } },
+      "created_at": { "type": "date_time", "$db": { "default": "now", "set": "never" } }
     },
     "template_item": {
       "template": { "type": "link", "to": "template", "$db": { "set": "once", "on_delete": "cascade" } },
       "question": "string",
-      "position": "int32"
+      "position": { "type": "int32", "$db": { "default": 0 } },
+      "created_at": { "type": "date_time", "$db": { "default": "now", "set": "never" } }
     },
     "inspection": {
       "template": { "type": "link", "to": "template", "nullable": true, "$db": { "set": "once", "on_delete": "restrict" } },
       "title": "string",
       "place": { "type": "string", "nullable": true },
-      "inspected_on": "date",
+      "inspected_on": { "type": "date", "$db": { "default": "now" } },
       "comment": { "type": "text", "nullable": true },
-      "status": { "type": "enum", "values": ["draft", "finished"], "nullable": true, "$db": { "set": "later" } },
-      "finished_at": { "type": "date_time", "nullable": true, "$db": { "set": "never" } }
+      "status": { "type": "enum", "values": ["draft", "finished"], "$db": { "default": "draft", "set": "later" } },
+      "finished_at": { "type": "date_time", "nullable": true, "$db": { "set": "never" } },
+      "created_at": { "type": "date_time", "$db": { "default": "now", "set": "never" } }
     },
     "answer": {
       "inspection": { "type": "link", "to": "inspection", "$db": { "set": "once", "on_delete": "cascade" } },
       "question": "string",
-      "position": "int32",
+      "position": { "type": "int32", "$db": { "default": 0 } },
       "result": { "type": "enum", "values": ["ok", "problem", "not_applicable"], "nullable": true },
-      "comment": { "type": "text", "nullable": true }
+      "comment": { "type": "text", "nullable": true },
+      "created_at": { "type": "date_time", "$db": { "default": "now", "set": "never" } }
     }
   }
 }
