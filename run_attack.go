@@ -74,7 +74,7 @@ func (r *runner) attack(ctx context.Context) (*Result, error) {
 	if err != nil {
 		return nil, attackErr(err)
 	}
-	res.Tried = report.Tried
+	res.Tried, res.Warnings = report.Tried, report.Notes
 	for _, f := range report.Findings {
 		res.Findings = append(res.Findings, Finding(f))
 	}

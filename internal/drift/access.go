@@ -43,7 +43,8 @@ const (
 
 // platformSQL describes the schemas $1 but for what is in their tables:
 // which relations there are, functions, triggers, and the rights on functions
-// and the schemas themselves.
+// and the schemas themselves. The owner of a function is who it runs as, so one
+// other than the schema's counts; which login that is differs between databases.
 const platformSQL = `
 WITH n AS (SELECT * FROM pg_catalog.pg_namespace WHERE nspname = ANY ($1::text[])),
 f AS (SELECT p.*, p.oid::regprocedure::text AS sign FROM pg_catalog.pg_proc p JOIN n ON n.oid = p.pronamespace)
@@ -53,7 +54,8 @@ SELECT kind, tab, name, def FROM (
   FROM pg_catalog.pg_class c JOIN n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
   UNION ALL SELECT 2, 'right', n.nspname, ` + grantee + `, ` + privileges + `
   FROM n, pg_catalog.aclexplode(n.nspacl) x WHERE x.grantee <> n.nspowner GROUP BY n.nspname, x.grantee
-  UNION ALL SELECT 3, 'function', '', sign, CASE WHEN prokind IN ('f', 'p') THEN pg_catalog.pg_get_functiondef(oid) ELSE 'an aggregate or window function' END FROM f
+  UNION ALL SELECT 3, 'function', '', sign, CASE WHEN f.proowner <> n.nspowner THEN 'belongs to ' || pg_catalog.pg_get_userbyid(f.proowner) || E'\n' ELSE '' END
+    || CASE WHEN prokind IN ('f', 'p') THEN pg_catalog.pg_get_functiondef(f.oid) ELSE 'an aggregate or window function' END FROM f JOIN n ON n.oid = f.pronamespace
   UNION ALL SELECT 4, 'right', f.sign, ` + grantee + `, ` + privileges + `
   FROM f, pg_catalog.aclexplode(COALESCE(f.proacl, pg_catalog.acldefault('f', f.proowner))) x WHERE x.grantee <> f.proowner GROUP BY f.sign, x.grantee
   UNION ALL SELECT 5, 'trigger', c.oid::regclass::text, g.tgname::text, pg_catalog.pg_get_triggerdef(g.oid) || ` + enabled + `

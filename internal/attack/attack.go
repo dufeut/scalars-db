@@ -37,6 +37,7 @@ type Finding struct {
 type Report struct {
 	Tried    int
 	Findings []Finding
+	Notes    []string // what was not tried, and why: no hole, but nobody looked
 }
 
 // end ends each statement of what the owner does before a try. A value may
@@ -92,12 +93,13 @@ type attack struct {
 	more  map[string]map[string][]string // table key, column key: other values, as SQL
 	edits map[string][]edit              // by table key
 	bases map[string]map[string]string   // base, after what the owner did before a try
+	met   map[string]bool                // rules that somebody was tried against, see trier.do
 }
 
 // Run attacks the database of tx, which must have no rows, as the role that
 // owns it. The caller must roll tx back, also when there is no error.
 func Run(ctx context.Context, tx pgx.Tx, in Input) (*Report, error) {
-	a := &attack{Input: in, ctx: ctx, tx: tx, conn: tx.Conn().PgConn(), report: &Report{}, seen: map[Finding]bool{}, bases: map[string]map[string]string{}}
+	a := &attack{Input: in, ctx: ctx, tx: tx, conn: tx.Conn().PgConn(), report: &Report{}, seen: map[Finding]bool{}, bases: map[string]map[string]string{}, met: map[string]bool{}}
 	if err := tx.QueryRow(ctx, `SELECT pg_catalog.quote_ident(CURRENT_USER)`).Scan(&a.me); err != nil {
 		return nil, err
 	}
@@ -117,7 +119,9 @@ func Run(ctx context.Context, tx pgx.Tx, in Input) (*Report, error) {
 		if err := a.table(t); err != nil {
 			return nil, err
 		}
+		a.untried(t)
 	}
+	slices.Sort(a.report.Notes)
 	return a.report, a.platform()
 }
 
@@ -126,6 +130,14 @@ func (a *attack) find(role, action, table, format string, args ...any) {
 	if !a.seen[f] {
 		a.seen[f] = true
 		a.report.Findings = append(a.report.Findings, f)
+	}
+}
+
+// note says what of the rules of t is not tried.
+func (a *attack) note(t *physical.Table, format string, args ...any) {
+	n := t.Key + ": not tried: " + fmt.Sprintf(format, args...)
+	if !slices.Contains(a.report.Notes, n) {
+		a.report.Notes = append(a.report.Notes, n)
 	}
 }
 
@@ -564,9 +576,17 @@ func (a *attack) table(t *physical.Table) error {
 			}
 
 			// Adding, where the workspace has none: what is unique can't hide the answer.
-			fresh, _ = a.fresh(p, t, a.home(ws), nil)
-			if err := fresh.build(false); err != nil {
-				return err
+			var possible bool
+			fresh, possible = a.fresh(p, t, a.home(ws), nil)
+			if possible {
+				if err := fresh.build(false); a.taken(t, "adding", err) {
+					possible = false
+				} else if err != nil {
+					return err
+				}
+			}
+			if !possible {
+				fresh = a.world(p, t, a.home(ws))
 			}
 			toDelete, deletable, err := a.allowing(p, t, a.home(ws), func(r *models.StatusRules) []models.Condition { return r.Delete })
 			if err != nil {
@@ -641,6 +661,12 @@ func (a *attack) table(t *physical.Table) error {
 			for _, k := range append([]string{physical.AuthorKey}, t.PrimaryKey...) {
 				if t.Column(k) != nil && (!join || k == physical.WorkspaceKey) {
 					tries = append(tries, try{action: "change", what: "writing " + t.Column(k).Name, sql: "UPDATE " + name + " SET " + column(t, k) + " = " + a.own(t, k, a.home(ws)), always: true})
+				}
+			}
+
+			for i := range tries {
+				if tries[i].action == "add" && tries[i].want > 0 && !possible {
+					tries[i].want, tries[i].code = 0, wrongStatus
 				}
 			}
 

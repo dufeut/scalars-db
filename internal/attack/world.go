@@ -1,7 +1,9 @@
 package attack
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -21,11 +23,13 @@ type world struct {
 	row map[string]string // by column key, as SQL: what isn't as in attack.own
 	sql string            // makes the rows that links lead to, and with place the row
 
-	links  []string                     // those whose row must be of some kind
-	states map[string]map[string]string // by link: columns of that row, as SQL
-	twins  map[string]map[string]string // the same for a row with its id in another workspace
-	used   map[string]bool              // tables whose own row a link leads to
-	made   map[string]int               // rows made, by table and workspace
+	links  []string                       // those whose row must be of some kind
+	states map[string]map[string]string   // by link: columns of that row, as SQL
+	twins  map[string]map[string]string   // the same for a row with its id in another workspace
+	used   map[string]bool                // tables whose own row a link leads to
+	there  map[string][]map[string]string // rows by table and workspace, as sql leaves them; the first is attack.own
+	next   map[string]string              // what the try sets in the row, or may
+	gone   bool                           // the row that was there is deleted first, for the one that is added
 	ids    int
 	crowd  bool // there are more rows of t in ws
 	wide   bool // sql changes something outside ws
@@ -33,7 +37,7 @@ type world struct {
 
 func (a *attack) world(p *person, t *physical.Table, ws string) *world {
 	return &world{a: a, p: p, t: t, ws: ws, row: map[string]string{}, states: map[string]map[string]string{}, twins: map[string]map[string]string{},
-		used: map[string]bool{}, made: map[string]int{}}
+		used: map[string]bool{}, there: map[string][]map[string]string{}}
 }
 
 // statuses are the values of an enum or a boolean; with access rules an enum is a text.
@@ -158,16 +162,18 @@ func (w *world) build(twins bool) error {
 			w.used[of.Key] = true
 			id = lit(w.a.ids[of.Key+w.ws])
 			if len(state) > 0 {
-				w.update(of, id, state)
+				w.update(of, w.ws, id, state)
 			}
 		} else {
 			var err error
 			if id, err = w.another(of, w.ws, "", state); err != nil {
-				return err
+				if id = w.like(of, state); id == "" {
+					return err
+				}
 			}
 		}
 		w.row[link] = id
-		if twins && inWorkspace(of) && len(w.twins[link]) > 0 {
+		if twins && inWorkspace(of) && len(w.twins[link]) > 0 && w.find(of, w.elsewhere(), id) == nil {
 			if _, err := w.another(of, w.elsewhere(), id, w.twins[link]); err != nil {
 				return err
 			}
@@ -186,11 +192,11 @@ func (w *world) elsewhere() string {
 // place makes the row that is there as it should be.
 func (w *world) place() {
 	if len(w.row) > 0 {
-		w.update(w.t, lit(w.a.ids[w.t.Key+w.ws]), w.row)
+		w.update(w.t, w.ws, lit(w.a.ids[w.t.Key+w.ws]), w.row)
 	}
 }
 
-func (w *world) update(t *physical.Table, id string, state map[string]string) {
+func (w *world) update(t *physical.Table, ws, id string, state map[string]string) {
 	var set []string
 	for _, c := range t.Columns {
 		if v, ok := state[c.Key]; ok {
@@ -199,16 +205,88 @@ func (w *world) update(t *physical.Table, id string, state map[string]string) {
 	}
 	where := column(t, "id") + " = " + id
 	if inWorkspace(t) {
-		where += " AND " + column(t, physical.WorkspaceKey) + " = " + lit(w.a.ws[w.ws])
-	} else {
-		w.wide = true
+		where += " AND " + column(t, physical.WorkspaceKey) + " = " + lit(w.a.ws[ws])
+	}
+	w.wide = w.wide || ws != w.ws || !inWorkspace(t)
+	if row := w.find(t, ws, id); row != nil {
+		maps.Copy(row, state)
 	}
 	w.add("UPDATE " + tableName(t) + " SET " + strings.Join(set, ", ") + " WHERE " + where)
+}
+
+func (w *world) key(t *physical.Table, ws string) string {
+	if !inWorkspace(t) {
+		return t.Key
+	}
+	return t.Key + ws
+}
+
+// rows are those of t in ws, each by column key.
+func (w *world) rows(t *physical.Table, ws string) []map[string]string {
+	key := w.key(t, ws)
+	if w.there[key] == nil {
+		row := map[string]string{}
+		for _, c := range t.Columns {
+			row[c.Key] = w.a.own(t, c.Key, ws)
+		}
+		w.there[key] = []map[string]string{row}
+	}
+	return w.there[key]
+}
+
+func (w *world) find(t *physical.Table, ws, id string) map[string]string {
+	for _, row := range w.rows(t, ws) {
+		if row["id"] == id {
+			return row
+		}
+	}
+	return nil
+}
+
+// like is the id of a row of t that a link leads to and that is as state wants
+// it, "" for none: two links may lead to the same row.
+func (w *world) like(t *physical.Table, state map[string]string) string {
+	for _, row := range w.rows(t, w.ws) {
+		fits := slices.Contains(slices.Collect(maps.Values(w.row)), row["id"])
+		for k, v := range state {
+			fits = fits && row[k] == v
+		}
+		if fits {
+			return row["id"]
+		}
+	}
+	return ""
 }
 
 func (w *world) newID() string {
 	w.ids++
 	return lit(newID(9100 + w.ids))
+}
+
+// taken is why a try can't be made: no row of t may have what another one has.
+type taken struct {
+	t *physical.Table
+	u *physical.Unique
+}
+
+func (e *taken) Error() string {
+	var names []string
+	for _, k := range e.u.Columns {
+		if k != physical.WorkspaceKey {
+			names = append(names, e.t.Column(k).Key)
+		}
+	}
+	return "there can't be two rows of " + e.t.Key + " with the same " + strings.Join(names, ", ")
+}
+
+// taken: whether err is that; then it is noted that what isn't tried.
+func (a *attack) taken(t *physical.Table, what string, err error) bool {
+	var e *taken
+	if !errors.As(err, &e) {
+		return false
+	}
+	a.note(t, "%s: %s", what, e)
+	return true
 }
 
 // another makes one more row of t in ws, with these columns, and is its id: the
@@ -218,8 +296,6 @@ func (w *world) another(t *physical.Table, ws, id string, state map[string]strin
 	if id == "" {
 		id = w.newID()
 	}
-	n := w.made[t.Key+ws]
-	w.made[t.Key+ws]++
 	row := map[string]string{}
 	for _, c := range t.Columns {
 		v, given := state[c.Key]
@@ -235,12 +311,16 @@ func (w *world) another(t *physical.Table, ws, id string, state map[string]strin
 		}
 		row[c.Key] = v
 	}
-	varied := map[string]bool{"id": true}
-	for _, u := range t.Uniques {
-		if err := w.vary(t, u, ws, n, row, state, varied); err != nil {
+	varied := map[string]bool{"id": true, physical.WorkspaceKey: true}
+	for k := range state {
+		varied[k] = true
+	}
+	for i := range t.Uniques {
+		if err := w.vary(t, t.Uniques[:i+1], ws, row, varied); err != nil {
 			return "", err
 		}
 	}
+	w.there[w.key(t, ws)] = append(w.rows(t, ws), row)
 	var cols, vals []string
 	for _, c := range t.Columns {
 		cols, vals = append(cols, physical.Quote(c.Name)), append(vals, row[c.Key])
@@ -251,42 +331,118 @@ func (w *world) another(t *physical.Table, ws, id string, state map[string]strin
 	return id, nil
 }
 
-// vary makes one column of u differ from the n+1 rows that are there.
-func (w *world) vary(t *physical.Table, u *physical.Unique, ws string, n int, row, state map[string]string, varied map[string]bool) error {
-	var free []string
-	for _, k := range u.Columns {
-		if _, given := state[k]; !given && k != physical.WorkspaceKey {
-			free = append(free, k)
+// alike: whether two rows can't both be there. Empty ones are never the same.
+func alike(u *physical.Unique, a, b map[string]string) bool {
+	return !slices.ContainsFunc(u.Columns, func(k string) bool { return a[k] != b[k] || a[k] == "NULL" })
+}
+
+// clash is a row of t in ws that has the same as row in every column of one of
+// uniques, nil for none. The row that is tried counts as it is, as place makes
+// it and as the try leaves it.
+func (w *world) clash(t *physical.Table, uniques []*physical.Unique, ws string, row map[string]string) map[string]string {
+	for i, r := range w.rows(t, ws) {
+		as := []map[string]string{r}
+		if i == 0 && w.key(t, ws) == w.key(w.t, w.ws) {
+			placed := maps.Clone(r)
+			maps.Copy(placed, w.row)
+			then := maps.Clone(placed)
+			maps.Copy(then, w.next)
+			as = append(as, placed, then)
+			if w.gone {
+				as = as[1:]
+			}
 		}
-		if varied[k] || row[k] == "NULL" || row[k] == row["id"] {
-			return nil // empty ones are never the same
+		for _, r := range as {
+			for _, u := range uniques {
+				if alike(u, row, r) {
+					return w.rows(t, ws)[i]
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// vary makes the last of uniques differ from the rows that are there, in a
+// column that isn't varied yet, and leaves the ones before it so.
+func (w *world) vary(t *physical.Table, uniques []*physical.Unique, ws string, row map[string]string, varied map[string]bool) error {
+	if w.clash(t, uniques, ws, row) == nil {
+		return nil
+	}
+	u := uniques[len(uniques)-1]
+	free := slices.DeleteFunc(slices.Clone(u.Columns), func(k string) bool { return varied[k] })
+	set := func(k, v string) bool {
+		old := row[k]
+		row[k] = v
+		if w.clash(t, uniques, ws, row) != nil {
+			row[k] = old
+			return false
+		}
+		varied[k] = true
+		return true
+	}
+	for _, k := range free {
+		for _, v := range slices.Backward(w.a.more[t.Key][k]) { // a try takes the first
+			if set(k, v) {
+				return nil
+			}
 		}
 	}
 	for _, k := range free {
-		if more := w.a.more[t.Key][k]; len(more) > n {
-			row[k], varied[k] = more[len(more)-1-n], true // a try takes the first
-			return nil
-		}
-	}
-	for _, k := range free {
-		if !t.Column(k).NotNull {
-			row[k], varied[k] = "NULL", true
+		if !t.Column(k).NotNull && set(k, "NULL") {
 			return nil
 		}
 	}
 	for _, k := range free {
 		if ref := w.a.target(t, k); ref != nil {
 			id, err := w.another(ref, ws, "", nil)
-			row[k], varied[k] = id, true
-			return err
-		}
-		if w.a.isLink(t, k) {
-			row[k], varied[k] = w.member(ws), true
+			if err != nil {
+				return err
+			}
+			if set(k, id) {
+				return nil
+			}
+		} else if w.a.isLink(t, k) && set(k, w.member(ws)) {
 			return nil
 		}
 	}
-	return errs.New(errs.AttackNeedsSample, "%s: %d rows with their own %s are needed to try its rules on a status; give more values in the samples file: {%q: [...]}",
-		t.Key, n+2, strings.Join(names(t, u.Columns), ", "), t.Model+"."+u.Columns[len(u.Columns)-1])
+	if w.yields(t, ws, row) {
+		return nil
+	}
+	for _, k := range free {
+		if c := t.Column(k); len(c.Values) == 0 && c.Type != "boolean" {
+			return errs.New(errs.AttackNeedsSample, "%s: more rows with their own %s are needed to try its rules on a status; give more values in the samples file: {%q: [...]}",
+				t.Key, strings.Join(names(t, u.Columns), ", "), t.Model+"."+k)
+		}
+	}
+	return &taken{t, u}
+}
+
+// yields gives the row that another workspace has from the start other values
+// than row, which has to be there: no try is about it.
+func (w *world) yields(t *physical.Table, ws string, row map[string]string) bool {
+	old := w.rows(t, ws)[0]
+	if ws == w.ws || !inWorkspace(t) || w.clash(t, t.Uniques, ws, row)["id"] != old["id"] {
+		return false
+	}
+	for _, u := range t.Uniques {
+		for _, k := range u.Columns {
+			for _, v := range w.a.more[t.Key][k] {
+				was := old[k]
+				old[k] = v
+				free := w.clash(t, t.Uniques, ws, row) == nil
+				for _, r := range w.rows(t, ws)[1:] {
+					free = free && !slices.ContainsFunc(t.Uniques, func(u *physical.Unique) bool { return alike(u, old, r) })
+				}
+				old[k] = was
+				if free {
+					w.update(t, ws, old["id"], map[string]string{k: v})
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func names(t *physical.Table, keys []string) (out []string) {

@@ -182,6 +182,49 @@ func TestStatusBreaksAreNoticed(t *testing.T) {
 }
 
 // The signed-in role is the server's, so this one has a role of its own.
+// TestStatusBreaksTogether opens holes in tables that have nothing to do with
+// each other, all in one database, as that takes less time.
+func TestStatusBreaksTogether(t *testing.T) {
+	const (
+		status = `"status":{"type":"enum","values":["open","sent","done"],"$db":{"default":"open","set":"later","moves":{"open":["sent"],"sent":["done"]}}}`
+		period = `"$db":{"change":{"period.open":[true]}},"period":{"type":"link","to":"period","$db":{"set":"once"}},`
+		doing  = `"$db":{"change":{"done":[false]}},"done":"boolean","title":"string"`
+	)
+	raw := inWorkspaces(`{"period":{"open":"boolean"},"tag":{"name":"string"},
+		"only":{` + period + status + `}, "beside":{` + period + `"title":"string",` + status + `},
+		"tagged":{` + doing + `,"tag":{"type":"link","to":"tag"}}, "owned":{` + doing + `},
+		"asks":{"status":{"type":"enum","values":["open","done"],"$db":{"default":"open","set":"later","needs":{"done":{"says.ok":["yes"]}}}}},
+		"says":{"$db":{"add":{"asks.status":["open"]},"change":{"asks.status":["open"]},"delete":{"asks.status":["open"]}},"asks":{"type":"link","to":"asks"},"ok":{"type":"enum","values":["yes","no"],"nullable":true}}}`)
+	forget := func(model, column string) string {
+		return rewrite(`scalars_rules."d:`+model+` rules"`, `NEW."`+column+`" IS DISTINCT FROM OLD."`+column+`"`, "false") + ";\n"
+	}
+	onBoth(t, func(t *testing.T, env string) {
+		pool, admin := at.New(t, env)
+		mustRun(t, pool, ownJob(raw, nil))
+		exec(t, pool, forget("only", "status")+forget("beside", "status")+forget("tagged", "tag_id")+rewrite(`scalars_rules."d:asks rules"`, "IS NOT TRUE", "IS FALSE"))
+		exec(t, admin, `ALTER FUNCTION scalars_rules."d:owned rules"() OWNER TO `+at.User)
+		res := attackStatus(t, pool, raw, fewRoles, "")
+		for _, w := range []struct{ table, action, what string }{
+			{`"public"."d_only"`, "change", `changing status from "open" to "sent" when period.open doesn't allow it: must give PT409 wrong_status`},
+			{`"public"."d_beside"`, "change", `changing status from "open" to "sent" when period.open doesn't allow it: must give PT409 wrong_status`},
+			{`"public"."d_tagged"`, "change", `changing tag when done doesn't allow it: must give PT409 wrong_status`},
+			{`"public"."d_asks"`, "change", `when ok of a d:says below is empty: must give PT409 not_ready`},
+			{`scalars_rules."d:owned rules"()`, "function", "belongs to " + at.User},
+		} {
+			if !found(res.Findings, w.table, w.action, w.what) {
+				t.Errorf("%s: %s: not noticed", w.table, w.what)
+			}
+		}
+		if found(res.Findings, "scalars_rules", "", "") {
+			t.Error("the schema is as it was")
+		}
+		exec(t, admin, `ALTER SCHEMA scalars_rules OWNER TO `+at.User)
+		if res := attackStatus(t, pool, raw, fewRoles, ""); !found(res.Findings, "scalars_rules", "right", "belongs to the signed-in role") {
+			t.Errorf("the owner of the schema: not noticed; found\n%s", show(res.Findings))
+		}
+	})
+}
+
 func TestBreakBypass(t *testing.T) {
 	const role = "scalars_test_bypass"
 	onBoth(t, func(t *testing.T, env string) {

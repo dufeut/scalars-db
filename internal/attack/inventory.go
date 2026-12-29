@@ -16,7 +16,8 @@ type Open struct{ Kind, Name, What string }
 
 // inventorySQL gets the signed-in role and the tables of the models, as
 // schema and name. scalars_api and scalars_access are tried, not listed, and
-// scalars_rules, which has nothing for this role, is compared as a whole by drift.
+// scalars_rules, which has nothing for this role, is compared as a whole by drift:
+// of these three only the owner counts here.
 const inventorySQL = `
 WITH u AS (SELECT oid, rolname FROM pg_catalog.pg_roles WHERE rolname = $1),
 ours AS (SELECT c.oid, c.relrowsecurity, o.wall FROM (SELECT * FROM unnest($2::text[], $3::text[], $4::boolean[])
@@ -27,6 +28,8 @@ SELECT 'role', rolname, 'is a superuser, has BYPASSRLS, or is a member of a role
   WHERE EXISTS (SELECT FROM pg_catalog.pg_roles r WHERE (r.rolsuper OR r.rolbypassrls) AND pg_catalog.pg_has_role(u.oid, r.oid, 'MEMBER'))
 UNION ALL SELECT 'relation', c.oid::regclass::text, 'belongs to the signed-in role' FROM u, pg_catalog.pg_class c JOIN outside o ON o.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND c.relowner = u.oid
+UNION ALL SELECT 'right', n.nspname, 'belongs to the signed-in role, itself or through another, which could drop what is in it' FROM u, pg_catalog.pg_namespace n
+  WHERE n.nspname IN ('scalars_api', 'scalars_access', 'scalars_rules') AND pg_catalog.pg_has_role(u.oid, n.nspowner, 'MEMBER')
 UNION ALL SELECT 'row_rules', c.oid::regclass::text, 'has no row rules switched on' FROM ours c WHERE NOT c.relrowsecurity
 UNION ALL SELECT 'wall', c.oid::regclass::text, 'has no wall: a restrictive rule, for everything and everybody' FROM ours c WHERE c.wall
   AND NOT EXISTS (SELECT FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid AND NOT p.polpermissive AND p.polcmd = '*' AND p.polroles = '{0}')

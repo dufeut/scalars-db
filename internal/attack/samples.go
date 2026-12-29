@@ -330,7 +330,8 @@ func (a *attack) fitting(n int, not, values []string, cols ...*physical.Column) 
 	return out, nil
 }
 
-// edit is a column of a table that may be changed, and another value for it.
+// edit is a column of a table that may be changed, and another value for it: ""
+// for a link that needs another row.
 type edit struct{ key, value string }
 
 // statusSamples finds what the tries of the rules on a status need besides: a
@@ -410,6 +411,7 @@ func (a *attack) statusSamples() error {
 		}
 		var links []edit // last, as their rows have rules of their own
 		for _, k := range writable(t, models.SetLater) {
+			// A status that has moves or needs is tried by them.
 			if t.Status.Moves[k] != nil || on(t.Status.Change, "", k) != nil || slices.ContainsFunc(t.Status.Needs, func(n models.Need) bool { return n.Status == k }) {
 				continue
 			}
@@ -422,6 +424,12 @@ func (a *attack) statusSamples() error {
 				links = append(links, edit{k, "NULL"})
 			} else if !t.Column(k).NotNull && a.own(t, k, a1) != "NULL" {
 				a.edits[t.Key] = append(a.edits[t.Key], edit{k, "NULL"})
+			} else if a.isLink(t, k) {
+				links = append(links, edit{key: k})
+			} else if len(t.Column(k).Values) > 0 {
+				a.note(t, "whether change binds %s: there is no other value for it", k)
+			} else {
+				a.note(t, "whether change binds %s: give another value for it in the samples file: {%q: [...]}", k, t.Model+"."+k)
 			}
 		}
 		a.edits[t.Key] = append(a.edits[t.Key], links...)

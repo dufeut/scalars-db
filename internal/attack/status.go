@@ -1,6 +1,7 @@
 package attack
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -67,6 +68,7 @@ func (w *world) value(key string) string {
 // it, but broken.
 func (a *attack) fresh(p *person, t *physical.Table, ws string, broken *models.Condition) (*world, bool) {
 	w := a.world(p, t, ws)
+	w.gone = true
 	if t.Status == nil {
 		return w, true
 	}
@@ -103,9 +105,13 @@ func (a *attack) allowing(p *person, t *physical.Table, ws string, list func(*mo
 	if !w.hold(conditions, nil) {
 		return a.world(p, t, ws), false, nil
 	}
-	err := w.build(false)
+	if err := w.build(false); a.taken(t, "changing or deleting", err) {
+		return a.world(p, t, ws), false, nil
+	} else if err != nil {
+		return w, false, err
+	}
 	w.place()
-	return w, true, err
+	return w, true, nil
 }
 
 // ofRecord is what must hold for a change of the record of the join table t.
@@ -157,7 +163,8 @@ type trier struct {
 	t    *physical.Table
 	ws   string // never none
 	may  rights
-	mine bool // the row there is p's own
+	mine bool   // the row there is p's own
+	rule string // the one that the next tries are about, see ruled
 	out  []try
 	err  error
 }
@@ -177,6 +184,7 @@ func (s *trier) do(t try, w *world, allowed bool, code string) {
 		t.want = 1
 	case allowed:
 		t.code = code
+		s.a.met[s.t.Key+s.rule] = true
 	}
 	if len(s.may.own) > 0 && t.action != "add" {
 		t.what += map[bool]string{false: " (somebody else's)", true: " (one's own)"}[s.mine]
@@ -185,12 +193,75 @@ func (s *trier) do(t try, w *world, allowed bool, code string) {
 	s.out = append(s.out, t)
 }
 
-// built makes the rows of w, and says whether to go on.
-func (s *trier) built(w *world, twins bool) bool {
-	if s.err == nil {
-		s.err = w.build(twins)
+// built makes the rows of w, and says whether to go on with what.
+func (s *trier) built(what string, w *world, twins bool) bool {
+	return s.err == nil && s.made(what, w.build(twins))
+}
+
+// made: whether there was no err. Rows that can't be there leave out only what.
+func (s *trier) made(what string, err error) bool {
+	if err != nil && !s.a.taken(s.t, what, err) {
+		s.err = err
 	}
-	return s.err == nil
+	return err == nil
+}
+
+// ruled names a rule of a table: a condition of a key, or what it says of a field.
+func ruled(key string, c models.Condition) string { return " what " + key + " says of " + describe(c) }
+
+func needed(n models.Need) string {
+	return fmt.Sprintf(" what %s %q needs of %s.%s", n.Status, n.To, n.Below, n.Field)
+}
+
+func matched(m models.Match) string { return " whether " + m.Field + " matches " + m.Link + "." + m.Of }
+
+// untried notes the rules of t that no try could break. A condition that every
+// value satisfies says nothing, so it isn't one.
+func (a *attack) untried(t *physical.Table) {
+	if t.Status == nil || t.Key != t.Model {
+		return
+	}
+	look := func(rule, why string) {
+		if !a.met[t.Key+rule] {
+			a.note(t, "%s: %s", rule[1:], why)
+		}
+	}
+	conditions := func(key, why string, list []models.Condition) {
+		for _, c := range list {
+			of := t
+			if c.Link != "" {
+				of = a.target(t, c.Link)
+			}
+			if !c.Others {
+				if _, ok := pick(of.Column(c.Field), nil, &c); !ok {
+					continue
+				}
+			}
+			look(ruled(key, c), why)
+		}
+	}
+	const why = "no row that is possible breaks it alone"
+	conditions("add", why, t.Status.Add)
+	conditions("delete", why, t.Status.Delete)
+	if later := writable(t, models.SetLater); len(later) > 0 {
+		only := why
+		if !slices.ContainsFunc(later, func(k string) bool { return on(t.Status.Change, "", k) == nil }) || len(a.edits[t.Key]) == 0 {
+			only = "nothing else can be changed"
+		}
+		conditions("change", only, t.Status.Change)
+	}
+	for _, m := range t.Status.Matches {
+		look(matched(m), "there is no other value")
+	}
+	for i, n := range t.Status.Needs {
+		if !slices.Contains(writable(t, models.SetLater), n.Status) {
+			continue
+		}
+		s := &trier{a: a, t: t}
+		if len(s.below(n.Status, n.To, n.Below, &t.Status.Needs[i])) > 0 {
+			look(needed(n), why)
+		}
+	}
 }
 
 // describe names the condition that doesn't hold.
@@ -210,7 +281,7 @@ func (s *trier) adding() {
 	empty := a.without(t, s.ws)
 	check, missing := "", ""
 	add := func(what string, w *world, twins bool, code string) {
-		if !s.built(w, twins) {
+		if !s.built("adding"+what, w, twins) {
 			return
 		}
 		id := lit(newID(9006))
@@ -235,6 +306,7 @@ func (s *trier) adding() {
 		if c.Others {
 			code = notYourOwn
 		}
+		s.rule = ruled("add", c)
 		add(" when "+describe(c)+" doesn't allow it", w, false, code)
 		if c.Others {
 			w, _ := a.fresh(s.p, t, s.ws, nil)
@@ -242,15 +314,17 @@ func (s *trier) adding() {
 			add(" to a row that nobody added", w, false, "")
 		}
 	}
+	if w, ok := a.fresh(s.p, t, s.ws, nil); !ok || !s.built("adding", w, false) {
+		return // nothing can be added
+	}
 	for _, m := range rules.Matches {
 		w, _ := a.fresh(s.p, t, s.ws, nil)
+		what := " when " + m.Link + "." + m.Of + " has changed"
 		v, err := w.unlike(w.of(m.Link), m.Of, w.value(m.Field))
-		if err != nil && s.err == nil {
-			s.err = err
-		}
-		if v != "" {
+		if s.made("adding"+what, err) && v != "" {
+			s.rule = matched(m)
 			w.set(m.Link, m.Of, v)
-			add(" when "+m.Link+"."+m.Of+" has changed", w, false, changedMeanwhile)
+			add(what, w, false, changedMeanwhile)
 		}
 	}
 	for _, c := range t.Columns {
@@ -281,14 +355,15 @@ func (s *trier) adding() {
 		for _, m := range rules.Matches {
 			w.set(m.Link, m.Of, w.value(m.Field))
 		}
-		if !s.built(w, false) {
-			return
+		what := fmt.Sprintf(" with %s %q", rules.Then.From, v)
+		if !s.built("adding"+what, w, false) {
+			continue
 		}
 		of := w.of(rules.Then.Link)
 		check = fmt.Sprintf("SELECT count(*) FROM %s WHERE %s = %s AND %s = %s AND %s = %s", tableName(of), column(of, physical.WorkspaceKey), lit(a.ws[s.ws]),
 			column(of, "id"), w.row[rules.Then.Link], column(of, rules.Then.Status), lit(v))
 		missing = fmt.Sprintf("%s.%s doesn't become %q", rules.Then.Link, rules.Then.Status, v)
-		add(fmt.Sprintf(" with %s %q", rules.Then.From, v), w.done(), false, "")
+		add(what, w.done(), false, "")
 	}
 }
 
@@ -309,7 +384,7 @@ func (w *world) sever(link string) {
 
 // change is one try to set something in the row that is there.
 func (s *trier) change(what string, w *world, twins bool, set, code string) {
-	if !s.built(w, twins) {
+	if !s.built(what, w, twins) {
 		return
 	}
 	w.place()
@@ -333,50 +408,91 @@ func (s *trier) where(w *world) string {
 
 func (s *trier) changing() {
 	a, t, rules := s.a, s.t, s.t.Status
-	world := func(broken *models.Condition) (*world, bool) {
+	in := func(broken *models.Condition) (*world, bool) {
 		w := a.world(s.p, t, s.ws)
 		return w, w.hold(rules.Change, broken)
 	}
 	changeable := writable(t, models.SetLater)
+	// to is w, and what e gives the row: a required link needs one more row.
+	to := func(e edit, what string, w *world) (set string, ok bool) {
+		v := e.value
+		if v == "" {
+			if !s.built(what, w, false) {
+				return "", false
+			}
+			if of := a.target(t, e.key); of == nil {
+				v = w.member(s.ws)
+			} else {
+				var err error
+				if v, err = w.another(of, s.ws, "", allowed(slices.Concat(rules.Change, rules.Add), e.key, of)); !s.made(what, err) {
+					return "", false
+				}
+			}
+			w.done()
+		}
+		w.next = map[string]string{e.key: v}
+		return column(t, e.key) + " = " + v, true
+	}
 	if edits := a.edits[t.Key]; len(edits) > 0 {
 		e := edits[0]
-		set := column(t, e.key) + " = " + e.value
-		if w, ok := world(nil); ok {
-			s.change("changing "+e.key, w, false, set, "")
-			w, _ = world(nil)
-			s.change("changing "+e.key+twinned, w, true, set, "")
-			w, _ = world(nil)
-			if s.built(w, false) {
-				w.place()
-				s.upsert("adding a row that is there", w, set, "")
+		what := "changing " + e.key
+		each := func(what string, twins bool, code string, broken *models.Condition) {
+			w, ok := in(broken)
+			if !ok {
+				return
+			}
+			if set, ok := to(e, what, w); ok {
+				s.change(what, w, twins, set, code)
 			}
 		}
+		again := func(what, code string, broken *models.Condition) {
+			w, ok := in(broken)
+			if !ok {
+				return
+			}
+			if set, ok := to(e, what, w); ok && s.built(what, w, false) {
+				w.place()
+				s.upsert(what, w, set, code)
+			}
+		}
+		each(what, false, "", nil)
+		if e.value != "" {
+			each(what+twinned, true, "", nil)
+		}
+		again("adding a row that is there", "", nil)
 		locked := false
 		for i, c := range rules.Change {
-			w, ok := world(&rules.Change[i])
+			broken := &rules.Change[i]
+			w, ok := in(broken)
 			if !ok {
 				continue
 			}
+			s.rule = ruled("change", c)
 			not := " when " + describe(c) + " doesn't allow it"
-			s.change("changing "+e.key+not, w, false, set, wrongStatus)
-			s.do(try{action: "change", what: "sending " + e.key + " as it is" + not, before: w.sql + s.yours(),
-				sql: "UPDATE " + tableName(t) + " SET " + column(t, e.key) + " = " + w.value(e.key) + s.where(w)}, w, s.can(s.may.change, "change"), "")
-			s.upsert("adding a row that is there"+not, w, set, wrongStatus)
+			each(what+not, false, wrongStatus, broken)
+			if as := "sending " + e.key + " as it is" + not; s.built(as, w, false) {
+				w.place()
+				s.do(try{action: "change", what: as, before: w.sql + s.yours(),
+					sql: "UPDATE " + tableName(t) + " SET " + column(t, e.key) + " = " + w.value(e.key) + s.where(w)}, w, s.can(s.may.change, "change"), "")
+			}
+			again("adding a row that is there"+not, wrongStatus, broken)
 			if locked {
 				continue
 			}
 			locked = true
 			for _, e := range edits[1:] { // no other column is forgotten
-				w, _ := world(&rules.Change[i])
-				s.change("changing "+e.key+not, w, false, column(t, e.key)+" = "+e.value, wrongStatus)
+				w, _ := in(broken)
+				if set, ok := to(e, "changing "+e.key+not, w); ok {
+					s.change("changing "+e.key+not, w, false, set, wrongStatus)
+				}
 			}
 		}
 	}
 	// The fields that change names are free of the row's own conditions, and of
 	// no others.
 	for _, c := range rules.Change {
-		if c.Link != "" || !slices.Contains(changeable, c.Field) || rules.Moves[c.Field] != nil {
-			continue // moves are tried below, from every status
+		if c.Link != "" || !slices.Contains(changeable, c.Field) || s.moves(c.Field) {
+			continue // tried below, from every status
 		}
 		w := a.world(s.p, t, s.ws)
 		from, locked := pick(t.Column(c.Field), nil, &c)
@@ -391,12 +507,13 @@ func (s *trier) changing() {
 		if c.Link == "" {
 			continue
 		}
+		s.rule = ruled("change", c)
 		for _, own := range rules.Change {
-			if own.Link != "" || !slices.Contains(changeable, own.Field) {
+			if own.Link != "" || !slices.Contains(changeable, own.Field) || s.moves(own.Field) {
 				continue
 			}
 			for _, from := range statuses(t.Column(own.Field)) {
-				w, ok := world(&rules.Change[i])
+				w, ok := in(&rules.Change[i])
 				if !ok {
 					break
 				}
@@ -413,15 +530,34 @@ func (s *trier) changing() {
 	}
 }
 
-// goes is a status that field may become from another one, whose needs w meets.
+// allowed is what list wants of a row of of that link leads to.
+func allowed(list []models.Condition, link string, of *physical.Table) map[string]string {
+	state := map[string]string{}
+	for _, c := range list {
+		if c.Link == link && !c.Others {
+			if v, ok := pick(of.Column(c.Field), on(list, link, c.Field), nil); ok {
+				state[c.Field] = lit(v)
+			}
+		}
+	}
+	return state
+}
+
+// goes is a status that field, which has no moves, may become from another one.
 func (s *trier) goes(w *world, field, from string) (string, bool) {
 	for _, to := range statuses(s.t.Column(field)) {
-		if to != from && s.leads(field, from, to) {
-			s.ready(w, field, to, nil)
+		if to != from {
+			w.next = map[string]string{field: lit(to)}
 			return to, true
 		}
 	}
 	return "", false
+}
+
+// moves: whether moving tries field.
+func (s *trier) moves(field string) bool {
+	rules := s.t.Status
+	return rules.Moves[field] != nil || slices.ContainsFunc(rules.Needs, func(n models.Need) bool { return n.Status == field })
 }
 
 func (s *trier) leads(field, from, to string) bool {
@@ -462,12 +598,11 @@ func (s *trier) relinking(link string) {
 			}
 			state[c.Field] = lit(v)
 		}
-		if !s.built(w, false) {
+		if !s.built(what, w, false) {
 			return
 		}
 		id, err := w.another(of, s.ws, "", state)
-		if err != nil {
-			s.err = err
+		if !s.made(what, err) {
 			return
 		}
 		s.change(what, w.done(), false, column(t, link)+" = "+id, code)
@@ -477,8 +612,10 @@ func (s *trier) relinking(link string) {
 	}
 	try("linking "+link+" to another row", nil, nil, "")
 	for i, c := range was {
+		s.rule = ruled("change", c)
 		try("linking "+link+" to another row when the "+c.Field+" of the old one doesn't allow it", &was[i], nil, wrongStatus)
 	}
+	s.rule = "" // these may be what add says of the new one
 	for i, c := range all {
 		try("linking "+link+" to a row whose "+c.Field+" doesn't allow it", nil, &all[i], wrongStatus)
 	}
@@ -514,16 +651,20 @@ func (s *trier) moving() {
 			continue
 		}
 		c := t.Column(field)
-		// world is one that allows a move, and is ready for it but for broken.
-		world := func(from, to string, broken *models.Need) (*world, bool) {
+		// Naming a field in change frees it of the row's own conditions there.
+		free := on(rules.Change, "", field) != nil
+		list := slices.DeleteFunc(slices.Clone(rules.Change), func(c models.Condition) bool { return free && c.Link == "" })
+		// world is one that allows a move but for the condition locked, and is
+		// ready for it, or has below what that says.
+		world := func(what, from, to string, locked *models.Condition, below map[string]map[string]string) (*world, bool) {
 			w := s.a.world(s.p, t, s.ws)
-			list := slices.DeleteFunc(slices.Clone(rules.Change), func(c models.Condition) bool { return c.Link == "" && c.Field == field })
-			if !w.hold(list, nil) {
+			if !w.hold(list, locked) {
 				return w, false
 			}
-			w.row[field] = lit(from)
-			return w, s.ready(w, field, to, broken)
+			w.row[field], w.next = lit(from), map[string]string{field: lit(to)}
+			return w, s.ready(what, w, field, to, below)
 		}
+		moved := false
 		tried := map[string]bool{} // what a status needs doesn't depend on where one comes from
 		for _, from := range statuses(c) {
 			for _, to := range statuses(c) {
@@ -531,7 +672,8 @@ func (s *trier) moving() {
 					continue
 				}
 				what, set := fmt.Sprintf("changing %s from %q to %q", field, from, to), column(t, field)+" = "+lit(to)
-				w, ok := world(from, to, nil)
+				s.rule = " moves of " + field
+				w, ok := world(what, from, to, nil, nil)
 				if !ok {
 					continue
 				}
@@ -540,6 +682,16 @@ func (s *trier) moving() {
 					continue
 				}
 				s.change(what, w, false, set, "")
+				if !moved { // a rule of change binds this column too
+					for i, c := range list {
+						s.rule = ruled("change", c)
+						what := what + " when " + describe(c) + " doesn't allow it"
+						if w, ok := world(what, from, to, &list[i], nil); ok {
+							s.change(what, w, false, set, wrongStatus)
+						}
+					}
+					moved = true
+				}
 				if tried[to] {
 					continue
 				}
@@ -548,14 +700,18 @@ func (s *trier) moving() {
 					if n.Status != field || n.To != to {
 						continue
 					}
-					if w, ok := world(from, to, &rules.Needs[i]); ok {
-						s.change(what+" when "+n.Field+" of a "+n.Below+" below isn't ready", w, false, set, notReady)
+					s.rule = needed(n)
+					for _, state := range s.below(field, to, n.Below, &rules.Needs[i]) {
+						what := what + " when " + n.Field + " of a " + n.Below + " below " + map[bool]string{true: "is empty", false: "isn't ready"}[state[n.Field] == "NULL"]
+						if w, ok := world(what, from, to, nil, map[string]map[string]string{n.Below: state}); ok {
+							s.change(what, w, false, set, notReady)
+						}
 					}
 					if i > 0 && rules.Needs[i-1].Status == field && rules.Needs[i-1].To == to {
 						continue
 					}
-					w, _ := world(from, to, nil)
-					if s.twin(w, field, to) {
+					w, ok := world(what+twinned, from, to, nil, nil)
+					if ok && s.twin(what+twinned, w, field, to) {
 						s.change(what+twinned, w, false, set, "")
 					}
 				}
@@ -564,53 +720,55 @@ func (s *trier) moving() {
 	}
 }
 
-// below is the columns of a row below that are enough for a status, or for
-// broken are not; false when they always are.
-func (s *trier) below(field, to, key string, broken *models.Need) (state map[string]string, ok bool) {
-	state = map[string]string{}
-	for i, n := range s.t.Status.Needs {
-		if n.Status != field || n.To != to || n.Below != key {
-			continue
-		}
-		if broken != &s.t.Status.Needs[i] {
-			state[n.Field] = lit(n.Values[0])
-			continue
-		}
-		c := s.a.Schema.Table(key).Column(n.Field)
-		v, ok := pick(c, nil, &models.Condition{Values: n.Values})
-		switch {
-		case ok:
-			state[n.Field] = lit(v)
-		case !c.NotNull:
-			state[n.Field] = "NULL"
-		default:
-			return nil, false
+// below is the columns that make a row below enough for a status, or with
+// broken each way in which that one isn't: with another value, and empty. None
+// when it always is.
+func (s *trier) below(field, to, key string, broken *models.Need) (states []map[string]string) {
+	enough := map[string]string{}
+	for _, n := range s.t.Status.Needs {
+		if n.Status == field && n.To == to && n.Below == key {
+			enough[n.Field] = lit(n.Values[0])
 		}
 	}
-	return state, true
+	if broken == nil {
+		return []map[string]string{enough}
+	}
+	with := func(v string) {
+		state := maps.Clone(enough)
+		state[broken.Field] = v
+		states = append(states, state)
+	}
+	c := s.a.Schema.Table(key).Column(broken.Field)
+	if v, ok := pick(c, nil, &models.Condition{Values: broken.Values}); ok {
+		with(lit(v))
+	}
+	if !c.NotNull {
+		with("NULL")
+	}
+	return states
 }
 
 // ready gives the row one below in each model of which field needs something to
-// become to, and there all that it needs, but broken.
-func (s *trier) ready(w *world, field, to string, broken *models.Need) bool {
+// become to, and there all that it needs, or what states says of that model.
+func (s *trier) ready(what string, w *world, field, to string, states map[string]map[string]string) bool {
 	seen := map[string]bool{}
 	for _, n := range s.t.Status.Needs {
-		if n.Status != field || n.To != to || seen[n.Below] || s.err != nil {
+		if n.Status != field || n.To != to || seen[n.Below] {
 			continue
 		}
 		seen[n.Below] = true
-		state, ok := s.below(field, to, n.Below, broken)
-		if !ok {
-			return false
+		state := maps.Clone(states[n.Below])
+		if state == nil {
+			state = s.below(field, to, n.Below, nil)[0]
 		}
 		of := s.a.Schema.Table(n.Below)
 		state[n.Link] = lit(s.a.ids[s.t.Key+s.ws])
 		if of != s.t {
-			w.update(of, lit(s.a.ids[of.Key+s.ws]), state)
+			w.update(of, w.ws, lit(s.a.ids[of.Key+s.ws]), state)
 			continue
 		}
-		if _, err := w.another(of, s.ws, "", state); err != nil {
-			s.err = err
+		if _, err := w.another(of, s.ws, "", state); !s.made(what, err) {
+			return false
 		}
 	}
 	return true
@@ -618,24 +776,30 @@ func (s *trier) ready(w *world, field, to string, broken *models.Need) bool {
 
 // twin makes a row with the same id in another workspace, and one below it that
 // isn't ready. False when each always is.
-func (s *trier) twin(w *world, field, to string) bool {
+func (s *trier) twin(what string, w *world, field, to string) bool {
 	made := false
 	for i, n := range s.t.Status.Needs {
 		if n.Status != field || n.To != to || s.err != nil {
 			continue
 		}
-		state, ok := s.below(field, to, n.Below, &s.t.Status.Needs[i])
-		if !ok {
+		states := s.below(field, to, n.Below, &s.t.Status.Needs[i])
+		if len(states) == 0 {
 			continue
 		}
 		id, other := lit(s.a.ids[s.t.Key+s.ws]), w.elsewhere()
-		if !made {
-			_, s.err = w.another(s.t, other, id, nil)
-			made = true
+		if w.find(s.t, other, id) == nil {
+			if _, err := w.another(s.t, other, id, nil); !s.made(what, err) {
+				return false
+			}
 		}
+		state := states[0]
 		state[n.Link] = id
-		if s.err == nil {
-			_, s.err = w.another(s.a.Schema.Table(n.Below), other, "", state)
+		_, err := w.another(s.a.Schema.Table(n.Below), other, "", state)
+		// One that isn't ready is enough.
+		if err == nil || !made && s.made(what, err) {
+			made = true
+		} else if !errors.As(err, new(*taken)) {
+			s.err = err
 		}
 	}
 	return made
@@ -648,7 +812,7 @@ func (s *trier) deleting() {
 	held := s.a.dependents(s.t, s.ws)
 	try := func(what string, broken *models.Condition, twins bool, code string) {
 		w := s.a.world(s.p, s.t, s.ws)
-		if !w.hold(rules.Delete, broken) || !s.built(w, twins) {
+		if !w.hold(rules.Delete, broken) || !s.built("deleting"+what, w, twins) {
 			return
 		}
 		w.place()
@@ -658,6 +822,7 @@ func (s *trier) deleting() {
 		try(twinned, nil, true, "")
 	}
 	for i, c := range rules.Delete {
+		s.rule = ruled("delete", c)
 		try(" when "+describe(c)+" doesn't allow it", &rules.Delete[i], false, wrongStatus)
 	}
 }
@@ -672,7 +837,7 @@ func (s *trier) linking() {
 	}
 	both := func(what string, broken *models.Condition, twins bool, code string) {
 		w := a.world(s.p, record, s.ws)
-		if !w.hold(change, broken) || !s.built(w, twins) {
+		if !w.hold(change, broken) || !s.built("adding"+what, w, twins) {
 			return
 		}
 		w.place()
@@ -686,7 +851,7 @@ func (s *trier) linking() {
 					state[c.Field] = lit(v)
 				}
 			}
-			if _, s.err = w.another(record, w.elsewhere(), lit(a.ids[record.Key+s.ws]), state); s.err != nil {
+			if _, err := w.another(record, w.elsewhere(), lit(a.ids[record.Key+s.ws]), state); !s.made("adding"+what, err) {
 				return
 			}
 		}

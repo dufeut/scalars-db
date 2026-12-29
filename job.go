@@ -139,7 +139,8 @@ type Result struct {
 	Findings []Finding `json:"findings,omitempty"`
 	Tried    int       `json:"tried,omitempty"`
 	// Warnings: for Check, what an API over the last version's tables can't do
-	// as one may expect. Only for a project with access rules.
+	// as one may expect; for Attack, which rules on a status it could not try,
+	// and why. Only for a project with access rules.
 	Warnings []string `json:"warnings,omitempty"`
 }
 

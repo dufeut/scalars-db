@@ -1513,6 +1513,8 @@ func TestStatusDrift(t *testing.T) {
 		{`CREATE FUNCTION scalars_rules.more() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'; GRANT USAGE ON SCHEMA scalars_rules TO ` + at.User,
 			[]string{`extra right scalars_rules ` + at.User, `extra function  scalars_rules.more()`}},
 		{`CREATE TABLE scalars_rules.more ()`, []string{`extra relation  scalars_rules.more`}},
+		{`ALTER FUNCTION ` + fn + ` OWNER TO ` + at.User + `; ALTER FUNCTION scalars_api.sub() OWNER TO CURRENT_USER`,
+			[]string{`changed function  ` + fn, `changed function  scalars_api.sub()`}},
 		{`GRANT EXECUTE ON FUNCTION ` + fn + ` TO PUBLIC`, []string{`extra right ` + fn + ` PUBLIC`}},
 		{`CREATE FUNCTION mine() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; CREATE TRIGGER scalars_9_mine BEFORE UPDATE ON d_p FOR EACH ROW EXECUTE FUNCTION mine()`, []string{}},
 	}
@@ -1520,9 +1522,13 @@ func TestStatusDrift(t *testing.T) {
 		t.Run("untouched", func(t *testing.T) {
 			t.Parallel()
 			raw := inWorkspaces(statusFamily, revision(renames("field", `"domain":"d","model":"p",`, "status", "phase"), sets("c", "", "delete", `{"up.phase":["open"]}`, "")))
-			pool, _ := at.New(t, env)
+			pool, admin := at.New(t, env)
 			mustRun(t, pool, ownJob(raw, intp(1)))
 			noDrift(t, pool, raw)
+			// Another login isn't the owner, and doesn't take itself for one.
+			if got := drift(t, admin, raw); slices.ContainsFunc(got, func(d string) bool { return !strings.HasPrefix(d, "changed role ") }) {
+				t.Errorf("for another login: %q", got)
+			}
 			for range 2 {
 				mustRun(t, pool, ownJob(raw, nil))
 				noDrift(t, pool, raw)
@@ -1536,9 +1542,13 @@ func TestStatusDrift(t *testing.T) {
 			for _, c := range changes {
 				t.Run("", func(t *testing.T) {
 					t.Parallel()
-					pool, _ := at.New(t, env)
+					pool, admin := at.New(t, env)
 					mustRun(t, pool, ownJob(raw, nil))
-					exec(t, pool, c.do)
+					if strings.Contains(c.do, " OWNER TO ") {
+						exec(t, admin, c.do)
+					} else {
+						exec(t, pool, c.do)
+					}
 					if got := drift(t, pool, raw); !slices.Equal(got, c.want) {
 						t.Errorf("%s:\nwant %q\ngot  %q", c.do, c.want, got)
 					}
@@ -1648,30 +1658,55 @@ func attackStatus(t *testing.T, pool *pgxpool.Pool, raw []byte, some, below stri
 func TestAttackKnowsStatus(t *testing.T) {
 	const self = `"up":{"type":"link","to":"%s","nullable":true},`
 	itself := func(m string) string { return fmt.Sprintf(self, m) }
-	for _, c := range []struct{ name, models, below string }{
-		{"expenses", designExpenses, "decision"},
-		{"inspections", designInspections, "answer"},
-		{"expenses with tags", statusExpenses, "decision"},
-		{"inspections with notes", statusInspections, "note"},
-		{"an answer that needs two things", finishing, "answer"},
-		{"items to order", ordering, "review"},
-		{"a family", statusFamily, "v"},
+	for _, c := range []struct {
+		name, models, below string
+		notes               []string // what attack must say that it leaves out
+	}{
+		{"expenses", designExpenses, "decision", nil},
+		{"inspections", designInspections, "answer", nil},
+		{"expenses with tags", statusExpenses, "decision", nil},
+		{"inspections with notes", statusInspections, "note", nil},
+		{"an answer that needs two things", finishing, "answer", nil},
+		{"items to order", ordering, "review", nil},
+		{"a family", statusFamily, "v", nil},
 		{"each links to itself", `{` + fmt.Sprintf(designExpense, itself("expense")) + `,` + fmt.Sprintf(designDecision, "", itself("decision")) + `,` +
-			fmt.Sprintf(designInspection, "", itself("inspection")) + `,` + fmt.Sprintf(designAnswer, "", itself("answer")) + `}`, "answer"},
+			fmt.Sprintf(designInspection, "", itself("inspection")) + `,` + fmt.Sprintf(designAnswer, "", itself("answer")) + `}`, "answer", nil},
 		{"each is ruled by itself", `{` + fmt.Sprintf(designExpense, "") + `,` + fmt.Sprintf(designDecision, `,"up.decision":["approved"]`, `"up":{"type":"link","to":"decision","nullable":true,"$db":{"set":"once"}},`) + `,` +
-			fmt.Sprintf(designInspection, `,"up.status":["finished"]`, itself("inspection")) + `,` + fmt.Sprintf(designAnswer, `,"up.seen":[true]`, itself("answer")+`"seen":"boolean",`) + `}`, "answer"},
+			fmt.Sprintf(designInspection, `,"up.status":["finished"]`, itself("inspection")) + `,` + fmt.Sprintf(designAnswer, `,"up.seen":[true]`, itself("answer")+`"seen":"boolean",`) + `}`, "answer", nil},
 		{"each has two parents", `{"period":{"$db":{"access":"shared"},"open":"boolean"},` +
 			fmt.Sprintf(designExpense, "") + `,` + fmt.Sprintf(designDecision, `,"period.open":[true],"second.status":["draft"]`, `"period":{"type":"link","to":"period"},"second":{"type":"link","to":"expense"},`) + `,` +
 			fmt.Sprintf(designInspection, `,"period.open":[true]`, `"period":{"type":"link","to":"period","nullable":true},`) + `,` +
-			fmt.Sprintf(designAnswer, `,"period.open":[true],"other.status":["approved","rejected"]`, `"period":{"type":"link","to":"period"},"other":{"type":"link","to":"expense"},`) + `}`, "answer"},
+			fmt.Sprintf(designAnswer, `,"period.open":[true],"other.status":["approved","rejected"]`, `"period":{"type":"link","to":"period"},"other":{"type":"link","to":"expense"},`) + `}`, "answer", nil},
 		{"a required link to itself", `{"m":{"$db":{"add":{"up.status":["open"]},"change":{"up.status":["open"]},"delete":{"status":["open"],"up.status":["open"]}},"ok":{"type":"boolean","nullable":true},
 			"status":{"type":"enum","values":["open","done"],"$db":{"default":"open","set":"later","needs":{"done":{"m.ok":[true]}}}},"up":{"type":"link","to":"m"}},
 			"n":{"$db":{"add":{"up.status":["open"],"up.created_by":"others"},"then":{"up.status":"says"}},"says":{"type":"enum","values":["open","done"],"$db":{"set":"once"}},
 			"status":{"type":"enum","values":["open","done"],"$db":{"default":"open","set":"later"}},"at":{"type":"date_time","nullable":true,"$db":{"set":"never","since":{"status":["done"]}}},
-			"up":{"type":"link","to":"n","$db":{"set":"once"}}}}`, "n"},
+			"up":{"type":"link","to":"n","$db":{"set":"once"}}}}`, "n", nil},
 		{"what is unique", `{"p":{"$db":{"change":{"open":[true]},"unique":["code",["name","open"]]},"code":"string","name":"string","open":"boolean"},
 			"c":{"$db":{"add":{"a.open":[true],"b.open":[false]},"change":{"a.open":[true],"b.open":[false]},"delete":{"a.open":[true]},"unique":["code","a","b"]},"code":"int32",
-				"a":{"type":"link","to":"p"},"b":{"type":"link","to":"p"}}}`, "c"},
+				"a":{"type":"link","to":"p"},"b":{"type":"link","to":"p"}}}`, "c", nil},
+		// Every column of what is unique is given by the try.
+		{"what is unique together", `{"e":{"$db":{"unique":[["code","status"]]},"code":"string",
+				"status":{"type":"enum","values":["draft","submitted","approved","rejected"],"$db":{"default":"draft"}}},
+			"v":{"$db":{"add":{"e.status":["submitted"]},"then":{"e.status":"says"}},"e":{"type":"link","to":"e","$db":{"set":"once"}},
+				"says":{"type":"enum","values":["approved","rejected"],"$db":{"set":"once"}},"code":{"type":"string","$db":{"set":"once","matches":"e.code"}}},
+			"h":{"status":{"type":"enum","values":["open","done"],"$db":{"default":"open","set":"later","needs":{"done":{"i.r":["yes"],"i.seen":[true]}}}}},
+			"i":{"$db":{"add":{"h.status":["open"]},"change":{"h.status":["open"]},"delete":{"h.status":["open"]},"unique":[["h","r"]]},"h":{"type":"link","to":"h"},"r":{"type":"enum","values":["yes","no"],"nullable":true},"seen":"boolean"},
+			"p":{"$db":{"unique":["on"]},"on":"boolean"},
+			"c":{"$db":{"add":{"p.on":[true]},"change":{"p.on":[true]},"delete":{"p.on":[true]}},"p":{"type":"link","to":"p","$db":{"set":"once"}},"title":"string"},
+			"d":{"$db":{"add":{"p.on":[false]},"change":{"p.on":[false]}},"p":{"type":"link","to":"p","$db":{"set":"once"}},"title":"string"},
+			"b":{"$db":{"add":{"x.on":[true],"y.on":[true]},"change":{"x.on":[true],"y.on":[true]}},"title":"string",
+				"x":{"type":"link","to":"p","$db":{"set":"once"}},"y":{"type":"link","to":"p","$db":{"set":"once"}}}}`, "v", nil},
+		{"what can't be", `{"p":{"$db":{"unique":["on"]},"on":"boolean","kind":{"type":"enum","values":["a","b"]}},
+			"c":{"$db":{"add":{"p.on":[true]},"change":{"p.on":[true]}},"p":{"type":"link","to":"p"},"title":"string"},
+			"b":{"$db":{"add":{"x.on":[true],"y.on":[true],"x.kind":["a"],"y.kind":["b"]}},"title":"string",
+				"x":{"type":"link","to":"p","$db":{"set":"once"}},"y":{"type":"link","to":"p","$db":{"set":"once"}}},
+			"o":{"$db":{"change":{"open":[true]}},"open":"boolean","only":{"type":"enum","values":["one"]}}}`, "c", []string{
+			`d:b: not tried: adding: there can't be two rows of d:p with the same on`,
+			`d:c: not tried: linking p to another row: there can't be two rows of d:p with the same on`,
+			`d:o: not tried: what change says of open: nothing else can be changed`,
+			`d:o: not tried: whether change binds only: there is no other value for it`,
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			raw := inWorkspaces(c.models)
@@ -1682,6 +1717,9 @@ func TestAttackKnowsStatus(t *testing.T) {
 				res := attackStatus(t, pool, raw, statusRoles, c.below)
 				if len(res.Findings) > 0 {
 					t.Error(show(res.Findings))
+				}
+				if !slices.Equal(res.Warnings, c.notes) {
+					t.Errorf("says %q, not %q", res.Warnings, c.notes)
 				}
 				if after := contents(t, pool); after != before {
 					t.Errorf("the attack left something:\n%s\n%s", before, after)
