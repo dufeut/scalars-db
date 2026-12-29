@@ -67,6 +67,11 @@ func TestBreaksAreNoticed(t *testing.T) {
 		{"no guard on members", `DROP TRIGGER scalars_1_guard ON scalars_access.members`, members, "give", ""},
 		{"no guard on org members", `DROP TRIGGER scalars_1_guard ON scalars_access.org_members`, orgMembers, "give", "owner"},
 		{"the last owner may leave", `DROP TRIGGER scalars_3_owner ON scalars_access.org_members`, orgMembers, "delete", "last owner"},
+		{"a view beside the members", `CREATE VIEW scalars_access.everybody AS SELECT * FROM scalars_access.members; GRANT SELECT ON scalars_access.everybody TO ` + at.User, "scalars_access.everybody", "relation", ""},
+		{"a function beside the members", `CREATE FUNCTION scalars_access.all_customers() RETURNS SETOF crm_customer LANGUAGE sql SECURITY DEFINER AS 'SELECT * FROM crm_customer'; GRANT EXECUTE ON FUNCTION scalars_access.all_customers() TO ` + at.User, "scalars_access.all_customers()", "function", ""},
+		{"walls that let everything in", `ALTER POLICY scalars_wall ON crm_customer USING (true)`, `"crm_customer"`, "rule", "scalars_wall"},
+		{"a wall of members that lets everything in", `ALTER POLICY scalars_wall ON scalars_access.members USING (true)`, "scalars_access.members", "rule", "scalars_wall"},
+		{"a view for who isn't signed in", `CREATE VIEW v AS SELECT * FROM crm_customer; GRANT SELECT ON v TO ` + at.User + `_anon`, "v", "relation", "isn't signed in"},
 		{"a view", `CREATE VIEW v AS SELECT * FROM crm_customer; GRANT SELECT ON v TO ` + at.User, "v", "relation", ""},
 	} {
 		t.Run(b.name, func(t *testing.T) {

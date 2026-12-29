@@ -29,7 +29,9 @@ then say otherwise in its own `$db`:
   the field is emptied (`set_null`), or the row goes (`cascade`). A required
   field needs `cascade`.
 - Turning access on, or changing it for a model, is refused while the table has
-  rows (`access_needs_empty_table`): nobody could say whose they are.
+  rows (`access_needs_empty_table`): nobody could say whose they are. If the app
+  writes some while the revision runs, it stops there: empty the table and run
+  `apply` again.
 
 ## A first project
 
@@ -83,8 +85,11 @@ do everything.
     scalars-db roles roles.json           # make it so
     scalars-db roles roles.json --check   # only show what would change
 
-Run it after each `apply` too: models that are new, or came back in a
-rollback, may need a line.
+Run it after each `apply` too. **A `*` line also reaches models that are new**,
+as soon as they are applied: when a role must not see a new domain, give its
+`none` line right after. A model that went and comes back, or a new one with the
+name of an old one, starts closed for every role that had a line for it, until
+`roles` runs.
 
 **4. Try to break in**, in CI, with a fresh database each time (steps 1 and 2):
 
@@ -101,7 +106,8 @@ value for a field, it says which; give some in a file with `--samples`:
     scalars-db drift app.migrations.json
 
 It names a rule, right, function or trigger that is missing, extra or changed,
-and any view, table or function beside the models that `app_user` reaches.
+and any view, table or function beside the models that `app_user`, or
+`app_user_anon` for people who aren't signed in, reaches.
 
 ## Using it from a program
 
@@ -155,6 +161,12 @@ From the commands:
 
 ## What is not protected
 
+- **Postgres's estimates count the rows of all workspaces.** Whoever can ask for
+  them learns about how many rows others have, and, by trying, which values. In
+  PostgREST that is the header `Prefer: count=planned` or `count=estimated`, and
+  the media type for query plans. Refuse both headers in front of it, and leave
+  `db-plan-enabled` off. `count=exact` is safe. A program of your own must not
+  pass on `EXPLAIN`.
 - **Whoever has the owner's login, or that of the API engine, can be anybody.**
   Both are secrets.
 - A function you write that runs with the owner's rights (`SECURITY DEFINER`)

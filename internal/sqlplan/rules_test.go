@@ -105,7 +105,8 @@ func TestRulesFollowARename(t *testing.T) {
 
 	model := textOf(t, renaming(`[{"kind":"rename_model","domain":"d","from":"a","to":"z","rewrites":[]}]`, `[{"kind":"rename_model","domain":"d","from":"z","to":"a","rewrites":[],"reversed":true}]`), 2, false)
 	has(model, `UPDATE scalars_api.rights`, `('d:a', 'd:z')`, `can('d:z', 'read')`, `DROP POLICY IF EXISTS scalars_wall ON "d_z"`, `('d:z', 'workspace')`)
-	hasNot(model, `'d:*'`, `"d_b"`, "DELETE FROM scalars_api.rights")
+	has(model, `DELETE FROM scalars_api.rights WHERE model IN ('d:z');`) // an emptied line of an earlier d:z
+	hasNot(model, `'d:*'`, `"d_b"`, "actions = '{}'")
 
 	domain := textOf(t, renaming(`[{"kind":"rename_domain","from":"d","to":"z","rewrites":[]}]`, `[{"kind":"rename_domain","from":"z","to":"d","rewrites":[],"reversed":true}]`), 2, false)
 	has(domain, `('d:*', 'z:*')`, `('d:a', 'z:a')`, `('d:b', 'z:b')`)
@@ -116,7 +117,7 @@ func TestRulesFollowARename(t *testing.T) {
 		`[{"kind":"remove_model","domain":"d","name":"a","definition":{"n":"string"},"index":2},{"kind":"rename_model","domain":"d","from":"z","to":"a","rewrites":[],"reversed":true}]`), 2, false)
 	has(taken, `('d:a', 'd:z')`)
 	again := textOf(t, renaming(`[{"kind":"remove_model","domain":"d","name":"a","definition":{"n":"string"},"index":0},{"kind":"add_model","domain":"d","name":"a","definition":{"n":"string"},"index":0}]`, `[]`), 2, false)
-	has(again, `DELETE FROM scalars_api.rights WHERE model IN ('d:a')`)
+	has(again, `UPDATE scalars_api.rights SET actions = '{}' WHERE model IN ('d:a')`)
 
 	// Two that swap their names.
 	swap := textOf(t, renaming(`[{"kind":"rename_model","domain":"d","from":"a","to":"t","rewrites":[]},{"kind":"rename_model","domain":"d","from":"b","to":"a","rewrites":[]},{"kind":"rename_model","domain":"d","from":"t","to":"b","rewrites":[]}]`, `[]`), 2, false)

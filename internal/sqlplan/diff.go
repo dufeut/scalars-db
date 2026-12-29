@@ -181,6 +181,12 @@ func (d *differ) accessChanges() {
 		if o := d.p.origins[at.Key]; o != nil && !slices.Contains(d.p.empty, o.name) {
 			d.p.empty = append(d.p.empty, o.name)
 		}
+		if d.p.origins[at.Key] != nil {
+			// The app may have written since the run looked, in a backfill or
+			// before a revision left partial was resumed.
+			d.add("LOCK TABLE %s IN ACCESS EXCLUSIVE MODE", tq(bt))
+			d.pre[len(d.pre)-1].MustBeEmpty = tq(bt)
+		}
 		if bt.Access != "" {
 			for _, sql := range dropRules(bt) {
 				d.add("%s", sql)

@@ -474,7 +474,13 @@ func (r *runner) statement(ctx context.Context, e querier, u *unit, st sqlplan.S
 			if _, err := e.Exec(ctx, st.SQL, bindArgs(st.Args)...); err != nil {
 				return stmtErr(ctx, u.version, st, err)
 			}
-			return nil
+			if st.MustBeEmpty == "" {
+				return nil
+			}
+			if rows, err := hasRows(ctx, e, u, st.MustBeEmpty); err != nil || !rows {
+				return err
+			}
+			return coded(errs.AccessNeedsEmptyTable, u.version, "revision %d changes who may reach %s, and rows were written to it while it ran; empty the table and run again to go on", u.version, st.MustBeEmpty)
 		}
 		n, undone, err := batch(ctx, e, st)
 		if err != nil {
@@ -541,16 +547,23 @@ func (r *runner) probe(ctx context.Context, u *unit) error {
 // of a table with rows, before it changes anything.
 func (r *runner) mustBeEmpty(ctx context.Context, u *unit) error {
 	for _, table := range u.plan.MustBeEmpty {
-		sql := "SELECT EXISTS (SELECT FROM " + table + ")"
-		var rows bool
-		if err := r.db.QueryRow(ctx, sql).Scan(&rows); err != nil {
-			return stmtErr(ctx, u.version, sqlplan.Statement{SQL: sql}, err)
+		rows, err := hasRows(ctx, r.db, u, table)
+		if err != nil {
+			return err
 		}
 		if rows {
 			return coded(errs.AccessNeedsEmptyTable, u.version, "revision %d changes who may reach %s, which has rows; that is only possible while a table is empty, since nobody knows which workspace its rows belong to; nothing of the revision was applied", u.version, table)
 		}
 	}
 	return nil
+}
+
+func hasRows(ctx context.Context, q querier, u *unit, table string) (rows bool, err error) {
+	sql := "SELECT EXISTS (SELECT FROM " + table + ")"
+	if err := q.QueryRow(ctx, sql).Scan(&rows); err != nil {
+		return false, stmtErr(ctx, u.version, sqlplan.Statement{SQL: sql}, err)
+	}
+	return rows, nil
 }
 
 // duplicates refuses a revision, in either direction, that makes fields unique

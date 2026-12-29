@@ -40,5 +40,6 @@ CREATE POLICY scalars_delete ON "desk_ticket_tags" FOR DELETE TO "app_user" USIN
 GRANT SELECT, DELETE, INSERT ("ticket_id", "tag_id") ON "desk_ticket_tags" TO "app_user";
 DELETE FROM scalars_api.models;
 INSERT INTO scalars_api.models (model, access) VALUES ('ref:country', 'shared'), ('ops:secret', 'private'), ('crm:customer', 'workspace'), ('crm:contact', 'workspace'), ('desk:ticket', 'workspace'), ('desk:tag', 'workspace');
+DELETE FROM scalars_api.rights WHERE model IN ('desk:ticket');
 UPDATE scalars_api.rights r SET model = '>' || m.new FROM (VALUES ('desk:case', 'desk:ticket')) m(old, new) WHERE r.model = m.old;
 UPDATE scalars_api.rights SET model = pg_catalog.substr(model, 2) WHERE pg_catalog.starts_with(model, '>');

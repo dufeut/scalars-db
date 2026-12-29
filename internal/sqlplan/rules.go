@@ -134,7 +134,7 @@ func (p *planner) rules() []Statement {
 	for d, was := range p.domains {
 		now[was+":*"] = d + ":*"
 	}
-	var gone, moved []string
+	var gone, moved, taken []string // taken: new names whose emptied lines make way
 	see := func(was string) {
 		switch is := now[was]; is {
 		case "":
@@ -142,20 +142,26 @@ func (p *planner) rules() []Statement {
 		case was:
 		default:
 			moved = append(moved, "("+lit(was)+", "+lit(is)+")")
+			if now[is] == "" {
+				taken = append(taken, lit(is))
+			}
 		}
 	}
-	seen := map[string]bool{}
+	for _, d := range p.hadDomains {
+		see(d + ":*")
+	}
 	for _, t := range p.first.Tables {
-		if d, _, _ := strings.Cut(t.Key, ":"); !seen[d] {
-			seen[d] = true
-			see(d + ":*")
-		}
 		if t.Key == t.Model {
 			see(t.Key)
 		}
 	}
 	if len(gone) > 0 {
-		add("DELETE FROM scalars_api.rights WHERE model IN (%s)", strings.Join(gone, ", "))
+		// Emptied, not deleted: without its line a role would have what a wider
+		// line gives, should a model of this name come (back).
+		add("UPDATE scalars_api.rights SET actions = '{}' WHERE model IN (%s)", strings.Join(gone, ", "))
+	}
+	if len(taken) > 0 {
+		add("DELETE FROM scalars_api.rights WHERE model IN (%s)", strings.Join(taken, ", "))
 	}
 	if len(moved) > 0 {
 		// Through a name no model can have: two models may swap theirs.

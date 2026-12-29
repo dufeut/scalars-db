@@ -36,6 +36,9 @@ type Statement struct {
 	// Rewrites is the column whose change makes Postgres rewrite its table, nil
 	// for most statements. A table the revision itself makes does not count.
 	Rewrites *Rewrite
+	// MustBeEmpty is a table, quoted, that this statement locks: if it has
+	// rows then, the transaction must not go on. "" for most statements.
+	MustBeEmpty string
 }
 
 // Rewrite is a column that is added, or changes type, by rewriting its whole
@@ -101,6 +104,7 @@ type planner struct {
 	role        string            // the signed-in role, for access rules
 	first       *physical.Schema  // before the revision, nil until the first diff
 	domains     map[string]string // a domain there was before: its name then
+	hadDomains  []string          // those there were before, also without a table
 	uuidv7      bool
 	destructive bool
 	origins     origins // nil until the first diff
@@ -145,8 +149,8 @@ func (p *planner) base(base *jsonx.Object) ([]Segment, error) {
 // would for single steps, and a revision left partial can still resume.
 func (p *planner) steps(ctx context.Context, start *jsonx.Object, steps []models.Step) ([]Segment, error) {
 	state := start
-	p.domains = map[string]string{}
-	for _, d := range start.Keys() {
+	p.domains, p.hadDomains = map[string]string{}, start.Keys()
+	for _, d := range p.hadDomains {
 		p.domains[d] = d
 	}
 	var out []Segment

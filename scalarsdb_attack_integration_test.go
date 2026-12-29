@@ -286,8 +286,11 @@ func TestRightsFollowRenames(t *testing.T) {
 		}
 		want(1, "")
 		want(2, "* desk:* desk:case desk:tag")
-		want(3, "* help:* help:case")
-		want(1, "* desk:* desk:ticket") // the lines of a removed model don't come back
+		want(3, "* desk:tag help:* help:case") // the removed one is closed, should it come back
+		want(1, "* desk:* desk:tag desk:ticket")
+		if got := rightsIn(t, pool); !strings.Contains(got, "desk:tag {}") {
+			t.Errorf("a removed model comes back with its old rights: %s", got)
+		}
 	})
 }
 

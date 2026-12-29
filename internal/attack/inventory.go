@@ -3,7 +3,9 @@ package attack
 import (
 	"context"
 	"fmt"
+	"strings"
 
+	"github.com/dufeut/scalars-db/internal/drift"
 	"github.com/dufeut/scalars-db/internal/physical"
 	"github.com/jackc/pgx/v5"
 )
@@ -37,8 +39,31 @@ UNION ALL SELECT 'function', p.oid::regprocedure::text, 'runs with the rights of
   WHERE p.prosecdef AND pg_catalog.has_schema_privilege(u.oid, p.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(u.oid, p.oid, 'EXECUTE')
 ORDER BY 1, 2, 3`
 
-// Inventory lists what is open outside the rules of the models' tables.
+// Inventory lists what is open outside the rules of the models' tables, for
+// the signed-in role and for the one api-roles makes for who isn't signed in.
 func Inventory(ctx context.Context, tx pgx.Tx, s *physical.Schema, user string) ([]Open, error) {
+	out, err := inventory(ctx, tx, s, user)
+	if err != nil {
+		return nil, err
+	}
+	have := map[[2]string]bool{}
+	for _, o := range out {
+		have[[2]string{o.Kind, o.Name}] = true
+	}
+	anon, err := inventory(ctx, tx, s, user+"_anon")
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range anon {
+		if !have[[2]string{o.Kind, o.Name}] {
+			o.What = strings.ReplaceAll(o.What, "the signed-in role", "whoever isn't signed in")
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+func inventory(ctx context.Context, tx pgx.Tx, s *physical.Schema, user string) ([]Open, error) {
 	schemas, names, walls := []string{}, []string{}, []bool{}
 	for _, t := range s.Tables {
 		schema := t.Schema
@@ -60,5 +85,28 @@ func (a *attack) inventory() error {
 	for _, o := range open {
 		a.find("the signed-in role", o.Kind, o.Name, "%s", o.What)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// What was changed by hand may be open in a way that no try thinks of.
+	diffs, err := drift.Compare(a.ctx, a.tx, a.Schema, a.Settings.UserRole)
+	if err != nil {
+		return fmt.Errorf("attack: compare with the models: %w", err)
+	}
+	more, err := drift.Platform(a.ctx, a.tx, a.Settings)
+	if err != nil {
+		return fmt.Errorf("attack: compare orgs and members: %w", err)
+	}
+	for _, d := range append(diffs, more...) {
+		if d.State == drift.Missing && d.Kind == drift.Right {
+			continue // opens nothing; the tries find what should work
+		}
+		table := d.Table
+		if table == "" {
+			table = d.Name
+		}
+		have, _, _ := strings.Cut(d.Have, "\n")
+		a.find("anybody", d.Kind, table, "%s: %s %s", d.State, d.Name, have)
+	}
+	return nil
 }

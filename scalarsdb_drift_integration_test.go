@@ -275,6 +275,8 @@ func TestDriftSeesRulesAndRights(t *testing.T) {
 				{`ALTER TABLE scalars_access.org_members DROP CONSTRAINT org_members_role_check`, []string{`missing constraint scalars_access.org_members org_members_role_check`}},
 				{`CREATE VIEW scalars_access.everybody AS SELECT * FROM scalars_access.org_members`, []string{`extra relation  scalars_access.everybody`}},
 				{`CREATE VIEW v AS SELECT * FROM crm_customer; GRANT SELECT ON v TO ` + user, []string{`extra relation  v`}},
+				{`CREATE VIEW v AS SELECT * FROM crm_customer; GRANT SELECT ON v TO ` + user + `_anon`, []string{`extra relation  v`}},
+				{`CREATE VIEW v AS SELECT * FROM crm_customer; GRANT SELECT ON v TO PUBLIC`, []string{`extra relation  v`}},
 				{`CREATE MATERIALIZED VIEW v AS SELECT * FROM crm_customer; GRANT SELECT ON v TO ` + user, []string{`extra relation  v`}},
 				{`CREATE TABLE x (a int); GRANT SELECT (a) ON x TO ` + user, []string{`extra relation  x`}},
 				{`CREATE SEQUENCE s; GRANT USAGE ON s TO ` + user, []string{`extra relation  s`}},

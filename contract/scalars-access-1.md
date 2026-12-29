@@ -55,6 +55,10 @@ In each transaction, and only for it (`SET LOCAL`):
 These are PostgREST's names, so it needs no adapter. A program of our own sets the three and is
 under the same rules. The engine MUST have checked the token: the database can't check signatures.
 
+**No estimates.** Postgres's planner counts the rows of all workspaces, whatever the rules say. The
+gateway or the engine MUST refuse `Prefer: count=planned` and `count=estimated`, and MUST NOT give
+out query plans.
+
 **The database checks `iss` and `aud` again**, against what was set at `apply`. PostgREST checks no
 issuer, and accepts a token without an audience.
 
@@ -99,7 +103,7 @@ A contract that nobody can test is only advice. Two tests, usable on their own:
 1. **The database:** `scalars-db attack`.
 2. **The front:** `scalars-db front`, a test that is pointed at an address and tries bad tokens, missing audience,
    wrong issuer, double headers, a header that claims to be somebody, a change from another site,
-   and a key change. It knows nothing of the gateway behind the address.
+   a key change, and a request for estimated counts. It knows nothing of the gateway behind the address.
 
 As in Kubernetes' Gateway API: a small core that everybody must pass, extras named apart, and
 a result that counts for one version of the contract.

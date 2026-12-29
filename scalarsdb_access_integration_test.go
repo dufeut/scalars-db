@@ -4,6 +4,8 @@ package scalarsdb_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/dufeut/scalars-db/internal/bundletest"
 	"github.com/dufeut/scalars-db/internal/testdb"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func onBoth(t *testing.T, f func(t *testing.T, env string)) {
@@ -187,5 +190,192 @@ func TestAPIRolesSQLRunsTwice(t *testing.T) {
 	onBoth(t, func(t *testing.T, env string) {
 		_, admin := at.New(t, env)
 		exec(t, admin, scalarsdb.APIRolesSQL(at.User, at.Owner))
+	})
+}
+
+// note is a model whose access changes in version 2, after a backfill of
+// another one; a program goes on writing meanwhile.
+func noteBundle() []byte {
+	const prio = `"domain":"crm","model":"customer","name":"prio","definition":"int32","index":1`
+	const note = `"target":{"level":"model","domain":"crm","model":"note"},"key":"access"`
+	return bundletest.Make("p",
+		[2]string{`[{"kind":"set_db","target":{"level":"project"},"key":"access","to":"workspace"},{"kind":"add_domain","name":"crm","contents":{"customer":{"n":"string"},"note":{"text":"string"}}}]`,
+			`[{"kind":"remove_domain","name":"crm","contents":{"customer":{"n":"string"},"note":{"text":"string"}}},{"kind":"set_db","target":{"level":"project"},"key":"access","from":"workspace"}]`},
+		[2]string{`[{"kind":"add_field",` + prio + `,"backfill":3},{"kind":"set_db",` + note + `,"to":"shared"}]`,
+			`[{"kind":"set_db",` + note + `,"from":"shared"},{"kind":"remove_field",` + prio + `}]`})
+}
+
+func TestAccessChangeWhileTheAppWrites(t *testing.T) {
+	const late = `INSERT INTO crm_note (workspace_id, id, text) SELECT id, '01890a5d-ac96-774b-bcce-000000000001', 'secret' FROM scalars_access.workspaces`
+	ctx := context.Background()
+	start := func(t *testing.T, env string) (*pgxpool.Pool, scalarsdb.Job) {
+		pool, _ := at.New(t, env)
+		job := apply(noteBundle(), nil)
+		job.UserRole, job.Issuer, job.Audience, job.ConfirmDestroy = at.User, at.Iss, at.Aud, true
+		first := job
+		first.To = intp(1)
+		mustRun(t, pool, first)
+		if _, err := at.By("ann", "").Exec(pool, `SELECT scalars_access.create_org('A')`); err != nil {
+			t.Fatal(err)
+		}
+		exec(t, pool, `INSERT INTO crm_customer (workspace_id, id, n) SELECT id, id, 'x' FROM scalars_access.workspaces`)
+		return pool, job
+	}
+	refused := func(t *testing.T, pool *pgxpool.Pool, job scalarsdb.Job) {
+		t.Helper()
+		if _, err := run(t, pool, job); codeOf(err) != scalarsdb.AccessNeedsEmptyTable {
+			t.Errorf("want access_needs_empty_table, got %v", err)
+		}
+		if got, err := at.By("bob", "").One(pool, `SELECT text FROM crm_note`); got != "" {
+			t.Errorf("another org reads %q, %v", got, err)
+		}
+		exec(t, pool, `DELETE FROM crm_note`)
+		job.OnEvent = nil
+		mustRun(t, pool, job)
+	}
+	onBoth(t, func(t *testing.T, env string) {
+		t.Run("in the backfill", func(t *testing.T) {
+			pool, job := start(t, env)
+			job.OnEvent = func(e scalarsdb.Event) {
+				if e.Kind == scalarsdb.BackfillProgress {
+					exec(t, pool, late)
+				}
+			}
+			refused(t, pool, job)
+		})
+		t.Run("while it is partial", func(t *testing.T) {
+			pool, job := start(t, env)
+			stopped, cancel := context.WithCancel(ctx)
+			defer cancel()
+			half := job
+			half.OnEvent = func(e scalarsdb.Event) {
+				if e.Kind == scalarsdb.BackfillProgress {
+					cancel()
+				}
+			}
+			if _, err := scalarsdb.Run(stopped, half, pool); !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+			exec(t, pool, late)
+			refused(t, pool, job)
+		})
+		t.Run("rolling back, after the first look", func(t *testing.T) {
+			pool, job := start(t, env)
+			mustRun(t, pool, job)
+			cfg := pool.Config().Copy()
+			cfg.ConnConfig.Tracer = &afterLook{func() {
+				exec(t, pool, `INSERT INTO crm_note (id, text) VALUES ('01890a5d-ac96-774b-bcce-000000000001', 'x')`)
+			}}
+			traced, err := pgxpool.NewWithConfig(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer traced.Close()
+			back := scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: job.Bundle, To: intp(1), ConfirmDestroy: true}
+			if _, err := run(t, traced, back); codeOf(err) != scalarsdb.AccessNeedsEmptyTable {
+				t.Errorf("want access_needs_empty_table, got %v", err)
+			}
+		})
+	})
+}
+
+// afterLook does something once a run has looked for rows for the first time.
+type afterLook struct{ do func() }
+
+func (a *afterLook) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	return context.WithValue(ctx, a, strings.Contains(q.SQL, `SELECT EXISTS (SELECT FROM "crm_note")`))
+}
+
+func (a *afterLook) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	if ctx.Value(a) == true && a.do != nil {
+		do := a.do
+		a.do = nil
+		do()
+	}
+}
+
+// What a role had, or was kept from, in a domain that goes: a later one of
+// the same name starts closed for it.
+func TestOldNamesStartClosed(t *testing.T) {
+	const on = `{"kind":"set_db","target":{"level":"project"},"key":"access","%s":"workspace"}`
+	const domain = `{"kind":"%s_domain","name":"%s","contents":%s}`
+	const wage = `{"wage":{"n":"string"}}`
+	ctx := context.Background()
+	onBoth(t, func(t *testing.T, env string) {
+		start := func(t *testing.T, raw []byte, roles, to string) (*pgxpool.Pool, scalarsdb.Job, at.Request) {
+			pool, _ := at.New(t, env)
+			job := apply(raw, nil)
+			job.UserRole, job.Issuer, job.Audience, job.ConfirmDestroy = at.User, at.Iss, at.Aud, true
+			first := job
+			first.To = intp(int(to[0] - '0'))
+			mustRun(t, pool, first)
+			if _, err := scalarsdb.ApplyRoles(ctx, rolesOf(roles), false, pool); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := at.By("ann", "").Exec(pool, `SELECT scalars_access.create_org('A')`); err != nil {
+				t.Fatal(err)
+			}
+			var ws string
+			if err := pool.QueryRow(ctx, `UPDATE scalars_access.members SET roles = '{r}' RETURNING workspace_id`).Scan(&ws); err != nil {
+				t.Fatal(err)
+			}
+			return pool, job, at.By("ann", ws)
+		}
+		closed := func(t *testing.T, pool *pgxpool.Pool, ann at.Request) {
+			t.Helper()
+			if _, err := ann.Exec(pool, `SELECT FROM hr_wage`); at.Code(err) != "PT403 not_allowed" {
+				t.Errorf("want not_allowed, got %v", err)
+			}
+		}
+		v1 := [2]string{"[" + fmt.Sprintf(on, "to") + "," + fmt.Sprintf(domain, "add", "a", `{"m":{"n":"string"}}`) + "," + fmt.Sprintf(domain, "add", "hr", `{"pay":{"n":"string"}}`) + "]",
+			"[" + fmt.Sprintf(domain, "remove", "hr", `{"pay":{"n":"string"}}`) + "," + fmt.Sprintf(domain, "remove", "a", `{"m":{"n":"string"}}`) + "," + fmt.Sprintf(on, "from") + "]"}
+		model := func(kind, name string) string {
+			return `[{"kind":"` + kind + `_model","domain":"hr","name":"` + name + `","definition":{"n":"string"},"index":0}]`
+		}
+		t.Run("removed when it was empty, and made again", func(t *testing.T) {
+			raw := bundletest.Make("p", v1,
+				[2]string{model("remove", "pay"), model("add", "pay")},
+				[2]string{"[" + fmt.Sprintf(domain, "remove", "hr", `{}`) + "]", "[" + fmt.Sprintf(domain, "add", "hr", `{}`) + "]"},
+				[2]string{"[" + fmt.Sprintf(domain, "add", "hr", wage) + "]", "[" + fmt.Sprintf(domain, "remove", "hr", wage) + "]"})
+			pool, job, ann := start(t, raw, `{"r":{"hr:*":"full"}}`, "1")
+			mustRun(t, pool, job)
+			closed(t, pool, ann)
+		})
+		t.Run("renamed when it was empty", func(t *testing.T) {
+			raw := bundletest.Make("p", v1,
+				[2]string{model("remove", "pay"), model("add", "pay")},
+				[2]string{`[{"kind":"rename_domain","from":"hr","to":"old","rewrites":[]}]`, `[{"kind":"rename_domain","from":"old","to":"hr","rewrites":[],"reversed":true}]`},
+				[2]string{"[" + fmt.Sprintf(domain, "add", "hr", wage) + "]", "[" + fmt.Sprintf(domain, "remove", "hr", wage) + "]"})
+			pool, job, ann := start(t, raw, `{"r":{"hr:*":"full"}}`, "1")
+			mustRun(t, pool, job)
+			closed(t, pool, ann)
+		})
+		t.Run("rolled back and applied again", func(t *testing.T) {
+			raw := bundletest.Make("p",
+				[2]string{"[" + fmt.Sprintf(on, "to") + "," + fmt.Sprintf(domain, "add", "a", `{"m":{"n":"string"}}`) + "]", "[" + fmt.Sprintf(domain, "remove", "a", `{"m":{"n":"string"}}`) + "," + fmt.Sprintf(on, "from") + "]"},
+				[2]string{"[" + fmt.Sprintf(domain, "add", "hr", wage) + "]", "[" + fmt.Sprintf(domain, "remove", "hr", wage) + "]"})
+			for _, roles := range []string{`{"r":{"*":"full","hr:*":"none"}}`, `{"r":{"*":"full","hr:wage":["add"]}}`} {
+				pool, job, ann := start(t, raw, roles, "2")
+				closed(t, pool, ann)
+				mustRun(t, pool, scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: raw, To: intp(1), ConfirmDestroy: true})
+				mustRun(t, pool, job)
+				closed(t, pool, ann)
+			}
+		})
+		t.Run("a name with an old line is taken by a rename", func(t *testing.T) {
+			raw := bundletest.Make("p", v1,
+				[2]string{model("remove", "pay"), model("add", "pay")},
+				[2]string{model("add", "x"), model("remove", "x")},
+				[2]string{`[{"kind":"rename_model","domain":"hr","from":"x","to":"pay","rewrites":[]}]`, `[{"kind":"rename_model","domain":"hr","from":"pay","to":"x","rewrites":[],"reversed":true}]`})
+			pool, job, _ := start(t, raw, `{"r":{"hr:pay":"full"}}`, "1")
+			job.To = intp(3)
+			mustRun(t, pool, job)
+			exec(t, pool, `INSERT INTO scalars_api.rights VALUES ('r', 'hr:x', '{read}')`)
+			job.To = nil
+			mustRun(t, pool, job)
+			if got := rightsIn(t, pool); got != "r|r hr:pay {read}" {
+				t.Error(got)
+			}
+		})
 	})
 }

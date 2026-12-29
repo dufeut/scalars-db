@@ -107,7 +107,7 @@ func (r *runner) differences(ctx context.Context, tx pgx.Tx, want *physical.Sche
 		return nil, err
 	}
 	for _, o := range open { // the other kinds are compared above
-		if o.Kind == drift.Relation || o.Kind == drift.Function {
+		if o.Kind == drift.Relation || o.Kind == drift.Function || o.Kind == drift.Role && o.Name != s.UserRole {
 			out = append(out, drift.Difference{State: drift.Extra, Kind: o.Kind, Name: o.Name, Have: o.What})
 		}
 	}

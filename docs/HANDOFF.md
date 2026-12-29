@@ -48,12 +48,17 @@ of the platform `contract/scalars-access-1.md`; why in the design of that day.
 - `internal/sqlplan/rules.go` writes each table's rules, once, at the end of a
   revision: until then a new table is closed and an old one keeps its rules.
 - `internal/attack` tries everything. `scalarsdb_breaks_integration_test.go` opens
-  about 35 holes on purpose, and the attack must notice each: when you add a rule,
+  about 40 holes on purpose, and the attack must notice each: when you add a rule,
   add its hole. The same file stops a run after every statement.
 - `access.minServers`: raise it when Postgres publishes a hole in row rules.
 - The tests make the roles `scalars_test_owner` and `scalars_test_user` on the test
   servers and leave them there.
-- Known, deferred: `external` (a central service for orgs and members); `check`
+- Estimated counts tell about other workspaces, and row rules can't stop it. The
+  contract says who must refuse them; the PostgREST page should bring a
+  `db-pre-request` function that does, tested with a real PostgREST.
+- Known, deferred: a signed-in role whose name holds `scalars_api` or
+  `scalars_access` breaks `drift`; `roles` of a member given as a nested array works
+  but reads badly in `member_log`; `external` (a central service for orgs and members); `check`
   doesn't warn yet about field names PostgREST can't filter by.
 
 Next: the PostgREST page and the test `front`, Studio's side of access, then
