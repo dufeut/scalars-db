@@ -45,7 +45,9 @@ Postgres generator are recorded in
   may then say `shared` or `private`; without it, its rows belong to a
   workspace. A string field with `person: member` holds the id of a member of
   the row's workspace. What it means: `scalars-access-1.md`; what
-  roles may do is in a file of its own, `scalars-roles-1.schema.json`.
+  roles may do is in a file of its own, `scalars-roles-1.schema.json`. Tokens that an API
+  must refuse, for the command `front`, are in one too,
+  `scalars-front-1.schema.json`.
 - `backfill` on `add_field` and `change_field` is the value for rows that
   already exist. scalars has already checked it against the field's type.
 

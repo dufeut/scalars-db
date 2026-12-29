@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://scalars.dev/schemas/scalars-front-1.schema.json",
+  "title": "scalars-front/1",
+  "description": "Tokens that an API must refuse, for scalars-db front. Only the issuer can make them: each is signed and good but for what its name says. Keep the file out of the repository.",
+  "type": "object",
+  "required": ["format", "tokens"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "scalars-front/1" },
+    "tokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expired": { "$ref": "#/$defs/token", "description": "exp is in the past, by more than a minute" },
+        "no_expiry": { "$ref": "#/$defs/token", "description": "there is no exp" },
+        "no_audience": { "$ref": "#/$defs/token", "description": "there is no aud" },
+        "other_audience": { "$ref": "#/$defs/token", "description": "aud is another app of the same issuer" },
+        "other_issuer": { "$ref": "#/$defs/token", "description": "iss is another issuer, signed with a key that the API trusts" },
+        "unknown_key": { "$ref": "#/$defs/token", "description": "signed with a key that the issuer doesn't publish" }
+      }
+    }
+  },
+  "$defs": { "token": { "type": "string", "minLength": 1 } }
+}

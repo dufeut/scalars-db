@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -192,5 +195,65 @@ func TestAttackNeedsRoles(t *testing.T) {
 	var out, errOut strings.Builder
 	if code := run([]string{"attack", "x.json", "--db", "postgres://x"}, &out, &errOut, func(string) string { return "" }); code != 2 || !strings.Contains(errOut.String(), "--roles") {
 		t.Errorf("exit %d: %s", code, errOut.String())
+	}
+}
+
+func TestFront(t *testing.T) {
+	const ws = "01980000-0000-7000-8000-00000000000a"
+	const token = "e30.eyJzdWIiOiJhbm4ifQ.c2ln" // {"sub":"ann"}
+	open := false                               // lets everybody in
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ids := r.Header.Values("X-Workspace-Id")
+		switch {
+		case !open && r.Header.Get("Authorization") != "Bearer "+token:
+			w.WriteHeader(401)
+		case len(ids) != 1 || len(ids[0]) != len(ws):
+			w.WriteHeader(400)
+		case ids[0] != ws:
+			w.WriteHeader(403)
+		default:
+			_, _ = io.WriteString(w, `[{"id":1}]`)
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	file := func(name, text string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	none := func(string) string { return "" }
+	var out, errOut strings.Builder
+	call := func(env func(string) string, args ...string) int {
+		out.Reset()
+		errOut.Reset()
+		return run(append([]string{"front"}, args...), &out, &errOut, env)
+	}
+	tokenFile := file("token", token+"\n")
+
+	if code := call(none, srv.URL, "--token-file", tokenFile, "--workspace", ws); code != 0 || !strings.Contains(out.String(), "7 not tried") {
+		t.Errorf("exit %d\n%s%s", code, out.String(), errOut.String())
+	}
+	env := func(k string) string { return map[string]string{"SCALARS_FRONT_TOKEN": token}[k] }
+	tokens := file("tokens.json", `{"format":"scalars-front/1","tokens":{"expired":"a.b.c"}}`)
+	if code := call(env, srv.URL, "--workspace", ws, "--tokens", tokens, "--json"); code != 0 || !json.Valid([]byte(out.String())) || !strings.Contains(out.String(), `"state": "not_tried"`) {
+		t.Errorf("exit %d\n%s%s", code, out.String(), errOut.String())
+	}
+	open = true
+	if code := call(env, srv.URL, "--workspace", ws); code != 1 || !strings.Contains(out.String(), "FAILED") || !strings.Contains(out.String(), "no token") || strings.Contains(out.String()+errOut.String(), token) {
+		t.Errorf("exit %d\n%s%s", code, out.String(), errOut.String())
+	}
+	if code := call(env, srv.URL+"/x", "--workspace", "01980000-0000-7000-8000-00000000000b"); code != 1 || !strings.Contains(errOut.String(), "front_needs_an_answer") {
+		t.Errorf("exit %d: %s", code, errOut.String())
+	}
+	for _, args := range [][]string{{}, {srv.URL}, {"api.example.com", "--workspace", ws}, {srv.URL, "--workspace", ws, "--tokens", file("bad", `{}`)}} {
+		if code := call(env, args...); code != 2 {
+			t.Errorf("%q: exit %d: %s", args, code, errOut.String())
+		}
+	}
+	if code := call(none, srv.URL, "--workspace", ws); code != 2 || !strings.Contains(errOut.String(), "SCALARS_FRONT_TOKEN") {
+		t.Errorf("no token: exit %d: %s", code, errOut.String())
 	}
 }

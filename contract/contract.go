@@ -26,6 +26,11 @@ var RolesSchema []byte
 //go:embed scalars-roles-1.example.json
 var RolesExample []byte
 
+// FrontSchema is the JSON Schema of a scalars-front/1 file.
+//
+//go:embed scalars-front-1.schema.json
+var FrontSchema []byte
+
 // Examples holds the sample bundles at examples/<name>.migrations.json.
 //
 //go:embed examples/*.migrations.json

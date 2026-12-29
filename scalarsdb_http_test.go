@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	at "github.com/dufeut/scalars-db/internal/accesstest"
 	"github.com/dufeut/scalars-db/internal/apitest"
 	"github.com/dufeut/scalars-db/internal/bundletest"
+	"github.com/dufeut/scalars-db/internal/front"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -258,5 +260,38 @@ func TestHTTPKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		a.Wait("the old key's end", func() bool { return get("a") == 401 })
+	})
+}
+
+// front finds nothing wrong with the files of the page, and without Caddy just
+// what the page says that Caddy is for.
+func TestHTTPFront(t *testing.T) {
+	onAPI(t, nil, func(t *testing.T, a *api) {
+		a.AddKey("unknown")
+		in := front.Input{Token: a.ann, Workspace: a.mine, Other: a.other, Tokens: map[string]string{
+			"expired": a.Token(map[string]any{"exp": time.Now().Add(-time.Hour).Unix()}), "no_expiry": a.Token(map[string]any{"exp": nil}),
+			"no_audience": a.Token(map[string]any{"aud": nil}), "other_audience": a.Token(map[string]any{"aud": "other"}),
+			"other_issuer": a.Token(map[string]any{"iss": "https://evil.test"}), "unknown_key": a.TokenBy("unknown", nil),
+		}}
+		for address, want := range map[string][]string{
+			a.Front:  nil,
+			a.Direct: {"the workspace twice", "the workspace and then another", "another workspace and then this one"},
+		} {
+			in.Address = address + "/crm_customer"
+			r, err := front.Run(context.Background(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var failed []string
+			for _, x := range r.Tries {
+				if x.State != front.Passed {
+					failed = append(failed, x.Name)
+					t.Logf("%+v", x)
+				}
+			}
+			if !slices.Equal(failed, want) {
+				t.Errorf("%s: %q, want %q", address, failed, want)
+			}
+		}
 	})
 }

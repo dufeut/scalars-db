@@ -32,6 +32,7 @@ const (
 	RoleInUse               Code = "role_in_use"
 	AttackNeedsEmpty        Code = "attack_needs_empty"
 	AttackNeedsSample       Code = "attack_needs_sample"
+	FrontNeedsAnAnswer      Code = "front_needs_an_answer"
 	ServerTooOld            Code = "server_too_old"
 	AccessNeedsEmptyTable   Code = "access_needs_empty_table"
 	EnumValueRemoved        Code = "enum_value_removed"

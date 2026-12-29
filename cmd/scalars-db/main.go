@@ -12,12 +12,14 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
 
 	scalarsdb "github.com/dufeut/scalars-db"
+	"github.com/dufeut/scalars-db/internal/front"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/cobra"
 )
@@ -188,6 +190,42 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 	setRoles.Flags().BoolVar(&check, "check", false, "change nothing")
 	root.AddCommand(setRoles)
 
+	var in front.Input
+	var tokenFile, tokensFile string
+	ask := &cobra.Command{
+		Use:   "front <address>",
+		Short: "Test what stands before the database of an API that runs; needs no database",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			in.Address, in.Token = args[0], env("SCALARS_FRONT_TOKEN")
+			if tokenFile != "" {
+				raw, err := os.ReadFile(tokenFile)
+				if err != nil {
+					return err
+				}
+				in.Token = string(raw)
+			}
+			if in.Token == "" {
+				return errors.New("front needs a good token: pass --token-file or set SCALARS_FRONT_TOKEN")
+			}
+			if tokensFile != "" {
+				raw, err := os.ReadFile(tokensFile)
+				if err != nil {
+					return err
+				}
+				if in.Tokens, err = front.ParseTokens(raw); err != nil {
+					return err
+				}
+			}
+			return askFront(ctx, in, o.json, stdout)
+		},
+	}
+	ask.Flags().StringVar(&tokenFile, "token-file", "", "a file with a good token (default $SCALARS_FRONT_TOKEN)")
+	ask.Flags().StringVar(&in.Workspace, "workspace", "", "the id of a workspace that the token's person is in")
+	ask.Flags().StringVar(&in.Other, "other-workspace", "", "the id of one that they aren't in")
+	ask.Flags().StringVar(&tokensFile, "tokens", "", "a scalars-front/1 file with tokens that must be refused")
+	root.AddCommand(ask)
+
 	err := root.ExecuteContext(ctx)
 	if err == nil {
 		return exitOK
@@ -253,6 +291,46 @@ func applyRoles(ctx context.Context, path string, check bool, o *options, stdout
 	}
 	if check && len(res.Changes) > 0 {
 		return fmt.Errorf("the roles differ from the file (%d changes)", len(res.Changes))
+	}
+	return nil
+}
+
+func askFront(ctx context.Context, in front.Input, asJSON bool, stdout io.Writer) error {
+	r, err := front.Run(ctx, in)
+	var usage front.Usage
+	if errors.As(err, &usage) {
+		return err
+	}
+	if err != nil {
+		return runFailure{err}
+	}
+	failed, notTried := r.Count(front.Failed), r.Count(front.NotTried)
+	if asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(r); err != nil {
+			return runFailure{err}
+		}
+	} else {
+		w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+		for _, t := range r.Tries {
+			state := map[front.State]string{front.Passed: "ok", front.Failed: "FAILED", front.NotTried: "not tried"}[t.State]
+			got := ""
+			if t.Got != 0 {
+				got = fmt.Sprintf("%d", t.Got)
+			}
+			if t.State == front.Failed && len(t.Want) > 0 && !slices.Contains(t.Want, t.Got) {
+				got += fmt.Sprintf(" instead of %d", t.Want[0])
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", state, t.Name, strings.TrimSpace(got), t.Note)
+		}
+		if err := w.Flush(); err != nil {
+			return runFailure{err}
+		}
+		fmt.Fprintf(stdout, "%d ok, %d failed, %d not tried\n", r.Count(front.Passed), failed, notTried)
+	}
+	if failed > 0 {
+		return runFailure{fmt.Errorf("what stands before the database doesn't keep the contract (%d failed)", failed)}
 	}
 	return nil
 }
