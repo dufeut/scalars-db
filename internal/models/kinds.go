@@ -87,8 +87,11 @@ func misused(f *jsonx.Object, domain string, def any, cat *catalog.Catalog, stor
 	}
 	typ := fieldType(def)
 	if typ == "link" {
-		to, _ := def.(*jsonx.Object).Get("to")
-		s, _ := to.(string)
+		var s string
+		if o, ok := def.(*jsonx.Object); ok { // a bare "link" has no target
+			to, _ := o.Get("to")
+			s, _ = to.(string)
+		}
 		r, ok := parseRef(s)
 		if !ok || r.field != "" {
 			return ""
