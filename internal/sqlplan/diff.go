@@ -68,6 +68,7 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 		return nil, err
 	}
 	d.duplicates()
+	d.firsts()
 	// A new enum value cannot be used in the transaction that adds it, so
 	// the ADD VALUEs commit first, in a segment nothing is merged into.
 	segs := appendSegments(nil, Segment{Statements: d.enumAdds, sealed: true})

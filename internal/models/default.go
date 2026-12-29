@@ -38,18 +38,20 @@ func IsNow(t *catalog.Type, v any) bool {
 	return t != nil && v == any(DefaultNow) && slices.Contains(settings().Field[defaultKey][t.Name], DefaultNow)
 }
 
-// Postgres reads words such as "now" and "today" as a time, and a default
-// would keep the one of its deployment.
-var (
-	startsWithDay  = regexp.MustCompile(`^[0-9]{4,}-[0-9]{2}-[0-9]{2}([T ][0-9:.]+([Zz]|[+-][0-9:]+)?)?$`)
-	startsWithHour = regexp.MustCompile(`^[0-9]{2}:[0-9:.]+([Zz]|[+-][0-9:]+)?$`)
-)
+const day, hour, zone = `[0-9]{4}-[0-9]{2}-[0-9]{2}`, `[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?`, `([Zz]|[+-][0-9]{2}:[0-9]{2})`
 
-func orNow(t *catalog.Type) string {
-	if IsNow(t, DefaultNow) {
-		return `, or "now"`
-	}
-	return ""
+// timeForms is how a time is written. Postgres takes more, to our harm: words
+// such as "now" and "today", of which a default would keep the time of its
+// deployment, and a moment without its zone, which it reads in the server's.
+var timeForms = map[string]struct {
+	fits *regexp.Regexp
+	like string
+}{
+	"date":        {regexp.MustCompile("^" + day + "$"), `"2026-12-31", or "now"`},
+	"timestamptz": {regexp.MustCompile("^" + day + "[Tt]" + hour + zone + "$"), `"2026-12-31T09:00:00Z", or "now"`},
+	"timestamp":   {regexp.MustCompile("^" + day + "[Tt]" + hour + "$"), `"2026-12-31T09:00:00", without a zone`},
+	"timetz":      {regexp.MustCompile("^" + hour + zone + "$"), `"09:00:00Z"`},
+	"time":        {regexp.MustCompile("^" + hour + "$"), `"09:00:00", without a zone`},
 }
 
 var jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
@@ -109,13 +111,9 @@ func whyNoDefault(f *jsonx.Object, d, m, name string, cat *catalog.Catalog) stri
 		if !isNumber && !(isStr && jsonNumber.MatchString(s)) {
 			return "it must be a number, or a text that is one"
 		}
-	case "date", "timestamp", "timestamptz":
-		if !IsNow(r.Type, v) && !(isStr && startsWithDay.MatchString(s)) {
-			return `it must be a text such as "2026-12-31"` + orNow(r.Type)
-		}
-	case "time", "timetz":
-		if !isStr || !startsWithHour.MatchString(s) {
-			return `it must be a text such as "09:00:00"`
+	case "date", "timestamp", "timestamptz", "time", "timetz":
+		if form := timeForms[r.Type.PG.Type]; !IsNow(r.Type, v) && !(isStr && form.fits.MatchString(s)) {
+			return "it must be a text such as " + form.like
 		}
 	default:
 		if !isStr {

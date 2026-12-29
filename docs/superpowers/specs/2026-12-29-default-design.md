@@ -53,8 +53,8 @@ Each is refused with a message that names the field. None of the three apps need
 
 The second line needs care: Postgres accepts a wrong default, and refuses each new row later.
 A default that still fits must also survive a change of type, which Postgres refuses unless the
-default is taken off first and put back. So defaults are written once, at the end of a version, like the
-row rules: a version may change a type in one step and the default in the next.
+default is taken off first and put back. So each default is written once, in the last step that
+changes it or its field's type, and before the next backfill, as the app goes on adding rows: a version may change a type in one step and the default in the next.
 
 ## What changes in the parts
 

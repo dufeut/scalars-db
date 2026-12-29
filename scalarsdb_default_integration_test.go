@@ -386,7 +386,7 @@ func TestStoppedDefaults(t *testing.T) {
 			t.Errorf("left partial only %d times", moved)
 		}
 		gives(t, pool, "d_m", "concat_ws('|', f, g, h)", "three|b|new")
-		if got := one(t, pool, `SELECT string_agg(concat_ws('|', f, g, h), ' ' ORDER BY f) FROM d_m WHERE f <> 'three'`); got != "3|a|old 7|a|old" {
+		if got := one(t, pool, `SELECT string_agg(concat_ws('|', f, g, h), ' ' ORDER BY f) FROM d_m WHERE f <> 'three'`); got != "3|a|old 7|a|new" {
 			t.Errorf("old rows: %s", got)
 		}
 		noDrift(t, pool, raw)
@@ -428,6 +428,80 @@ func TestAttackKnowsDefaults(t *testing.T) {
 				if b.sql != "" && !found(res.Findings, `"public"."`+b.table+`"`, b.action, b.what) {
 					t.Errorf("not noticed; found\n%s", show(res.Findings))
 				}
+			})
+		})
+	}
+}
+
+// An app goes on adding rows, as version 1 has them, while version 2 fills in
+// what is there: at every point where the run could stop, its rows are taken.
+func TestAppWritesWhileDefaultsCome(t *testing.T) {
+	const three, wide = `{"type":"int32","$db":{"default":3}}`, `{"type":"int64","$db":{"default":3}}`
+	const a, b = `{"type":"string","$db":{"default":"a"}}`, `{"type":"string","$db":{"default":"b"}}`
+	for name, c := range map[string][3]string{
+		"two new fields": {`{"m":{"f":` + three + `}}`,
+			steps(field("add", "a", a, `,"backfill":"old"`), field("add", "b", b, `,"backfill":"old"`)),
+			steps(field("remove", "b", b, ""), field("remove", "a", a, ""))},
+		"a new type, then a new field": {`{"m":{"f":` + three + `}}`,
+			steps(change("f", three, wide, ""), field("add", "b", b, `,"backfill":"old"`)),
+			steps(field("remove", "b", b, ""), change("f", wide, three, ""))},
+		"a default in a step of its own": {`{"m":{"f":` + three + `}}`,
+			steps(field("add", "a", `"string"`, `,"backfill":"old"`), setDef("a", "", `"a"`), field("add", "b", b, `,"backfill":"old"`)),
+			steps(field("remove", "b", b, ""), setDef("a", `"a"`, ""), field("remove", "a", `"string"`, ""))},
+		"a new type, then a new word": {`{"m":{"f":` + three + `,"e":{"type":"enum","values":["x"],"nullable":true}}}`,
+			steps(change("f", three, wide, ""), change("e", `{"type":"enum","values":["x"],"nullable":true}`, `{"type":"enum","values":["x","y"],"nullable":true}`, "")),
+			steps(change("e", `{"type":"enum","values":["x","y"],"nullable":true}`, `{"type":"enum","values":["x"],"nullable":true}`, ""), change("f", wide, three, ""))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := upDown(c[0], c[1], c[2])
+			onBoth(t, func(t *testing.T, env string) {
+				pool := testdb.New(t, env)
+				mustRun(t, pool, apply(raw, intp(1)))
+				write := func() {
+					t.Helper()
+					if _, err := pool.Exec(t.Context(), `INSERT INTO d_m (id) VALUES (`+v7+`)`); err != nil {
+						t.Errorf("at %s: %v", position(t, pool), err)
+					}
+				}
+				write()
+				trace := &stopper{}
+				cfg := pool.Config().Copy()
+				cfg.ConnConfig.Tracer, cfg.MaxConns = trace, 1
+				traced, err := pgxpool.NewWithConfig(t.Context(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer traced.Close()
+				state, stops := position(t, pool), 0
+				for n := 1; ; n++ {
+					ctx, cancel := context.WithCancel(t.Context())
+					trace.left, trace.stop = n, cancel
+					_, err := scalarsdb.Run(ctx, confirmed(raw, nil), traced)
+					trace.stop = nil
+					cancel()
+					if err == nil {
+						break
+					}
+					if !errors.Is(err, context.Canceled) {
+						t.Fatal(err)
+					}
+					if now := position(t, pool); now != state {
+						state, n = now, 0
+						stops++
+						write()
+					}
+					if stops > 50 || n > 500 {
+						t.Fatal("it never ends")
+					}
+				}
+				if stops == 0 {
+					t.Error("never left partial, so nothing was tried")
+				}
+				write()
+				if n := count(t, pool, `SELECT count(*) FROM d_m WHERE f <> 3`); n != 0 {
+					t.Errorf("%d rows without the default", n)
+				}
+				noDrift(t, pool, raw)
 			})
 		})
 	}

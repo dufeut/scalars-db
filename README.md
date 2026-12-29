@@ -164,7 +164,7 @@ type to use:
 | an appointment: 9:00 in Madrid | `date_time_local` and a `timezone` beside it, so that it stays 9:00 there |
 | a day: a birthday, an invoice date | `date`. If it must be the person's own day, the app sends it: in UTC it can be tomorrow already |
 
-A default never changes rows that are there: a new required field still needs a backfill. Links, lists,
+A default never changes rows that are there: a new required field still needs a backfill. Links, people, lists,
 objects, embedded models and binary fields have none, nor does a field that is unique by itself (but for `now`). A
 value that the field would refuse is refused before the revision starts (`unsupported_setting`).
 

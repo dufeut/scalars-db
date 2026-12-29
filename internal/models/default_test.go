@@ -34,6 +34,11 @@ func TestDefaultFits(t *testing.T) {
 		// Postgres would take these words, and keep the time of the deployment.
 		{`"type":"date_time_local"`, `"now"`, "2026-"}, {`"type":"date"`, `"today"`, "2026-"}, {`"type":"time_local"`, `"now"`, "09:00"}, {`"type":"date_time"`, `" now"`, "2026-"},
 		{`"type":"date_time_local"`, `"2026-01-02T03:04:05"`, ""}, {`"type":"date"`, `"2026-01-02"`, ""}, {`"type":"time_local"`, `"09:00:00"`, ""}, {`"type":"date_time"`, `"2026-01-02T03:04:05.5+02:00"`, ""},
+		// Without its zone a moment depends on the server's; a local one has none.
+		{`"type":"date_time"`, `"2026-01-02T03:04:05Z"`, ""}, {`"type":"date_time"`, `"2026-01-02T03:04:05"`, "00Z"}, {`"type":"date_time"`, `"2026-01-02"`, "00Z"},
+		{`"type":"time"`, `"09:00:00Z"`, ""}, {`"type":"time"`, `"09:00:00"`, "00Z"},
+		{`"type":"date_time_local"`, `"2026-01-02T03:04:05Z"`, "without"}, {`"type":"date_time_local"`, `"2026-01-02T03:04:05+05:00"`, "without"},
+		{`"type":"time_local"`, `"09:00:00Z"`, "without"}, {`"type":"date"`, `"2026-01-02T03:04:05Z"`, "2026-"},
 		{`"type":"string"`, `null`, "text"}, {`"type":"string"`, `["a"]`, "text"}, {`"type":"string"`, `{"a":1}`, "text"},
 		{`"type":"m.b"`, `"x"`, ""}, // a copy
 		{`"type":"any"`, `"x"`, "any"}, {`"type":"object"`, `"x"`, "object"}, {`"type":"binary"`, `"aa"`, "binary"},

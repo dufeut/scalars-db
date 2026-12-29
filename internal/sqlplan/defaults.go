@@ -31,14 +31,66 @@ func (d *differ) dropDefault(t *physical.Table, c *physical.Column) {
 	}
 }
 
-// defaults writes, at the end of a revision, the first values that changed:
-// between two steps a field's type and its default may not fit, and no row is
-// to get the default of a column that is only being added.
-func (p *planner) defaults() []Statement {
-	if p.last == nil {
-		return nil
+// colKey is a column by the keys of its table and its own.
+type colKey struct{ table, column string }
+
+// first is the place of a default in the plan: the end of the statements of a
+// step that changed the default or the type of its column. Only the last one
+// of a column is written, as between two steps the two may not fit; it is
+// written there, not at the end of the revision, since the app goes on adding
+// rows while the backfills of later steps run. over: a later step changed it.
+type first struct {
+	sql  string
+	over bool
+}
+
+// firsts notes where the defaults of a step go, and follows those of earlier
+// steps to the keys that their columns have now.
+func (d *differ) firsts() {
+	was := d.p.firsts
+	d.p.firsts = map[colKey]*first{}
+	for k, f := range was {
+		at := colKey{table: d.h.table(k.table)}
+		at.column = d.h.column(at.table, k.column)
+		if t := d.a.Table(at.table); t != nil && t.Column(at.column) != nil {
+			d.p.firsts[at] = f
+		} else {
+			f.over = true
+		}
 	}
-	var out []Statement
+	for _, t := range d.a.Tables {
+		bt := d.b.Table(t.Key)
+		for _, c := range t.Columns {
+			var bc *physical.Column
+			if bt != nil {
+				bc = bt.Column(c.Key)
+			}
+			if bc == nil && c.First == "" || bc != nil && bc.First == c.First && (c.First == "" || bc.Type == c.Type) {
+				continue
+			}
+			k := colKey{t.Key, c.Key}
+			if f := d.p.firsts[k]; f != nil {
+				f.over = true
+			}
+			f := &first{sql: fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s ", tq(t), physical.Quote(c.Name))}
+			if c.First == "" {
+				f.sql += "DROP DEFAULT"
+			} else {
+				f.sql += "SET DEFAULT " + c.First
+			}
+			d.p.firsts[k] = f
+			d.pre = append(d.pre, Statement{first: f})
+		}
+	}
+}
+
+// defaults keeps, of the places that firsts noted, those where a default is to
+// be written, and asks for each that the revision brings or whose column it
+// changes to be probed.
+func (p *planner) defaults(segs []Segment) []Segment {
+	if p.last == nil {
+		return segs
+	}
 	for _, t := range p.last.Tables {
 		for _, c := range t.Columns {
 			was := ""
@@ -46,13 +98,8 @@ func (p *planner) defaults() []Statement {
 			if oc != nil && !p.dropped[oc] {
 				was = oc.First
 			}
-			sql := fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s ", tq(t), physical.Quote(c.Name))
-			switch {
-			case c.First == was:
-			case c.First != "":
-				out = append(out, Statement{SQL: sql + "SET DEFAULT " + c.First})
-			default:
-				out = append(out, Statement{SQL: sql + "DROP DEFAULT"})
+			if f := p.firsts[colKey{t.Key, c.Key}]; f != nil && c.First == was {
+				f.over = true // as it was before the revision
 			}
 			// An enum's type may not exist yet; the models are checked for its values.
 			if c.First != "" && c.Enum == "" && (c.First != was || normCheck(c) != normCheck(oc)) {
@@ -60,10 +107,20 @@ func (p *planner) defaults() []Statement {
 			}
 		}
 	}
+	var out []Segment
+	for _, seg := range segs {
+		kept := seg
+		kept.Statements = nil
+		for _, s := range seg.Statements {
+			if s.first != nil {
+				if s.first.over {
+					continue
+				}
+				s = Statement{SQL: s.first.sql}
+			}
+			kept.Statements = append(kept.Statements, s)
+		}
+		out = appendSegments(out, kept)
+	}
 	return out
-}
-
-// end is what a revision ends with.
-func (p *planner) end() Segment {
-	return Segment{Statements: append(p.defaults(), p.rules()...)}
 }

@@ -69,10 +69,14 @@ of the platform `contract/scalars-access-1.md`; why in the design of that day.
   `front` doesn't test gateways with cookies yet.
 
 **First values (2026-12-29):** `default` in the `$db` of a field (`internal/models/default.go`,
-README, "First values"). `Column.First` is its SQL. They are written once, at the end of a
-revision (`internal/sqlplan/defaults.go`), as a field's type and its default may not fit between
-two steps, and so that no row that is there gets one. A probe asks Postgres first.
+README, "First values"). `Column.First` is its SQL. Each is written once, in the
+last step that changes it or its field's type (`internal/sqlplan/defaults.go`): between two steps they
+may not fit, and later would refuse the rows an app adds while a backfill runs. It is never part of
+`ADD COLUMN`, so no row that is there gets one. A probe asks Postgres first.
 
+- Optional, for later: adding several rows at once whose fields differ needs `?columns=` and
+  `Prefer: missing=default` (`docs/postgrest.md`). The gateway or a small client library could
+  add both by itself, so that nobody has to know.
 - Known: a setting of a field that scalars doesn't have, such as `min`, is ignored without a word.
 
 Next: `min` and `max` in scalars; rules that depend on a status or on a linked row, with a design
