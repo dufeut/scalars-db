@@ -12,6 +12,7 @@ const (
 	accessKey   = "access"
 	personKey   = "person"
 	onDeleteKey = "on_delete"
+	setKey      = "set"
 )
 
 // Who reaches the rows of a model, as its $db says.
@@ -19,6 +20,14 @@ const (
 	AccessWorkspace = "workspace" // members of the row's workspace; the default
 	AccessShared    = "shared"    // everybody signed in reads, nobody changes
 	AccessPrivate   = "private"   // nobody, through the API
+)
+
+// When a field is given through the API, as its $db "set" says. Without it, at
+// any time.
+const (
+	SetOnce  = "once"  // with a new row, then never again
+	SetLater = "later" // not with a new row, only by a change
+	SetNever = "never" // only by the database, or a program of the owner's
 )
 
 // HasAccess reports whether the project has access rules.
@@ -71,6 +80,26 @@ func personOf(f *jsonx.Object, d, m string, def any, db *jsonx.Object, cat *cata
 	return "set_null", IsNullable(f, d, def, cat)
 }
 
+// SetOf is when field name of model d:m is given: SetOnce, SetLater, SetNever,
+// or "" for at any time. Like a person's, a setting that doesn't fit its field,
+// as there may be between two steps, counts as none; CheckAccess refuses it.
+func SetOf(f *jsonx.Object, d, m, name string, cat *catalog.Catalog) string {
+	model := getModel(f, d, m)
+	if model == nil || !IsTable(model) || AccessOf(f, d, m) != AccessWorkspace {
+		return ""
+	}
+	def, _ := model.Get(name)
+	db, err := fieldDB(def)
+	if err != nil || db == nil {
+		return ""
+	}
+	s, _ := mustGet(db, setKey).(string)
+	if !slices.Contains(fieldValues(f, d, def, setKey, cat), s) || s != SetOnce && !IsNullable(f, d, def, cat) {
+		return ""
+	}
+	return s
+}
+
 func isText(r Resolved) bool { return r.Kind == Plain && r.Type.Name == "string" }
 
 // CheckAccess refuses what access rules cannot protect in a whole version:
@@ -109,6 +138,9 @@ func checkModelAccess(f *jsonx.Object, d, m string, model *jsonx.Object, cat *ca
 	}
 	if db != nil && has(db, accessKey) {
 		v := mustGet(db, accessKey)
+		if v == any("org") {
+			return refuse(place, "$db %q: \"org\" is reserved for rows of a whole org, and not built yet", accessKey)
+		}
 		if s, isStr := v.(string); !isStr || !slices.Contains(settings().modelAccess(), s) {
 			return unsupported(place, accessKey, mustMarshalValue(v))
 		}
@@ -131,12 +163,23 @@ func checkModelAccess(f *jsonx.Object, d, m string, model *jsonx.Object, cat *ca
 				return refuse(at, "$db %q is only for a string of a model with access %q", personKey, AccessWorkspace)
 			}
 		}
+		if fdb, err := fieldDB(def); err == nil && fdb != nil && has(fdb, setKey) {
+			if !IsTable(model) || access != AccessWorkspace {
+				return refuse(at, "$db %q is only for a field of a model with access %q", setKey, AccessWorkspace)
+			}
+			if s := mustGet(fdb, setKey); s != any(SetOnce) && !IsNullable(f, d, def, cat) {
+				return refuse(at, "$db %q = %q: there are no default values, so a field that a new row can't have must be nullable", setKey, s)
+			}
+		}
 		if access == "" || !IsTable(model) {
 			continue
 		}
 		r := Resolve(f, d, def, cat)
 		if access == AccessWorkspace && (name == "workspace_id" || name == "workspace" && r.Kind == Link && !r.Many) {
 			return refuse(at, "the column workspace_id is the row's workspace; use another name")
+		}
+		if access == AccessWorkspace && name == "created_by" && r.Kind != Link {
+			return refuse(at, "the column created_by is who added the row; use another name")
 		}
 		if to := leakingLink(f, d, def, access, cat, map[string]bool{}); to != "" {
 			return refuse(at, "a model with access %q cannot link to %s, which has access %q", access, to, accessOfKey(f, to))

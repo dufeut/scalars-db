@@ -41,7 +41,7 @@ func (d *differ) addColumns() error {
 			} else if !nn {
 				d.fillNullable(at, ac)
 			}
-			if ac.Key == physical.WorkspaceKey {
+			if ac.Key == physical.WorkspaceKey || ac.Key == physical.AuthorKey {
 				// Postgres asks a new column's default at once, even without
 				// rows, and there is no user here.
 				bare := *ac

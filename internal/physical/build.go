@@ -204,6 +204,9 @@ func (b *builder) entity(d, m string, model *jsonx.Object) error {
 	key := d + ":" + m
 	t := &Table{Key: key, Schema: schema, Name: name, PrimaryKey: []string{"id"}, Access: models.AccessOf(b.f, d, m), Model: key}
 	t.addWorkspace()
+	if t.Access == models.AccessWorkspace {
+		t.Columns = append(t.Columns, &Column{Key: AuthorKey, Name: "created_by", Type: "text", Default: "scalars_api.signed_in()"})
+	}
 	id, err := b.idColumn("id", "id", true)
 	if err != nil {
 		return err
@@ -285,6 +288,7 @@ func (tb *tableBuilder) fields(d, m string, model *jsonx.Object, keyPre, namePre
 		r := models.Resolve(tb.f, d, def, tb.cat)
 		null := nullable || models.IsNullable(tb.f, d, def, tb.cat)
 		var err error
+		had := len(tb.t.Columns)
 		switch r.Kind {
 		case models.Link:
 			err = tb.link(place, field, def, r, key, namePre+field, null, keyPre != "")
@@ -304,6 +308,11 @@ func (tb *tableBuilder) fields(d, m string, model *jsonx.Object, keyPre, namePre
 		}
 		if err != nil {
 			return err
+		}
+		if keyPre == "" {
+			for _, c := range tb.t.Columns[had:] {
+				c.Set = models.SetOf(tb.f, d, m, field, tb.cat)
+			}
 		}
 		if err := tb.checkSize(); err != nil {
 			return err

@@ -190,6 +190,10 @@ func fieldValues(f *jsonx.Object, domain string, def any, key string, cat *catal
 		if isText(r) {
 			return rules["string"]
 		}
+	case setKey:
+		if r.Kind != Link || !r.Many {
+			return rules["stored"]
+		}
 	}
 	return nil
 }

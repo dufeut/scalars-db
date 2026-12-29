@@ -7,13 +7,16 @@
 // table); enum "tableKey#columnKey". Names are unquoted identifiers already
 // passed through Ident. Column lists in keys, foreign keys and indexes hold
 // column keys. A table of a model with access "workspace" also has the column
-// WorkspaceKey, which its keys, uniques and links start with.
+// WorkspaceKey, which its keys, uniques and links start with, and AuthorKey.
 package physical
 
 import "strings"
 
 // WorkspaceKey is the key of the column that holds a row's workspace.
 const WorkspaceKey = "$workspace"
+
+// AuthorKey is the key of the column that holds who added a row, a token's sub.
+const AuthorKey = "$author"
 
 // Links to the platform's own tables, which are the same in every app.
 const (
@@ -45,12 +48,19 @@ type Table struct {
 
 // Column is one column. Check is one expression (several are ANDed), empty
 // when none; Enum is the key of the enum type the column uses, and Values are
-// the values of an enum stored as text.
+// the values of an enum stored as text. Set is when the API may give it: once,
+// later or never, "" for at any time.
 type Column struct {
 	Key, Name, Type, Default, Check string
 	NotNull                         bool
 	Enum                            string
 	Values                          []string
+	Set                             string
+}
+
+// Platform reports whether the column is not one of the author's.
+func (c *Column) Platform() bool {
+	return c.Key == "id" || c.Key == WorkspaceKey || c.Key == AuthorKey
 }
 
 // ForeignKey references RefColumns of the table whose key is RefTable, or of a

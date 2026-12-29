@@ -66,7 +66,7 @@ func (d *differ) dropColumns() {
 		}
 		for _, bc := range bt.Columns {
 			if at.Column(bc.Key) == nil {
-				if bc.Key != physical.WorkspaceKey && !d.moved(bt, at, bc) {
+				if !bc.Platform() && !d.moved(bt, at, bc) {
 					if d.p.holding.column(bt.Key, bc.Key) {
 						d.p.destructive = true
 					}
