@@ -418,6 +418,46 @@ func TestStatusUpsert(t *testing.T) {
 		s.try("boss", wrongStatus, fmt.Sprintf(title, "#11"))
 		s.try("reader", "PT403 not_allowed", answer("#21", "#11", "problem"))
 	})
+	// The parent comes with the same request. A foreign key only looks at the
+	// end of it, so the rules mustn't wait for that.
+	for _, key := range []string{"add", "change"} {
+		t.Run(key+" with a new parent", func(t *testing.T) {
+			raw := inWorkspaces(`{"m":{"$db":{"` + key + `":{"up.done":[false]}},"title":"string","done":"boolean","up":{"type":"link","to":"m","nullable":true}}}`)
+			onBoth(t, func(t *testing.T, env string) {
+				s := newStatusDB(t, env, raw, nil)
+				s.owner(`INSERT INTO d_m (workspace_id, id, title, done) VALUES ($ws, #10, 'x', false)`)
+				other, err := at.By("else", "").One(s.pool, `SELECT workspace_id FROM scalars_access.create_org('B')`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				exec(t, s.pool, ids(`INSERT INTO d_m (workspace_id, id, title, done) VALUES ($1, #20, 'x', false)`), other)
+				both := func(rows ...string) string {
+					return `INSERT INTO d_m (id, title, done, up_id) VALUES ` + strings.Join(rows, ", ") + `
+						ON CONFLICT (workspace_id, id) DO UPDATE SET title = EXCLUDED.title, done = EXCLUDED.done, up_id = EXCLUDED.up_id`
+				}
+				const child, open, done = `(#10, 'x', false, #11)`, `(#11, 'p', false, NULL)`, `(#11, 'p', true, NULL)`
+				s.try("boss", "23503", both(child, done))
+				s.try("boss", "23503", both(child, open)) // also refused: nobody knows yet what comes
+				s.try("boss", wrongStatus, both(done, child))
+				s.try("boss", 2, both(open, child))
+				s.owner(`INSERT INTO d_m (workspace_id, id, title, done, up_id) VALUES ($ws, #12, 'p', false, NULL), ($ws, #13, 'c', false, #12)`)
+				s.try("boss", 1, `UPDATE d_m SET up_id = NULL WHERE id = #13 AND up_id = #12`)
+				s.try("boss", 1, both(`(#13, 'y', false, NULL)`))
+				var said []string
+				for _, id := range []string{"#20", "#21"} { // of another workspace, and of none
+					_, err := at.By("boss", s.ws).Exec(s.pool, ids(`UPDATE d_m SET up_id = `+id+` WHERE id = #10`))
+					var pg *pgconn.PgError
+					if !errors.As(err, &pg) || pg.Code != "23503" {
+						t.Fatalf("%s: %v", id, err)
+					}
+					said = append(said, pg.Message+pg.Detail+pg.Hint+pg.ConstraintName+pg.TableName)
+				}
+				if said[0] != said[1] {
+					t.Errorf("a row of another workspace tells itself apart: %q", said)
+				}
+			})
+		})
+	}
 }
 
 func TestStatusOddNames(t *testing.T) {

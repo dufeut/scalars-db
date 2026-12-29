@@ -1,6 +1,7 @@
 CREATE FUNCTION "scalars_rules"."inspections:inspection rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
+  seen uuid[];
   edited boolean;
   moves text[];
 BEGIN
@@ -24,11 +25,16 @@ BEGIN
     END IF;
   END IF;
   IF NEW."template_id" IS DISTINCT FROM OLD."template_id" THEN
+    seen := '{}';
     FOR k IN SELECT r."id" AS id, r."archived"::text AS s1 FROM "public"."inspections_template" r WHERE r."workspace_id" = OLD."workspace_id" AND r."id" = NEW."template_id" FOR SHARE LOOP
+      seen := seen || k.id::uuid;
       IF (k.s1 = ANY (ARRAY['false']::text[])) IS NOT TRUE THEN
         RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = pg_catalog.concat('inspections:template: "archived" is "', k.s1, '", and "add" of inspections:inspection allows only ', '"false"');
       END IF;
     END LOOP;
+    IF NEW."template_id" IS NOT NULL AND NEW."template_id" IS DISTINCT FROM OLD."template_id" AND NEW."template_id" <> ALL (seen) THEN
+      RAISE EXCEPTION USING ERRCODE = '23503', MESSAGE = 'insert or update on table "inspections_inspection" violates foreign key constraint "inspections_inspection_template_id_fkey"';
+    END IF;
   END IF;
   RETURN NEW;
 END $rules$;
@@ -50,6 +56,7 @@ CREATE TRIGGER scalars_3_added AFTER INSERT ON "public"."inspections_inspection"
 CREATE FUNCTION "scalars_rules"."inspections:answer rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
+  seen uuid[];
   edited boolean;
 BEGIN
   IF TG_OP = 'DELETE' THEN
@@ -66,7 +73,9 @@ BEGIN
     OR NEW."inspection_id" IS DISTINCT FROM OLD."inspection_id"
     OR NEW."result" IS DISTINCT FROM OLD."result";
   IF edited OR NEW."inspection_id" IS DISTINCT FROM OLD."inspection_id" THEN
+    seen := '{}';
     FOR k IN SELECT r."id" AS id, r."status"::text AS s1 FROM "public"."inspections_inspection" r WHERE r."workspace_id" = OLD."workspace_id" AND r."id" = ANY (ARRAY[OLD."inspection_id", NEW."inspection_id"]) ORDER BY r."id" FOR SHARE LOOP
+      seen := seen || k.id::uuid;
       IF edited AND (k.s1 = ANY (ARRAY['draft']::text[])) IS NOT TRUE THEN
         RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = pg_catalog.concat('inspections:inspection: "status" is "', k.s1, '", and "change" of inspections:answer allows only ', '"draft"');
       END IF;
@@ -74,6 +83,9 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = pg_catalog.concat('inspections:inspection: "status" is "', k.s1, '", and "add" of inspections:answer allows only ', '"draft"');
       END IF;
     END LOOP;
+    IF NEW."inspection_id" IS NOT NULL AND NEW."inspection_id" IS DISTINCT FROM OLD."inspection_id" AND NEW."inspection_id" <> ALL (seen) THEN
+      RAISE EXCEPTION USING ERRCODE = '23503', MESSAGE = 'insert or update on table "inspections_answer" violates foreign key constraint "inspections_answer_inspection_id_fkey"';
+    END IF;
   END IF;
   RETURN NEW;
 END $rules$;
@@ -95,6 +107,7 @@ CREATE TRIGGER scalars_3_added AFTER INSERT ON "public"."inspections_answer" FOR
 CREATE FUNCTION "scalars_rules"."inspections:answer.photos rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
+  seen uuid[];
   edited boolean;
 BEGIN
   IF TG_OP = 'DELETE' THEN
@@ -112,9 +125,13 @@ BEGIN
     OR NEW."answer_id" IS DISTINCT FROM OLD."answer_id"
     OR NEW."photo_id" IS DISTINCT FROM OLD."photo_id";
   IF edited THEN
+    seen := '{}';
     FOR k IN SELECT r."id" AS id FROM "public"."inspections_answer" r WHERE r."workspace_id" = OLD."workspace_id" AND r."id" = ANY (ARRAY[OLD."answer_id", NEW."answer_id"]) ORDER BY r."id" FOR SHARE LOOP
-      NULL;
+      seen := seen || k.id::uuid;
     END LOOP;
+    IF NEW."answer_id" IS NOT NULL AND NEW."answer_id" IS DISTINCT FROM OLD."answer_id" AND NEW."answer_id" <> ALL (seen) THEN
+      RAISE EXCEPTION USING ERRCODE = '23503', MESSAGE = 'insert or update on table "inspections_answer_photos" violates foreign key constraint "inspections_answer_photos_answer_id_fkey"';
+    END IF;
   END IF;
   IF edited THEN
     FOR k IN SELECT r."id" AS id, r."status"::text AS s1 FROM "public"."inspections_inspection" r WHERE r."workspace_id" = OLD."workspace_id" AND r."id" = ANY (ARRAY[(SELECT p."inspection_id" FROM "public"."inspections_answer" p WHERE p."workspace_id" = OLD."workspace_id" AND p."id" = OLD."answer_id"), (SELECT p."inspection_id" FROM "public"."inspections_answer" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."answer_id")]) ORDER BY r."id" FOR SHARE LOOP

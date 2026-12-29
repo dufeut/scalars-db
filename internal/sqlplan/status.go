@@ -176,6 +176,7 @@ type lookup struct {
 	guards []string
 	fields []string // the columns that it reads, by key
 	checks []lookupCheck
+	links  []string // those that a change may have given another row, which must be there
 }
 
 type lookupCheck struct {
@@ -201,8 +202,15 @@ func (w *statusWriter) ref(link, row string) string {
 
 // linked checks the conditions on linked rows, and locks these: always in the
 // order of table and id, or two requests with two links could wait for each
-// other. A link that is empty has nothing to check, nor one that leads to
-// nothing or to another workspace: the foreign key refuses that.
+// other. A link that is empty has nothing to check.
+//
+// A link that leads to nothing, or to another workspace, is for the foreign key.
+// After INSERT its trigger, "RI_...", has run by then: it sorts before ours, and
+// both wait for the end of the statement. But a change is looked at before the
+// row is written, and the foreign key still at the end, so a row that the same
+// statement adds later would satisfy it unseen. So there a new link that finds no
+// row is refused as the foreign key would, whatever the reason. That also refuses
+// a request that lists a child before its new parent; the other way round works.
 func (w *statusWriter) linked(depth int, row string, uses ...ruleUse) {
 	var all []*lookup
 	find := func(depth int, of *physical.Table) *lookup {
@@ -228,6 +236,7 @@ func (w *statusWriter) linked(depth int, row string, uses ...ruleUse) {
 			if c.Link == "" || c.Others || of == nil {
 				continue
 			}
+			changed := row == "OLD" && slices.Contains(u.rows, "NEW")
 			guard, far, refs := u.guard(c.Link), 0, []string(nil)
 			for _, r := range u.rows {
 				refs = append(refs, w.ref(c.Link, r))
@@ -240,8 +249,14 @@ func (w *statusWriter) linked(depth int, row string, uses ...ruleUse) {
 					addNew(&record.refs, w.ref("owner", r))
 				}
 				addNew(&record.guards, guard)
+				if changed {
+					addNew(&record.links, "owner")
+				}
 			}
 			l := find(far, of)
+			if changed && far == 0 {
+				addNew(&l.links, c.Link)
+			}
 			addNew(&l.refs, refs...)
 			addNew(&l.guards, guard)
 			addNew(&l.fields, c.Field)
@@ -274,7 +289,13 @@ func (w *statusWriter) lookup(depth int, row string, l *lookup) {
 	if l.of.Column(physical.WorkspaceKey) != nil { // else its rows are everybody's
 		where = column("r", l.of, physical.WorkspaceKey) + " = " + column(row, w.t, physical.WorkspaceKey) + " AND " + where
 	}
+	if len(l.links) > 0 {
+		w.line(depth, "seen := '{}';")
+	}
 	w.line(depth, "FOR k IN SELECT %s FROM %s r WHERE %s%s FOR SHARE LOOP", strings.Join(read, ", "), fullName(l.of), where, order)
+	if len(l.links) > 0 {
+		w.line(depth+1, "seen := seen || k.id::uuid;")
+	}
 	for _, c := range l.checks {
 		cond := ""
 		if c.guard != "" && len(l.guards) > 1 {
@@ -288,10 +309,18 @@ func (w *statusWriter) lookup(depth int, row string, l *lookup) {
 		w.refuse(depth+2, "wrong_status", l.of, c.c.Field, now, c.key, allowedText(c.c.Values))
 		w.line(depth+1, "END IF;")
 	}
-	if len(l.checks) == 0 {
+	if len(l.checks)+len(l.links) == 0 {
 		w.line(depth+1, "NULL;") // only locked
 	}
 	w.line(depth, "END LOOP;")
+	for _, link := range l.links {
+		is := w.ref(link, "NEW")
+		// An empty link is asked for by name: NULL <> ALL of nothing is true.
+		w.line(depth, "IF %s IS NOT NULL AND %[1]s IS DISTINCT FROM %s AND %[1]s <> ALL (seen) THEN", is, w.ref(link, "OLD"))
+		w.line(depth+1, "RAISE EXCEPTION USING ERRCODE = '23503', MESSAGE = %s;",
+			text(fmt.Sprintf(`insert or update on table "%s" violates foreign key constraint "%s"`, w.t.Name, linkOf(w.t, link).Name)))
+		w.line(depth, "END IF;")
+	}
 	if guarded {
 		w.line(depth-1, "END IF;")
 	}
@@ -316,7 +345,7 @@ func (w *statusWriter) rules() string {
 	w.line(2, "RETURN OLD;")
 	w.line(1, "END IF;")
 
-	declare := []string{"k record"}
+	declare := []string{"k record", "seen uuid[]"}
 	if len(r.Change) > 0 {
 		declare = append(declare, "edited boolean")
 		w.line(1, "edited := %s;", w.edited())

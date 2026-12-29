@@ -1,6 +1,7 @@
 CREATE FUNCTION "scalars_rules"."expenses:expense rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
+  seen uuid[];
   edited boolean;
   moves text[];
 BEGIN
@@ -54,6 +55,7 @@ CREATE TRIGGER scalars_2_since BEFORE INSERT OR UPDATE ON "public"."expenses_exp
 CREATE FUNCTION "scalars_rules"."expenses:expense.tags rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
+  seen uuid[];
   edited boolean;
 BEGIN
   IF TG_OP = 'DELETE' THEN
@@ -68,11 +70,16 @@ BEGIN
     OR NEW."expense_id" IS DISTINCT FROM OLD."expense_id"
     OR NEW."tag_id" IS DISTINCT FROM OLD."tag_id";
   IF edited THEN
+    seen := '{}';
     FOR k IN SELECT r."id" AS id, r."status"::text AS s1 FROM "public"."expenses_expense" r WHERE r."workspace_id" = OLD."workspace_id" AND r."id" = ANY (ARRAY[OLD."expense_id", NEW."expense_id"]) ORDER BY r."id" FOR SHARE LOOP
+      seen := seen || k.id::uuid;
       IF (k.s1 = ANY (ARRAY['draft']::text[])) IS NOT TRUE THEN
         RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = pg_catalog.concat('expenses:expense: "status" is "', k.s1, '", and "change" of expenses:expense allows only ', '"draft"');
       END IF;
     END LOOP;
+    IF NEW."expense_id" IS NOT NULL AND NEW."expense_id" IS DISTINCT FROM OLD."expense_id" AND NEW."expense_id" <> ALL (seen) THEN
+      RAISE EXCEPTION USING ERRCODE = '23503', MESSAGE = 'insert or update on table "expenses_expense_tags" violates foreign key constraint "expenses_expense_tags_expense_id_fkey"';
+    END IF;
   END IF;
   RETURN NEW;
 END $rules$;
@@ -94,16 +101,22 @@ CREATE TRIGGER scalars_3_added AFTER INSERT ON "public"."expenses_expense_tags" 
 CREATE FUNCTION "scalars_rules"."expenses:decision rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
+  seen uuid[];
 BEGIN
   IF TG_OP = 'DELETE' THEN
     RETURN OLD;
   END IF;
   IF NEW."expense_id" IS DISTINCT FROM OLD."expense_id" THEN
+    seen := '{}';
     FOR k IN SELECT r."id" AS id, r."status"::text AS s1 FROM "public"."expenses_expense" r WHERE r."workspace_id" = OLD."workspace_id" AND r."id" = NEW."expense_id" FOR SHARE LOOP
+      seen := seen || k.id::uuid;
       IF (k.s1 = ANY (ARRAY['submitted']::text[])) IS NOT TRUE THEN
         RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = pg_catalog.concat('expenses:expense: "status" is "', k.s1, '", and "add" of expenses:decision allows only ', '"submitted"');
       END IF;
     END LOOP;
+    IF NEW."expense_id" IS NOT NULL AND NEW."expense_id" IS DISTINCT FROM OLD."expense_id" AND NEW."expense_id" <> ALL (seen) THEN
+      RAISE EXCEPTION USING ERRCODE = '23503', MESSAGE = 'insert or update on table "expenses_decision" violates foreign key constraint "expenses_decision_expense_id_fkey"';
+    END IF;
   END IF;
   RETURN NEW;
 END $rules$;

@@ -95,9 +95,9 @@ func dropRules(t *physical.Table) []string {
 
 // rules ends a revision: the rules on a status, the rules and rights of every
 // table that is new or whose access, model or columns changed, the list of
-// models, and what the roles may do, which follows the models' names. Until then a new table is
-// closed and an old one keeps its rules, so no moment is more open than before
-// or after the revision.
+// models, and what the roles may do, which follows the models' names. Until
+// then a new table is closed and an old one keeps its rules, so no moment is
+// more open than before or after the revision.
 func (p *planner) rules() []Statement {
 	if p.last == nil {
 		return nil
