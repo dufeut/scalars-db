@@ -12,6 +12,9 @@ anything that builds storage from a schema.
   - `shop-v2-v4.migrations.json`: upgrades a database at v2
   - `shop-checkpoint-v2-v4.migrations.json`: from an empty database, starting
     at the checkpoint v2
+  - `invoices-v0-v4.migrations.json`: unique fields, alone and together
+  - `products-v0-v4.migrations.json`: limits on fields, made stricter in v3 and
+    looser in v4
 
 ## Out of scope here: database generators
 

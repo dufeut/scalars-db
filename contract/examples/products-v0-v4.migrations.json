@@ -1,0 +1,655 @@
+{
+  "format": "scalars-migrations/1",
+  "project": {
+    "id": "id-1",
+    "name": "Products"
+  },
+  "from": null,
+  "to": {
+    "version": 4,
+    "checksum": "c767ab42fa0b40ed2af418851b08c4cad04bc105eb253fc380be72955ccd8bf3"
+  },
+  "base": {},
+  "revisions": [
+    {
+      "revision": "001",
+      "version": 1,
+      "name": "create_catalog",
+      "message": "Create catalog",
+      "createdAt": "2026-01-01T00:00:11.000Z",
+      "scalarsVersion": "0.13.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "add_domain",
+          "name": "catalog",
+          "contents": {}
+        },
+        {
+          "kind": "add_model",
+          "domain": "catalog",
+          "name": "product",
+          "definition": {},
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "title",
+          "definition": {
+            "type": "string",
+            "min": 1,
+            "max": 80
+          },
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "price",
+          "definition": {
+            "type": "decimal",
+            "precision": 10,
+            "scale": 2,
+            "gt": "0",
+            "lte": "9999.99"
+          },
+          "index": 1
+        },
+        {
+          "kind": "add_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "stock",
+          "definition": {
+            "type": "int32",
+            "gte": 0
+          },
+          "index": 2
+        },
+        {
+          "kind": "add_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "tags",
+          "definition": {
+            "type": "array",
+            "items": "string",
+            "max": 10
+          },
+          "index": 3
+        },
+        {
+          "kind": "add_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "extra",
+          "definition": {
+            "type": "object",
+            "max": 20
+          },
+          "index": 4
+        },
+        {
+          "kind": "add_model",
+          "domain": "catalog",
+          "name": "offer",
+          "definition": {},
+          "index": 1
+        },
+        {
+          "kind": "add_field",
+          "domain": "catalog",
+          "model": "offer",
+          "name": "price",
+          "definition": {
+            "type": "product.price",
+            "lte": "100"
+          },
+          "index": 0
+        }
+      ],
+      "down": [
+        {
+          "kind": "remove_field",
+          "domain": "catalog",
+          "model": "offer",
+          "name": "price",
+          "definition": {
+            "type": "product.price",
+            "lte": "100"
+          },
+          "index": 0
+        },
+        {
+          "kind": "remove_model",
+          "domain": "catalog",
+          "name": "offer",
+          "definition": {},
+          "index": 1
+        },
+        {
+          "kind": "remove_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "extra",
+          "definition": {
+            "type": "object",
+            "max": 20
+          },
+          "index": 4
+        },
+        {
+          "kind": "remove_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "tags",
+          "definition": {
+            "type": "array",
+            "items": "string",
+            "max": 10
+          },
+          "index": 3
+        },
+        {
+          "kind": "remove_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "stock",
+          "definition": {
+            "type": "int32",
+            "gte": 0
+          },
+          "index": 2
+        },
+        {
+          "kind": "remove_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "price",
+          "definition": {
+            "type": "decimal",
+            "precision": 10,
+            "scale": 2,
+            "gt": "0",
+            "lte": "9999.99"
+          },
+          "index": 1
+        },
+        {
+          "kind": "remove_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "title",
+          "definition": {
+            "type": "string",
+            "min": 1,
+            "max": 80
+          },
+          "index": 0
+        },
+        {
+          "kind": "remove_model",
+          "domain": "catalog",
+          "name": "product",
+          "definition": {},
+          "index": 0
+        },
+        {
+          "kind": "remove_domain",
+          "name": "catalog",
+          "contents": {}
+        }
+      ],
+      "risk": {
+        "up": [
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          []
+        ],
+        "down": [
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          []
+        ]
+      },
+      "snapshot": {
+        "catalog": {
+          "product": {
+            "title": {
+              "type": "string",
+              "min": 1,
+              "max": 80
+            },
+            "price": {
+              "type": "decimal",
+              "precision": 10,
+              "scale": 2,
+              "gt": "0",
+              "lte": "9999.99"
+            },
+            "stock": {
+              "type": "int32",
+              "gte": 0
+            },
+            "tags": {
+              "type": "array",
+              "items": "string",
+              "max": 10
+            },
+            "extra": {
+              "type": "object",
+              "max": 20
+            }
+          },
+          "offer": {
+            "price": {
+              "type": "product.price",
+              "lte": "100"
+            }
+          }
+        }
+      },
+      "checksum": "521a58c067f9bce43373ef887a5c442c5a7c8535bc2e740d117a2f96867ced51"
+    },
+    {
+      "revision": "002",
+      "version": 2,
+      "name": "rename_title_add_weight",
+      "message": "Rename title, add weight",
+      "createdAt": "2026-01-01T00:00:14.000Z",
+      "scalarsVersion": "0.13.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "rename_field",
+          "domain": "catalog",
+          "model": "product",
+          "from": "title",
+          "to": "name",
+          "rewrites": []
+        },
+        {
+          "kind": "add_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "weight",
+          "definition": {
+            "type": "float64",
+            "gt": 0,
+            "lt": 1000
+          },
+          "index": 5,
+          "backfill": 1
+        }
+      ],
+      "down": [
+        {
+          "kind": "remove_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "weight",
+          "definition": {
+            "type": "float64",
+            "gt": 0,
+            "lt": 1000
+          },
+          "index": 5
+        },
+        {
+          "kind": "rename_field",
+          "domain": "catalog",
+          "model": "product",
+          "from": "name",
+          "to": "title",
+          "rewrites": [],
+          "reversed": true
+        }
+      ],
+      "risk": {
+        "up": [
+          [],
+          []
+        ],
+        "down": [
+          [
+            "destructive"
+          ],
+          []
+        ]
+      },
+      "snapshot": {
+        "catalog": {
+          "product": {
+            "name": {
+              "type": "string",
+              "min": 1,
+              "max": 80
+            },
+            "price": {
+              "type": "decimal",
+              "precision": 10,
+              "scale": 2,
+              "gt": "0",
+              "lte": "9999.99"
+            },
+            "stock": {
+              "type": "int32",
+              "gte": 0
+            },
+            "tags": {
+              "type": "array",
+              "items": "string",
+              "max": 10
+            },
+            "extra": {
+              "type": "object",
+              "max": 20
+            },
+            "weight": {
+              "type": "float64",
+              "gt": 0,
+              "lt": 1000
+            }
+          },
+          "offer": {
+            "price": {
+              "type": "product.price",
+              "lte": "100"
+            }
+          }
+        }
+      },
+      "checksum": "8babd47679e01036f63d36a248a4c032635818a1cc69ac8af3d3e537be3fbc85"
+    },
+    {
+      "revision": "003",
+      "version": 3,
+      "name": "stricter",
+      "message": "Stricter",
+      "createdAt": "2026-01-01T00:00:17.000Z",
+      "scalarsVersion": "0.13.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "change_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "name",
+          "from": {
+            "type": "string",
+            "min": 1,
+            "max": 80
+          },
+          "to": {
+            "type": "string",
+            "min": 1,
+            "max": 40
+          }
+        },
+        {
+          "kind": "change_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "stock",
+          "from": {
+            "type": "int32",
+            "gte": 0
+          },
+          "to": {
+            "type": "int32",
+            "gte": 1
+          }
+        }
+      ],
+      "down": [
+        {
+          "kind": "change_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "stock",
+          "from": {
+            "type": "int32",
+            "gte": 1
+          },
+          "to": {
+            "type": "int32",
+            "gte": 0
+          }
+        },
+        {
+          "kind": "change_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "name",
+          "from": {
+            "type": "string",
+            "min": 1,
+            "max": 40
+          },
+          "to": {
+            "type": "string",
+            "min": 1,
+            "max": 80
+          }
+        }
+      ],
+      "risk": {
+        "up": [
+          [
+            "review"
+          ],
+          [
+            "review"
+          ]
+        ],
+        "down": [
+          [
+            "review"
+          ],
+          [
+            "review"
+          ]
+        ]
+      },
+      "snapshot": {
+        "catalog": {
+          "product": {
+            "name": {
+              "type": "string",
+              "min": 1,
+              "max": 40
+            },
+            "price": {
+              "type": "decimal",
+              "precision": 10,
+              "scale": 2,
+              "gt": "0",
+              "lte": "9999.99"
+            },
+            "stock": {
+              "type": "int32",
+              "gte": 1
+            },
+            "tags": {
+              "type": "array",
+              "items": "string",
+              "max": 10
+            },
+            "extra": {
+              "type": "object",
+              "max": 20
+            },
+            "weight": {
+              "type": "float64",
+              "gt": 0,
+              "lt": 1000
+            }
+          },
+          "offer": {
+            "price": {
+              "type": "product.price",
+              "lte": "100"
+            }
+          }
+        }
+      },
+      "checksum": "35ba1b914217f17f16fddb23deb23759d76fb4226ff580be080e484cd3a91a6f"
+    },
+    {
+      "revision": "004",
+      "version": 4,
+      "name": "looser",
+      "message": "Looser",
+      "createdAt": "2026-01-01T00:00:20.000Z",
+      "scalarsVersion": "0.13.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "change_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "name",
+          "from": {
+            "type": "string",
+            "min": 1,
+            "max": 40
+          },
+          "to": {
+            "type": "string",
+            "min": 1,
+            "max": 200
+          }
+        },
+        {
+          "kind": "change_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "stock",
+          "from": {
+            "type": "int32",
+            "gte": 1
+          },
+          "to": "int32"
+        }
+      ],
+      "down": [
+        {
+          "kind": "change_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "stock",
+          "from": "int32",
+          "to": {
+            "type": "int32",
+            "gte": 1
+          }
+        },
+        {
+          "kind": "change_field",
+          "domain": "catalog",
+          "model": "product",
+          "name": "name",
+          "from": {
+            "type": "string",
+            "min": 1,
+            "max": 200
+          },
+          "to": {
+            "type": "string",
+            "min": 1,
+            "max": 40
+          }
+        }
+      ],
+      "risk": {
+        "up": [
+          [
+            "review"
+          ],
+          [
+            "review"
+          ]
+        ],
+        "down": [
+          [
+            "review"
+          ],
+          [
+            "review"
+          ]
+        ]
+      },
+      "snapshot": {
+        "catalog": {
+          "product": {
+            "name": {
+              "type": "string",
+              "min": 1,
+              "max": 200
+            },
+            "price": {
+              "type": "decimal",
+              "precision": 10,
+              "scale": 2,
+              "gt": "0",
+              "lte": "9999.99"
+            },
+            "stock": "int32",
+            "tags": {
+              "type": "array",
+              "items": "string",
+              "max": 10
+            },
+            "extra": {
+              "type": "object",
+              "max": 20
+            },
+            "weight": {
+              "type": "float64",
+              "gt": 0,
+              "lt": 1000
+            }
+          },
+          "offer": {
+            "price": {
+              "type": "product.price",
+              "lte": "100"
+            }
+          }
+        }
+      },
+      "checksum": "c767ab42fa0b40ed2af418851b08c4cad04bc105eb253fc380be72955ccd8bf3"
+    }
+  ]
+}

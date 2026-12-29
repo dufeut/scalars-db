@@ -73,8 +73,8 @@ func TestExamplesMatchSchema(t *testing.T) {
 			t.Errorf("%s: %v", e.Name(), err)
 		}
 	}
-	if n != 4 {
-		t.Errorf("expected 4 examples, found %d", n)
+	if n != 5 {
+		t.Errorf("expected 5 examples, found %d", n)
 	}
 }
 

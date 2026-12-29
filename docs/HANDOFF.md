@@ -45,8 +45,8 @@ hand, remove the link first.
   give `sql_failed`, not `enum_value_removed`. Nothing is lost in any of them.
 - Known, deferred: changing how a list that exists is stored, from `jsonb` to `array`, fails in Postgres
   (`0A000`, a subquery in `USING`). It always did.
-- Next: Studio and `scalars-backend` move to scalars 0.13.0 together. Until then Studio writes `length`, which this
-  refuses; the backend has an older commit of this repo. Copy Studio's examples to `contract/examples` then.
+- Studio and `scalars-backend` moved to scalars 0.13.0 the same day (plan in `scalars-gui`,
+  `docs/superpowers/plans/2026-12-29-limits.md`). The examples are Studio's own again; `products-v0-v4` is for limits.
 
 **Unique fields (2026-12-28):** `"$db": {"unique": [...]}` on a model
 (`internal/models/unique.go`; README, "Unique fields").
@@ -100,7 +100,7 @@ may not fit, and later would refuse the rows an app adds while a backfill runs. 
   add both by itself, so that nobody has to know.
 - Known: a setting of a field that scalars doesn't have, such as `min`, is ignored without a word.
 
-Next: `min` and `max` in scalars; rules that depend on a status or on a linked row, with a design
+Next: rules that depend on a status or on a linked row, with a design
 of their own; Studio's side of access; then `api-gateway`. Each has its own plan.
 
 ## Running the tests
