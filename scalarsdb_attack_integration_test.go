@@ -14,6 +14,7 @@ import (
 	at "github.com/dufeut/scalars-db/internal/accesstest"
 	"github.com/dufeut/scalars-db/internal/bundletest"
 	"github.com/dufeut/scalars-db/internal/catalog"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -65,10 +66,6 @@ func found(fs []scalarsdb.Finding, table, action, what string) bool {
 	})
 }
 
-// modelsOfDesk is what version 1 has, for tests on a database without rules.
-const modelsOfDesk = `DELETE FROM scalars_api.models; INSERT INTO scalars_api.models VALUES ('crm:customer','workspace'),('crm:contact','workspace'),
-	('desk:ticket','workspace'),('desk:tag','workspace'),('ref:country','shared'),('ops:secret','private')`
-
 // eachTable runs sql for every table of the models, in place of %s.
 func eachTable(t *testing.T, pool *pgxpool.Pool, sql string) {
 	t.Helper()
@@ -82,7 +79,6 @@ func TestAttackFindsAnOpenDatabase(t *testing.T) {
 	onBoth(t, func(t *testing.T, env string) {
 		pool, _ := at.New(t, env)
 		mustRun(t, pool, deskJob(intp(1)))
-		exec(t, pool, modelsOfDesk)
 		eachTable(t, pool, `ALTER TABLE %1$s DISABLE ROW LEVEL SECURITY; GRANT ALL ON %1$s TO `+at.User)
 		before := contents(t, pool)
 		res := attackDesk(t, pool, 1)
@@ -121,7 +117,6 @@ func TestAttackFindsAClosedDatabase(t *testing.T) {
 	onBoth(t, func(t *testing.T, env string) {
 		pool, _ := at.New(t, env)
 		mustRun(t, pool, deskJob(intp(1)))
-		exec(t, pool, modelsOfDesk)
 		eachTable(t, pool, `ALTER TABLE %1$s ENABLE ROW LEVEL SECURITY; REVOKE ALL ON %1$s FROM `+at.User)
 		res := attackDesk(t, pool, 1)
 		for _, name := range append([]string{"ref_country"}, deskWorkspaceTables...) {
@@ -141,7 +136,6 @@ func TestAttackInventory(t *testing.T) {
 	onBoth(t, func(t *testing.T, env string) {
 		pool, admin := at.New(t, env)
 		mustRun(t, pool, deskJob(intp(1)))
-		exec(t, pool, modelsOfDesk)
 		clean := attackDesk(t, pool, 1)
 		opened := []struct{ name, do, kind, table string }{
 			{"a view", `CREATE VIEW v AS SELECT * FROM crm_customer; GRANT SELECT ON v TO ` + at.User, "relation", "v"},
@@ -184,7 +178,6 @@ func TestAttackRefuses(t *testing.T) {
 		}
 		refuse("an empty database", scalarsdb.APINotPrepared)
 		mustRun(t, pool, deskJob(intp(1)))
-		exec(t, pool, modelsOfDesk)
 		exec(t, pool, `INSERT INTO ref_country (code, name) VALUES ('US', 'x')`)
 		refuse("a table with a row", scalarsdb.AttackNeedsEmpty)
 		exec(t, pool, `DELETE FROM ref_country; INSERT INTO scalars_access.orgs (name) VALUES ('x')`)
@@ -195,7 +188,8 @@ func TestAttackRefuses(t *testing.T) {
 	})
 }
 
-// everyType is a bundle whose one model has a field of every type.
+// everyType is a bundle whose one model has a field of every type, with a
+// schema for each domain and ids that the app makes.
 func everyType(extra string) []byte {
 	fields := []string{}
 	for _, ty := range catalog.Default().Sorted() {
@@ -208,8 +202,8 @@ func everyType(extra string) []byte {
 	domain := `{"m":{` + strings.Join(append(fields, `"short":{"type":"string","length":3}`, `"tiny":{"type":"decimal","precision":3,"scale":2}`,
 		`"many":{"type":"list","items":"int32"}`, `"arr":{"type":"list","items":"int32","$db":{"store":"array"}}`, `"up":{"type":"link","to":"m"}`), ",") + extra + `}}`
 	return bundletest.Make("every",
-		[2]string{`[{"kind":"set_db","target":{"level":"project"},"key":"access","to":"workspace"},{"kind":"add_domain","name":"d","contents":` + domain + `}]`,
-			`[{"kind":"remove_domain","name":"d","contents":` + domain + `},{"kind":"set_db","target":{"level":"project"},"key":"access","from":"workspace"}]`})
+		[2]string{`[{"kind":"set_db","target":{"level":"project"},"key":"access","to":"workspace"},{"kind":"set_db","target":{"level":"project"},"key":"tables","to":"schema"},{"kind":"add_domain","name":"d","contents":` + domain + `}]`,
+			`[{"kind":"remove_domain","name":"d","contents":` + domain + `},{"kind":"set_db","target":{"level":"project"},"key":"tables","from":"schema"},{"kind":"set_db","target":{"level":"project"},"key":"access","from":"workspace"}]`})
 }
 
 func attackEvery(t *testing.T, env string, raw []byte, samples string) (*scalarsdb.Result, error) {
@@ -217,8 +211,7 @@ func attackEvery(t *testing.T, env string, raw []byte, samples string) (*scalars
 	job := apply(raw, nil)
 	job.UserRole, job.Issuer, job.Audience = at.User, at.Iss, at.Aud
 	mustRun(t, pool, job)
-	exec(t, pool, `INSERT INTO scalars_api.models VALUES ('d:m','workspace') ON CONFLICT DO NOTHING`)
-	a := scalarsdb.Job{Action: scalarsdb.Attack, Bundle: raw, Roles: rolesOf(`{"r":{"d:m":"read"}}`)}
+	a := scalarsdb.Job{Action: scalarsdb.Attack, Bundle: raw, Roles: rolesOf(`{"r":{"d:m":"read"},"w":{"d:*":"full"}}`)}
 	if samples != "" {
 		a.Samples = []byte(samples)
 	}
@@ -227,8 +220,10 @@ func attackEvery(t *testing.T, env string, raw []byte, samples string) (*scalars
 
 func TestAttackHasASampleOfEveryType(t *testing.T) {
 	onBoth(t, func(t *testing.T, env string) {
-		if _, err := attackEvery(t, env, everyType(""), ""); err != nil {
+		if res, err := attackEvery(t, env, everyType(""), ""); err != nil {
 			t.Error(err)
+		} else if len(res.Findings) > 0 {
+			t.Error(show(res.Findings))
 		}
 	})
 }
@@ -240,20 +235,88 @@ func TestAttackJSON(t *testing.T) {
 	}
 }
 
+// The rules hold at every version, also when it is reached from above.
 func TestAttackDesk(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		for _, way := range [][]int{{1}, {1, 2}, {2, 3}, {4}, {3, 2}, {3, 1}, {2, 0, 1}} {
+			t.Run(fmt.Sprint(way), func(t *testing.T) {
+				t.Parallel()
+				pool, _ := at.New(t, env)
+				at := 0
+				for _, v := range way {
+					job := deskJob(intp(v))
+					if v < at {
+						job.Action, job.ConfirmDestroy = scalarsdb.Rollback, true
+					}
+					job.ConfirmDestroy = true
+					mustRun(t, pool, job)
+					at = v
+				}
+				if res := attackDesk(t, pool, at); len(res.Findings) > 0 {
+					t.Error(show(res.Findings))
+				}
+			})
+		}
+	})
+}
+
+// What a role may do follows the names of the models, and a model that takes
+// an old name starts without rights.
+func TestRightsFollowRenames(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		pool, _ := at.New(t, env)
+		want := func(version int, rights string) {
+			t.Helper()
+			job := deskJob(intp(version))
+			job.ConfirmDestroy = true
+			if current := count(t, pool, `SELECT count(*) FROM information_schema.tables WHERE table_name IN ('desk_case', 'help_case')`); version == 1 && current > 0 {
+				job.Action = scalarsdb.Rollback
+			}
+			mustRun(t, pool, job)
+			if version == 1 && rights == "" {
+				if _, err := scalarsdb.ApplyRoles(context.Background(), rolesOf(`{"r":{"desk:ticket":"read","desk:tag":"read","desk:*":"full","*":"none"}}`), false, pool); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var got string
+			if err := pool.QueryRow(context.Background(), `SELECT string_agg(model, ' ' ORDER BY model COLLATE "C") FROM scalars_api.rights`).Scan(&got); err != nil || got != rights {
+				t.Errorf("version %d: %q, %v; want %q", version, got, err, rights)
+			}
+		}
+		want(1, "")
+		want(2, "* desk:* desk:case desk:tag")
+		want(3, "* help:* help:case")
+		want(1, "* desk:* desk:ticket") // the lines of a removed model don't come back
+	})
+}
+
+// Beside row rules Postgres uses an index only for conditions it knows to be
+// harmless, which one on an enum type is not.
+func TestAFilterUsesItsIndex(t *testing.T) {
 	onBoth(t, func(t *testing.T, env string) {
 		pool, _ := at.New(t, env)
 		mustRun(t, pool, deskJob(intp(1)))
-		exec(t, pool, modelsOfDesk)
-		res := attackDesk(t, pool, 1)
-		for _, f := range res.Findings {
-			if strings.Contains(f.Table, "scalars_a") {
-				t.Errorf("%+v", f)
-			}
+		if _, err := scalarsdb.ApplyRoles(context.Background(), deskRoles(1), false, pool); err != nil {
+			t.Fatal(err)
 		}
-		t.Skip("task 6")
-		if len(res.Findings) > 0 {
-			t.Error(show(res.Findings))
+		var ws string
+		if err := at.By("ann", "").Do(context.Background(), pool, func(tx pgx.Tx) error {
+			return tx.QueryRow(context.Background(), `SELECT workspace_id FROM scalars_access.create_org('A')`).Scan(&ws)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		exec(t, pool, `INSERT INTO desk_ticket (workspace_id, title, year, number, status) SELECT $1, 'x', 2026, n, CASE WHEN n % 1000 = 0 THEN 'open' ELSE 'closed' END FROM generate_series(1, 100000) n`, ws)
+		exec(t, pool, `CREATE INDEX ON desk_ticket (workspace_id, status)`)
+		exec(t, pool, `ANALYZE desk_ticket`)
+		var plan string
+		if err := at.By("ann", ws).Do(context.Background(), pool, func(tx pgx.Tx) error {
+			return tx.QueryRow(context.Background(), `EXPLAIN (FORMAT JSON) SELECT id FROM desk_ticket WHERE status = 'open'`).Scan(&plan)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(plan, "desk_ticket_workspace_id_status_idx") || !strings.Contains(plan, `status = 'open'`) || strings.Contains(plan, "Seq Scan") {
+			t.Error(plan)
 		}
 	})
 }

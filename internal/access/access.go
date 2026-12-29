@@ -163,6 +163,7 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 -- The owner may act as the signed-in role, for the command attack.
 GRANT %[1]s TO %[2]s WITH INHERIT FALSE;
 GRANT USAGE, CREATE ON SCHEMA public TO %[2]s;
+GRANT USAGE ON SCHEMA public TO %[1]s;
 ALTER DEFAULT PRIVILEGES FOR ROLE %[2]s REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 
 -- The login of the API engine. Whoever has its password can claim to be

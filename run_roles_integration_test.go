@@ -39,8 +39,6 @@ func TestApplyRoles(t *testing.T) {
 			t.Errorf("without access rules: %v", err)
 		}
 		mustRun(t, pool, deskJob(intp(1)))
-		exec(t, pool, `DELETE FROM scalars_api.models; INSERT INTO scalars_api.models VALUES ('crm:customer','workspace'),('crm:contact','workspace'),
-			('desk:ticket','workspace'),('desk:tag','workspace'),('ref:country','shared'),('ops:secret','private')`)
 		do := func(roles string, check bool) *scalarsdb.RolesResult {
 			t.Helper()
 			res, err := scalarsdb.ApplyRoles(ctx, rolesOf(roles), check, pool)

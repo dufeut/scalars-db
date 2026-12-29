@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/dufeut/scalars-db/internal/access"
 	"github.com/dufeut/scalars-db/internal/errs"
 	"github.com/dufeut/scalars-db/internal/history"
 	"github.com/dufeut/scalars-db/internal/sqlplan"
@@ -133,6 +134,9 @@ func (r *runner) apply(ctx context.Context) (*Result, error) {
 		res.Revisions = append(res.Revisions, rr)
 		res.Current = u.version
 	}
+	if len(units) > 0 {
+		r.tellAPI(ctx)
+	}
 	return res, nil
 }
 
@@ -219,6 +223,13 @@ func (r *runner) plan(ctx context.Context) (*Result, error) {
 	units, err := r.pending(st)
 	if err != nil {
 		return nil, err
+	}
+	if r.pool != nil {
+		if err := r.loadAccess(ctx, r.target()); err != nil {
+			return nil, err
+		}
+	} else if r.job.UserRole != "" {
+		r.access = &access.Settings{UserRole: r.job.UserRole}
 	}
 	if err := r.planUnits(ctx, units, false); err != nil {
 		return nil, err

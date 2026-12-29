@@ -96,14 +96,10 @@ func TestParseRoles(t *testing.T) {
 }
 
 func TestExampleRoles(t *testing.T) {
-	raw, err := contract.Examples.ReadFile("examples/desk.roles.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ParseRoles(raw); err != nil {
+	if _, err := ParseRoles(contract.RolesExample); err != nil {
 		t.Error(err)
 	}
-	if !fits(t, rolesSchema(t), raw) {
+	if !fits(t, rolesSchema(t), contract.RolesExample) {
 		t.Error("the schema refuses the example")
 	}
 }

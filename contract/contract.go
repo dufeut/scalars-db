@@ -21,8 +21,12 @@ var DBSettings []byte
 //go:embed scalars-roles-1.schema.json
 var RolesSchema []byte
 
-// Examples holds the sample bundles at examples/<name>.migrations.json, and a
-// roles file.
+// RolesExample is a scalars-roles/1 file.
 //
-//go:embed examples/*.migrations.json examples/desk.roles.json
+//go:embed scalars-roles-1.example.json
+var RolesExample []byte
+
+// Examples holds the sample bundles at examples/<name>.migrations.json.
+//
+//go:embed examples/*.migrations.json
 var Examples embed.FS

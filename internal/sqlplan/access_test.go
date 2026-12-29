@@ -18,7 +18,7 @@ func planOf(t *testing.T, raw []byte, version int, down bool) *sqlplan.RevisionP
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := sqlplan.PlanRevision(t.Context(), b, version, down, catalog.Default())
+	p, err := sqlplan.PlanRevision(t.Context(), b, version, down, catalog.Default(), "app_user")
 	if err != nil {
 		t.Fatalf("version %d (down %v): %v", version, down, err)
 	}
@@ -36,7 +36,7 @@ func TestGoldenDesk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sqlplan.PlanRevision(t.Context(), b, 4, true, catalog.Default()); err == nil || !strings.Contains(err.Error(), string(errs.EnumValueRemoved)) {
+	if _, err := sqlplan.PlanRevision(t.Context(), b, 4, true, catalog.Default(), "app_user"); err == nil || !strings.Contains(err.Error(), string(errs.EnumValueRemoved)) {
 		t.Errorf("removing an enum value: %v", err)
 	}
 }

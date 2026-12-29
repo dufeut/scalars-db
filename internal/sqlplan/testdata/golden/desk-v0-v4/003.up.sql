@@ -5,6 +5,7 @@ CREATE TABLE "desk_note" (
   "case_id" scalars.uuid_v7 NOT NULL,
   CONSTRAINT "desk_note_pkey" PRIMARY KEY ("workspace_id", "id")
 );
+ALTER TABLE "desk_note" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "desk_note" ADD CONSTRAINT "desk_note_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "scalars_access"."workspaces" ("id") ON DELETE CASCADE;
 ALTER TABLE "desk_note" ADD CONSTRAINT "desk_note_case_id_fkey" FOREIGN KEY ("workspace_id", "case_id") REFERENCES "desk_case" ("workspace_id", "id") ON DELETE CASCADE;
 CREATE INDEX "desk_note_case_id_idx" ON "desk_note" ("workspace_id", "case_id");
@@ -33,3 +34,27 @@ ALTER TABLE "help_note" RENAME CONSTRAINT "desk_note_case_id_fkey" TO "help_note
 ALTER INDEX "desk_note_case_id_idx" RENAME TO "help_note_case_id_idx";
 DROP TABLE "help_case_tags";
 DROP TABLE "help_tag";
+DROP POLICY IF EXISTS scalars_wall ON "help_case";
+DROP POLICY IF EXISTS scalars_read ON "help_case";
+DROP POLICY IF EXISTS scalars_add ON "help_case";
+DROP POLICY IF EXISTS scalars_change ON "help_case";
+DROP POLICY IF EXISTS scalars_delete ON "help_case";
+REVOKE ALL ON "help_case" FROM PUBLIC, "app_user";
+CREATE POLICY scalars_wall ON "help_case" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
+CREATE POLICY scalars_read ON "help_case" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:case', 'read')));
+CREATE POLICY scalars_add ON "help_case" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('help:case', 'add')));
+CREATE POLICY scalars_change ON "help_case" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:case', 'change')));
+CREATE POLICY scalars_delete ON "help_case" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:case', 'delete')));
+GRANT SELECT, DELETE, INSERT ("id", "title", "year", "number", "status", "customer_id", "assignee", "priority"), UPDATE ("title", "year", "number", "status", "customer_id", "assignee", "priority") ON "help_case" TO "app_user";
+REVOKE ALL ON "help_note" FROM PUBLIC, "app_user";
+CREATE POLICY scalars_wall ON "help_note" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
+CREATE POLICY scalars_read ON "help_note" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:note', 'read')));
+CREATE POLICY scalars_add ON "help_note" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('help:note', 'add')));
+CREATE POLICY scalars_change ON "help_note" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:note', 'change')));
+CREATE POLICY scalars_delete ON "help_note" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:note', 'delete')));
+GRANT SELECT, DELETE, INSERT ("id", "text", "case_id"), UPDATE ("text", "case_id") ON "help_note" TO "app_user";
+DELETE FROM scalars_api.models;
+INSERT INTO scalars_api.models (model, access) VALUES ('ref:country', 'shared'), ('ops:secret', 'private'), ('crm:customer', 'workspace'), ('crm:contact', 'workspace'), ('help:case', 'workspace'), ('help:note', 'workspace');
+DELETE FROM scalars_api.rights WHERE model IN ('desk:tag');
+UPDATE scalars_api.rights r SET model = '>' || m.new FROM (VALUES ('desk:*', 'help:*'), ('desk:case', 'help:case')) m(old, new) WHERE r.model = m.old;
+UPDATE scalars_api.rights SET model = pg_catalog.substr(model, 2) WHERE pg_catalog.starts_with(model, '>');

@@ -98,6 +98,9 @@ func (rp *RevisionPlan) Fingerprint(done int) string {
 
 type planner struct {
 	cat         *catalog.Catalog
+	role        string            // the signed-in role, for access rules
+	first       *physical.Schema  // before the revision, nil until the first diff
+	domains     map[string]string // a domain there was before: its name then
 	uuidv7      bool
 	destructive bool
 	origins     origins // nil until the first diff
@@ -129,7 +132,11 @@ func (p *planner) base(base *jsonx.Object) ([]Segment, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.diff(&physical.Schema{}, after, identity())
+	segs, err := p.diff(&physical.Schema{}, after, identity())
+	if err != nil {
+		return nil, err
+	}
+	return appendSegments(segs, Segment{Statements: p.rules()}), nil
 }
 
 // steps plans the steps one by one, but a run of plain adds as one step: that
@@ -138,6 +145,10 @@ func (p *planner) base(base *jsonx.Object) ([]Segment, error) {
 // would for single steps, and a revision left partial can still resume.
 func (p *planner) steps(ctx context.Context, start *jsonx.Object, steps []models.Step) ([]Segment, error) {
 	state := start
+	p.domains = map[string]string{}
+	for _, d := range start.Keys() {
+		p.domains[d] = d
+	}
 	var out []Segment
 	for i := 0; i < len(steps); {
 		if err := ctx.Err(); err != nil {
@@ -163,7 +174,7 @@ func (p *planner) steps(ctx context.Context, start *jsonx.Object, steps []models
 		state = next
 		i += n
 	}
-	return out, nil
+	return appendSegments(out, Segment{Statements: p.rules()}), nil
 }
 
 // plainAdd reports a step that only adds, with no rows to fill.
@@ -208,6 +219,16 @@ func (p *planner) step(before, after *jsonx.Object, s models.Step) ([]Segment, e
 		return nil, err
 	}
 	p.built, p.builtOf = as, after
+	switch s.Kind {
+	case "rename_domain":
+		from, to := s.From.(string), s.To.(string)
+		if was, ok := p.domains[from]; ok {
+			p.domains[to] = was
+			delete(p.domains, from)
+		}
+	case "remove_domain":
+		delete(p.domains, s.Name)
+	}
 	h, err := hintFor(s, before, after, p.cat)
 	if err != nil {
 		return nil, err
@@ -244,9 +265,10 @@ func appendSegments(out []Segment, segs ...Segment) []Segment {
 // PlanRevision is the SQL of revision version of b, up or down. Up starts
 // from the previous revision's snapshot (Base for the first); down starts
 // from the revision's own snapshot. The baseline version of a checkpoint
-// bundle plans Base from empty. It stops with ctx's error when ctx ends.
-func PlanRevision(ctx context.Context, b *bundle.Bundle, version int, down bool, cat *catalog.Catalog) (*RevisionPlan, error) {
-	p := &planner{cat: cat}
+// bundle plans Base from empty. role is the signed-in role that access rules
+// are for. It stops with ctx's error when ctx ends.
+func PlanRevision(ctx context.Context, b *bundle.Bundle, version int, down bool, cat *catalog.Catalog, role string) (*RevisionPlan, error) {
+	p := &planner{cat: cat, role: role}
 	if b.Baseline != nil && version == b.Baseline.Version {
 		if down {
 			return nil, errs.New(errs.RollbackBeyondBundle, "version %d is the bundle's baseline; it cannot be rolled back", version)

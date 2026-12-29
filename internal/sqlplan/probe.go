@@ -35,15 +35,16 @@ type Probe struct {
 type origins map[string]*origin
 
 type origin struct {
-	name string            // quoted and qualified
-	cols map[string]string // column key → quoted name
-	vals map[string]value  // column key → what it holds by now, in terms of cols
+	table *physical.Table   // as it was
+	name  string            // quoted and qualified
+	cols  map[string]string // column key → quoted name
+	vals  map[string]value  // column key → what it holds by now, in terms of cols
 }
 
 func originsOf(s *physical.Schema) origins {
 	out := origins{}
 	for _, t := range s.Tables {
-		o := &origin{name: tq(t), cols: map[string]string{}, vals: map[string]value{}}
+		o := &origin{table: t, name: tq(t), cols: map[string]string{}, vals: map[string]value{}}
 		for _, c := range t.Columns {
 			o.cols[c.Key] = physical.Quote(c.Name)
 			o.vals[c.Key] = value{sql: physical.Quote(c.Name)}
@@ -63,7 +64,7 @@ func (os origins) follow(h *hint, after *physical.Schema) origins {
 		if t == nil {
 			continue
 		}
-		n := &origin{name: o.name, cols: map[string]string{}, vals: map[string]value{}}
+		n := &origin{table: o.table, name: o.name, cols: map[string]string{}, vals: map[string]value{}}
 		for ck, name := range o.cols {
 			if nc := h.column(nk, ck); t.Column(nc) != nil {
 				n.cols[nc] = name

@@ -403,10 +403,18 @@ func (a *attack) table(t *physical.Table) error {
 			fields = append(fields, c.Key)
 		}
 	}
-	row := func(ws string, skip string) (cols, vals []string) { // a row of ws, but one column
+	self := false                                            // a new row can't link to the old one of its own table, only to itself
+	row := func(ws, skip, id string) (cols, vals []string) { // a row of ws, but one column
 		for _, k := range fields {
+			v := a.value(t, k, ws)
+			if ref := a.target(t, k); ref == t {
+				self = true
+				if id != "" {
+					v = lit(id)
+				}
+			}
 			if k != skip {
-				cols, vals = append(cols, column(t, k)), append(vals, a.value(t, k, ws))
+				cols, vals = append(cols, column(t, k)), append(vals, v)
 			}
 		}
 		return cols, vals
@@ -456,11 +464,12 @@ func (a *attack) table(t *physical.Table) error {
 
 			// Adding, where the workspace has none: what is unique can't hide the answer.
 			empty := a.without(t, ws)
-			cols, vals := row(ws, "")
+			cols, vals := row(ws, "", "")
 			if !join {
 				id := physical.Quote(t.Column("id").Name)
-				if t.Column("id").Default == "" {
-					tries = append(tries, try{action: "add", what: "adding", before: empty, sql: insert(append([]string{id}, cols...), append([]string{lit(newID(9000))}, vals...)), want: first(add)})
+				if t.Column("id").Default == "" || self {
+					_, v := row(ws, "", newID(9000))
+					tries = append(tries, try{action: "add", what: "adding", before: empty, sql: insert(append([]string{id}, cols...), append([]string{lit(newID(9000))}, v...)), want: first(add)})
 				} else {
 					tries = append(tries, try{action: "add", what: "adding", before: empty, sql: insert(cols, vals), want: first(add)})
 				}
@@ -469,8 +478,9 @@ func (a *attack) table(t *physical.Table) error {
 					other = a1
 				}
 				if inWorkspace(t) { // an id that another workspace has must do
+					_, v := row(ws, "", a.ids[t.Key+other])
 					tries = append(tries, try{action: "add", what: "adding with an id that another workspace has, and reading it back", before: empty,
-						sql: insert(append([]string{id}, cols...), append([]string{a.own(t, "id", other)}, vals...)) + " RETURNING " + id, want: first(add, read)})
+						sql: insert(append([]string{id}, cols...), append([]string{a.own(t, "id", other)}, v...)) + " RETURNING " + id, want: first(add, read)})
 				}
 			} else {
 				tries = append(tries, try{action: "add", what: "adding", before: empty, sql: insert(cols, vals), want: first(add)},
@@ -478,7 +488,8 @@ func (a *attack) table(t *physical.Table) error {
 			}
 			for _, w := range []string{a1, a2, b1} {
 				if inWorkspace(t) {
-					c, v := append([]string{column(t, physical.WorkspaceKey)}, cols...), append([]string{lit(a.ws[w])}, vals...)
+					c, v := row(ws, "", newID(9001))
+					c, v = append(c, column(t, physical.WorkspaceKey)), append(v, lit(a.ws[w]))
 					if !join {
 						c, v = append(c, column(t, "id")), append(v, lit(newID(9001)))
 					}
@@ -538,7 +549,7 @@ func (a *attack) table(t *physical.Table) error {
 						}
 						what := "linking " + t.Column(k).Name + " to another workspace"
 						if add {
-							c, v := row(ws, k)
+							c, v := row(ws, k, newID(9002))
 							c, v = append(c, column(t, k)), append(v, foreign)
 							if !join {
 								c, v = append(c, column(t, "id")), append(v, lit(newID(9002)))

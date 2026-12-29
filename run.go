@@ -240,7 +240,7 @@ func coded(code errs.Code, version int, format string, args ...any) *errs.Error 
 // planUnits plans every unit in direction down, before anything runs.
 func (r *runner) planUnits(ctx context.Context, units []*unit, down bool) error {
 	for _, u := range units {
-		p, err := sqlplan.PlanRevision(ctx, r.b, u.version, down, r.cat)
+		p, err := sqlplan.PlanRevision(ctx, r.b, u.version, down, r.cat, r.role())
 		if err != nil {
 			if ctx.Err() != nil {
 				return fmt.Errorf("planning revision %d: %w", u.version, ctx.Err())
@@ -304,6 +304,26 @@ func (r *runner) loadAccess(ctx context.Context, last int) error {
 	}
 	r.accessChanges = have.Version < access.Version || r.access.Issuer != have.Issuer || r.access.Audience != have.Audience
 	return nil
+}
+
+// role is the signed-in role the rules are for. A plan may be made before
+// anybody chose one.
+func (r *runner) role() string {
+	if r.access != nil && r.access.UserRole != "" {
+		return r.access.UserRole
+	}
+	return "app_user"
+}
+
+// tellAPI makes a running PostgREST look at the tables again. It is only a
+// favour: the work is done, and without it somebody restarts PostgREST.
+func (r *runner) tellAPI(ctx context.Context) {
+	if r.access == nil {
+		return
+	}
+	if _, err := r.db.Exec(ctx, `NOTIFY pgrst, 'reload schema'`); err != nil {
+		r.log.Warn("could not tell PostgREST to look again", "err", err)
+	}
 }
 
 // accessReady refuses a database in which access rules would not hold.

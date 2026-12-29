@@ -65,6 +65,7 @@ func (r *runner) rollback(ctx context.Context) (*Result, error) {
 			res.Current = st.Applied[j].Version
 		}
 	}
+	r.tellAPI(ctx)
 	return res, nil
 }
 
@@ -73,6 +74,9 @@ func (r *runner) rollback(ctx context.Context) (*Result, error) {
 func (r *runner) planRollback(ctx context.Context) (*Result, error) {
 	st, err := r.peek(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := r.loadAccess(ctx, current(st)); err != nil {
 		return nil, err
 	}
 	units, err := r.rollbackUnits(ctx, st)

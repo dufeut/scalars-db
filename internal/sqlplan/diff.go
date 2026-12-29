@@ -40,7 +40,7 @@ type fill struct {
 // NOT NULL.
 func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, error) {
 	if p.origins == nil {
-		p.origins, p.holding = originsOf(before), holdingOf(before)
+		p.origins, p.holding, p.first = originsOf(before), holdingOf(before), before
 	}
 	p.holding = p.holding.follow(h) // the keys of after, as in d.b
 	d := &differ{p: p, b: h.remap(before), a: after, h: h, from: p.origins, droppedFK: map[string]bool{}, touched: map[string]bool{}}
@@ -169,7 +169,8 @@ func schemaOf(s string) string {
 
 // accessChanges records the tables whose access changes. They must be empty:
 // nobody knows which workspace old rows would belong to, or who they were
-// meant for. So nothing of them is lost.
+// meant for. So nothing of them is lost. The rules they had go first, as they
+// name a column that may go; the new ones come at the end of the revision.
 func (d *differ) accessChanges() {
 	for _, at := range d.a.Tables {
 		bt := d.b.Table(at.Key)
@@ -179,6 +180,18 @@ func (d *differ) accessChanges() {
 		delete(d.p.holding, at.Key)
 		if o := d.p.origins[at.Key]; o != nil && !slices.Contains(d.p.empty, o.name) {
 			d.p.empty = append(d.p.empty, o.name)
+		}
+		if bt.Access != "" {
+			for _, sql := range dropRules(bt) {
+				d.add("%s", sql)
+			}
+			d.add("REVOKE ALL ON %s FROM PUBLIC, %s", tq(bt), physical.Quote(d.p.role))
+		}
+		switch {
+		case bt.Access == "":
+			d.add("ALTER TABLE %s ENABLE ROW LEVEL SECURITY", tq(bt))
+		case at.Access == "":
+			d.add("ALTER TABLE %s DISABLE ROW LEVEL SECURITY", tq(bt))
 		}
 	}
 }
@@ -271,6 +284,9 @@ func (d *differ) createTables() {
 			continue
 		}
 		d.add("CREATE TABLE %s (\n  %s\n)", tq(at), d.tableBody(at))
+		if at.Access != "" { // closed from the start, open only once it has its rules
+			d.add("ALTER TABLE %s ENABLE ROW LEVEL SECURITY", tq(at))
+		}
 	}
 }
 

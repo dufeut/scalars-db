@@ -16,7 +16,7 @@ func setUnique(change string) string {
 
 func revision(t *testing.T, start, steps string) *sqlplan.RevisionPlan {
 	t.Helper()
-	p, err := sqlplan.PlanRevision(t.Context(), revisionBundle(t, start, steps), 1, false, catalog.Default())
+	p, err := sqlplan.PlanRevision(t.Context(), revisionBundle(t, start, steps), 1, false, catalog.Default(), "app_user")
 	if err != nil {
 		t.Fatal(err)
 	}
