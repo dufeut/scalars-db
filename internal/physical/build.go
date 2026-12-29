@@ -1,6 +1,7 @@
 package physical
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -312,6 +313,9 @@ func (tb *tableBuilder) fields(d, m string, model *jsonx.Object, keyPre, namePre
 		if keyPre == "" {
 			for _, c := range tb.t.Columns[had:] {
 				c.Set = models.SetOf(tb.f, d, m, field, tb.cat)
+				if v, ok := models.DefaultOf(tb.f, d, m, field, tb.cat); ok {
+					c.First = firstSQL(r.Type, v)
+				}
 			}
 		}
 		if err := tb.checkSize(); err != nil {
@@ -319,6 +323,22 @@ func (tb *tableBuilder) fields(d, m string, model *jsonx.Object, keyPre, namePre
 		}
 	}
 	return nil
+}
+
+// firstSQL is a default as SQL: a quoted text, whatever its type, which
+// Postgres reads as the column's.
+func firstSQL(t *catalog.Type, v any) string {
+	switch {
+	case models.IsNow(t, v) && t.Name == "date":
+		return "(pg_catalog.now() AT TIME ZONE 'UTC')::date"
+	case models.IsNow(t, v):
+		return "pg_catalog.now()"
+	}
+	s := "'" + strings.ReplaceAll(fmt.Sprint(v), "'", "''") + "'"
+	if strings.Contains(s, `\`) { // read the same whatever standard_conforming_strings is
+		s = "E" + strings.ReplaceAll(s, `\`, `\\`)
+	}
+	return s
 }
 
 // maxColumns is Postgres's limit on the columns of a table.

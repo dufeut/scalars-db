@@ -49,13 +49,14 @@ type Table struct {
 // Column is one column. Check is one expression (several are ANDed), empty
 // when none; Enum is the key of the enum type the column uses, and Values are
 // the values of an enum stored as text. Set is when the API may give it: once,
-// later or never, "" for at any time.
+// later or never, "" for at any time. Default is the platform's, for a column of
+// its own; First is the author's, as SQL, "" for none.
 type Column struct {
 	Key, Name, Type, Default, Check string
 	NotNull                         bool
 	Enum                            string
 	Values                          []string
-	Set                             string
+	Set, First                      string
 }
 
 // Platform reports whether the column is not one of the author's.

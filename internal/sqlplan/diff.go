@@ -40,7 +40,7 @@ type fill struct {
 // NOT NULL.
 func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, error) {
 	if p.origins == nil {
-		p.origins, p.holding, p.first = originsOf(before), holdingOf(before), before
+		p.origins, p.holding, p.first, p.dropped = originsOf(before), holdingOf(before), before, map[*physical.Column]bool{}
 	}
 	p.holding = p.holding.follow(h) // the keys of after, as in d.b
 	d := &differ{p: p, b: h.remap(before), a: after, h: h, from: p.origins, droppedFK: map[string]bool{}, touched: map[string]bool{}}
@@ -314,6 +314,14 @@ func (d *differ) tableBody(t *physical.Table) string {
 // table must look like.
 func TempTable(t *physical.Table) string {
 	d := &differ{p: &planner{}}
+	own := *t
+	own.Columns = nil
+	for _, c := range t.Columns {
+		c := *c
+		c.Default += c.First // a column has one or the other
+		own.Columns = append(own.Columns, &c)
+	}
+	t = &own
 	name := "pg_temp." + physical.Quote(t.Name)
 	s := fmt.Sprintf("CREATE TEMPORARY TABLE %s (\n  %s\n)", name, d.tableBody(t))
 	for _, x := range t.Indexes {
@@ -357,6 +365,7 @@ func (d *differ) changeColumn(bt, at *physical.Table, bc, ac *physical.Column) {
 		if d.p.holding.column(at.Key, ac.Key) {
 			d.p.destructive = true
 		}
+		d.dropDefault(at, ac)
 		d.add("ALTER TABLE %s ALTER COLUMN %s TYPE %s USING %s", t, c, ac.Type, using(bc, ac))
 		d.convert(at, bc, ac)
 		d.rewrites(d.p.cat.ChangeRewrites(bc.Type, ac.Type), at, ac)

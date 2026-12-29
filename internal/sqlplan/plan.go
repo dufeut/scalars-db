@@ -112,9 +112,10 @@ type planner struct {
 	probes      []Probe
 	duplicates  []Duplicates
 	losses      []Loss
-	empty       []string         // tables that must have no rows
-	last        *physical.Schema // after the last diff
-	built       *physical.Schema // of the models file builtOf: the next step starts from it
+	empty       []string                  // tables that must have no rows
+	dropped     map[*physical.Column]bool // columns from before without their default for now
+	last        *physical.Schema          // after the last diff
+	built       *physical.Schema          // of the models file builtOf: the next step starts from it
 	builtOf     *jsonx.Object
 }
 
@@ -140,7 +141,7 @@ func (p *planner) base(base *jsonx.Object) ([]Segment, error) {
 	if err != nil {
 		return nil, err
 	}
-	return appendSegments(segs, Segment{Statements: p.rules()}), nil
+	return appendSegments(segs, p.end()), nil
 }
 
 // steps plans the steps one by one, but a run of plain adds as one step: that
@@ -178,7 +179,7 @@ func (p *planner) steps(ctx context.Context, start *jsonx.Object, steps []models
 		state = next
 		i += n
 	}
-	return appendSegments(out, Segment{Statements: p.rules()}), nil
+	return appendSegments(out, p.end()), nil
 }
 
 // plainAdd reports a step that only adds, with no rows to fill.
