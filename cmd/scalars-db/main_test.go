@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/dufeut/scalars-db/internal/bundletest"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -255,5 +256,23 @@ func TestFront(t *testing.T) {
 	}
 	if code := call(none, srv.URL, "--workspace", ws); code != 2 || !strings.Contains(errOut.String(), "SCALARS_FRONT_TOKEN") {
 		t.Errorf("no token: exit %d: %s", code, errOut.String())
+	}
+}
+
+func TestCheckWarns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.json")
+	const add = `{"kind":"add_domain","name":"app","contents":{"word":{"limit":"int32"}}}`
+	const set = `{"kind":"set_db","target":{"level":"project"},"key":"access"`
+	raw := bundletest.Make("p", [2]string{`[` + set + `,"to":"workspace"},` + add + `]`, `[{"kind":"remove_domain"` + add[len(`{"kind":"add_domain"`):] + `,` + set + `,"from":"workspace"}]`})
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := exec(t, "check", path)
+	if code != 0 || out != "ok\n" || !strings.HasPrefix(errs, "warning: app:word.limit: ") {
+		t.Errorf("exit %d, %q, %q", code, out, errs)
+	}
+	code, out, _ = exec(t, "check", "--json", path)
+	if code != 0 || !strings.Contains(out, `"warnings": [`) {
+		t.Errorf("exit %d, %s", code, out)
 	}
 }

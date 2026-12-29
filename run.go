@@ -16,6 +16,7 @@ import (
 	"github.com/dufeut/scalars-db/internal/errs"
 	"github.com/dufeut/scalars-db/internal/history"
 	"github.com/dufeut/scalars-db/internal/models"
+	"github.com/dufeut/scalars-db/internal/physical"
 	"github.com/dufeut/scalars-db/internal/sqlplan"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -79,7 +80,20 @@ func Run(ctx context.Context, job Job, pool *pgxpool.Pool) (*Result, error) {
 	case Attack:
 		return r.attack(ctx)
 	}
-	return &Result{Action: Check}, nil
+	return r.check()
+}
+
+// check has nothing more to refuse; it warns about the last version.
+func (r *runner) check() (*Result, error) {
+	last := r.b.StartFile()
+	if n := len(r.b.Revisions); n > 0 {
+		last = r.b.Revisions[n-1].Snapshot
+	}
+	schema, err := physical.Build(last, r.cat)
+	if err != nil {
+		return nil, err
+	}
+	return &Result{Action: Check, Warnings: schema.Warnings()}, nil
 }
 
 type runner struct {

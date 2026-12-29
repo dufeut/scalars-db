@@ -372,6 +372,9 @@ func execute(ctx context.Context, action scalarsdb.Action, path string, useDB bo
 	}
 	res, err := scalarsdb.Run(ctx, job, pool)
 	if res != nil {
+		for _, w := range res.Warnings {
+			fmt.Fprintln(stderr, oneLine("warning: "+w))
+		}
 		if o.json {
 			enc := json.NewEncoder(stdout)
 			enc.SetIndent("", "  ")

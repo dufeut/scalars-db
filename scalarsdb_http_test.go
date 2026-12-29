@@ -295,3 +295,103 @@ func TestHTTPFront(t *testing.T) {
 		}
 	})
 }
+
+// What check warns of is so, and what it says to write instead works.
+func TestHTTPNamesOfItsOwn(t *testing.T) {
+	const set = `{"kind":"set_db","target":{"level":"project"},"key":`
+	server := "SCALARS_DB_TEST_URL_18"
+	start := func(t *testing.T, bundle []byte, schemas string) (*apitest.Bench, []string, []string) {
+		var warnings []string
+		b := apitest.New(t, server, map[string]string{"PGRST_DB_SCHEMAS": schemas}, func(pool *pgxpool.Pool) {
+			job := httpJob(1)
+			job.Bundle = bundle
+			if _, err := scalarsdb.Run(context.Background(), job, pool); err != nil {
+				t.Fatal(err)
+			}
+			res, err := scalarsdb.Run(context.Background(), scalarsdb.Job{Action: scalarsdb.Check, Bundle: bundle}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			warnings = res.Warnings
+		})
+		made := b.Do("POST", b.Front+"/rpc/create_org", b.Token(nil), `{"name":"Acme"}`, "Content-Profile", accessSchema)
+		ws := strings.Split(made.Body, `"workspace_id":"`)
+		if len(ws) != 2 {
+			t.Fatal(made)
+		}
+		return b, warnings, []string{"X-Workspace-Id", ws[1][:36]}
+	}
+
+	t.Run("names", func(t *testing.T) {
+		t.Parallel()
+		ignored := []string{"limit", "offset", "columns", "on_conflict"}
+		refused := []string{"order", "select", "and", "or"}
+		fine := []string{"not", "like", "is", "in", "any", "all", "name"}
+		fields, row := []string{}, []string{}
+		for _, n := range slices.Concat(ignored, refused, fine) {
+			fields, row = append(fields, `"`+n+`":"int32"`), append(row, `"`+n+`":%[1]d`)
+		}
+		contents := `"name":"app","contents":{"word":{` + strings.Join(fields, ",") + `}}}`
+		b, warnings, here := start(t, bundletest.Make("p", [2]string{
+			`[` + set + `"access","to":"workspace"},{"kind":"add_domain",` + contents + `]`,
+			`[{"kind":"remove_domain",` + contents + `,` + set + `"access","from":"workspace"}]`}), "public, scalars_access")
+		if len(warnings) != 8 {
+			t.Errorf("%q", warnings)
+		}
+		words := b.Front + "/app_word"
+		for i := range 3 {
+			wantAnswer(t, "add", b.Do("POST", words, b.Token(nil), fmt.Sprintf(`{"id":"01980000-0000-7000-8000-00000000000%[1]d",`+strings.Join(row, ",")+`}`, i+1), here...), 201, "")
+		}
+		count := func(query string) (int, int) {
+			var rows []any
+			r := b.Get(words+"?"+query, b.Token(nil), here...)
+			_ = json.Unmarshal([]byte(r.Body), &rows)
+			return r.Status, len(rows)
+		}
+		for _, n := range ignored {
+			if s, rows := count(n + "=eq.2"); s == 200 && rows == 1 {
+				t.Errorf("%s filters after all", n)
+			}
+		}
+		for _, n := range refused {
+			if s, _ := count(n + "=eq.2"); s != 400 {
+				t.Errorf("%s: %d", n, s)
+			}
+		}
+		for _, n := range fine {
+			if s, rows := count(n + "=eq.2"); s != 200 || rows != 1 {
+				t.Errorf("%s: %d, %d rows", n, s, rows)
+			}
+		}
+		for _, n := range slices.Concat(ignored, refused, fine) {
+			if s, rows := count("and=(" + n + ".eq.2)"); s != 200 || rows != 1 {
+				t.Errorf("and=(%s.eq.2): %d, %d rows", n, s, rows)
+			}
+		}
+		wantAnswer(t, "delete one", b.Do("DELETE", words+"?and=(limit.eq.2)", b.Token(nil), "", here...), 204, "")
+		if _, rows := count(""); rows != 2 {
+			t.Errorf("%d rows stay, want 2", rows)
+		}
+		r := b.Do("DELETE", words+"?columns=eq.1", b.Token(nil), "", here...)
+		if _, rows := count(""); rows != 0 {
+			t.Errorf("DELETE by columns alone: %v, %d rows stay; the warning says none", r, rows)
+		}
+	})
+
+	t.Run("schemas", func(t *testing.T) {
+		t.Parallel()
+		contents := func(k, d, m string) string {
+			return `{"kind":"` + k + `_domain","name":"` + d + `","contents":` + m + `}`
+		}
+		const a, z = `{"place":{"name":"string"}}`, `{"visit":{"place":{"type":"link","to":"a:place"}}}`
+		b, warnings, here := start(t, bundletest.Make("p", [2]string{
+			`[` + set + `"access","to":"workspace"},` + set + `"tables","to":"schema"},` + contents("add", "a", a) + `,` + contents("add", "z", z) + `]`,
+			`[` + contents("remove", "z", z) + `,` + contents("remove", "a", a) + `,` + set + `"tables","from":"schema"},` + set + `"access","from":"workspace"}]`}), "a, z, scalars_access")
+		if len(warnings) != 1 {
+			t.Errorf("%q", warnings)
+		}
+		in := append(here, "Accept-Profile", "z")
+		wantAnswer(t, "one schema", b.Get(b.Front+"/visit?select=place_id", b.Token(nil), in...), 200, "[]")
+		wantAnswer(t, "a link to another", b.Get(b.Front+"/visit?select=*,place(*)", b.Token(nil), in...), 400, "PGRST200")
+	})
+}
