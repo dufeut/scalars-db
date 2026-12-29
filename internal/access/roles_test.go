@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dufeut/scalars-db/contract"
+	"github.com/dufeut/scalars-db/internal/bundletest"
 	"github.com/dufeut/scalars-db/internal/errs"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -137,5 +138,11 @@ func TestExampleRoles(t *testing.T) {
 	}
 	if !fits(t, rolesSchema(t), contract.RolesExample) {
 		t.Error("the schema refuses the example")
+	}
+	for _, app := range []string{"tickets", "expenses", "inspections"} {
+		_, roles := bundletest.App(app)
+		if _, err := ParseRoles(roles); err != nil || !fits(t, rolesSchema(t), roles) {
+			t.Errorf("%s: %v, or the schema refuses it", app, err)
+		}
 	}
 }

@@ -1,0 +1,18 @@
+{
+  "format": "scalars-roles/1",
+  "roles": {
+    "admin": {
+      "expenses:expense": { "read": "all", "add": "all", "change": "own", "delete": "own" },
+      "expenses:decision": { "read": "all", "add": "all" },
+      "expenses:payment": { "read": "all", "add": "all", "delete": "all" },
+      "$members": "full",
+      "$workspace": "write"
+    },
+    "member": {
+      "expenses:expense": { "read": "all", "add": "all", "change": "own", "delete": "own" },
+      "*": "read",
+      "$members": "read"
+    },
+    "viewer": { "*": "read", "$members": "read" }
+  }
+}

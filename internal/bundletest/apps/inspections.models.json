@@ -1,0 +1,31 @@
+{
+  "$db": { "access": "workspace", "id_default": "uuidv7" },
+  "inspections": {
+    "template": {
+      "name": "string",
+      "description": { "type": "text", "nullable": true },
+      "archived": "boolean"
+    },
+    "template_item": {
+      "template": { "type": "link", "to": "template", "$db": { "set": "once", "on_delete": "cascade" } },
+      "question": "string",
+      "position": "int32"
+    },
+    "inspection": {
+      "template": { "type": "link", "to": "template", "nullable": true, "$db": { "set": "once", "on_delete": "restrict" } },
+      "title": "string",
+      "place": { "type": "string", "nullable": true },
+      "inspected_on": "date",
+      "comment": { "type": "text", "nullable": true },
+      "status": { "type": "enum", "values": ["draft", "finished"], "nullable": true, "$db": { "set": "later" } },
+      "finished_at": { "type": "date_time", "nullable": true, "$db": { "set": "never" } }
+    },
+    "answer": {
+      "inspection": { "type": "link", "to": "inspection", "$db": { "set": "once", "on_delete": "cascade" } },
+      "question": "string",
+      "position": "int32",
+      "result": { "type": "enum", "values": ["ok", "problem", "not_applicable"], "nullable": true },
+      "comment": { "type": "text", "nullable": true }
+    }
+  }
+}

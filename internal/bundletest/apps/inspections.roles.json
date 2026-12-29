@@ -1,0 +1,11 @@
+{
+  "format": "scalars-roles/1",
+  "roles": {
+    "admin": { "*": "full", "$members": "full", "$workspace": "write" },
+    "member": {
+      "*": { "read": "all", "add": "all", "change": "all", "delete": "own" },
+      "$members": "read"
+    },
+    "viewer": { "*": "read", "$members": "read" }
+  }
+}

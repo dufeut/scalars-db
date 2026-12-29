@@ -1,0 +1,20 @@
+{
+  "format": "scalars-roles/1",
+  "roles": {
+    "admin": {
+      "tickets:ticket": "full",
+      "tickets:reply": { "read": "all", "add": "all", "change": "own", "delete": "all" },
+      "$members": "full",
+      "$workspace": "write"
+    },
+    "member": {
+      "tickets:ticket": { "read": "all", "add": "all", "change": "all", "delete": "own" },
+      "tickets:reply": { "read": "all", "add": "all", "change": "own", "delete": "own" },
+      "$members": "read"
+    },
+    "viewer": {
+      "tickets:ticket": { "read": "own", "add": "all" },
+      "$members": "read"
+    }
+  }
+}
