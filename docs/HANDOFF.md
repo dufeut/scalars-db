@@ -114,6 +114,8 @@ plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.
 - `TestStatusPage` runs the samples and the trigger of `docs/access.md` as they stand there. `TestHTTPStatus` is the same through PostgREST.
 - Decided while building: under a locked parent nothing of a row changes by a request, its own status neither; a `then` is bound neither by `moves` nor by
   the linked row's `change`; a `then` that could undo what a `needs` asks for is refused.
+  The owner confirmed the first two, and the locks on linked rows, on 2026-12-29. A period that closes only when all is decided
+  is a `needs`, shown in `docs/access.md` and tried by `TestStatusPagePeriod`.
 - Not said by the settings, seen in the three apps: at least one row below; what compares two fields of a row; editing a
   rejected expense in the request that makes it a draft; a reply that moves its ticket by who wrote it; copying the
   template's questions into a new inspection.

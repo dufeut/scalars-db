@@ -115,6 +115,42 @@ An inspection that finishes only when every question is answered, and is then a 
 }
 ```
 
+A month that can't be closed while something in it is pending, so its total never changes afterwards. Here expenses belong
+to a period, and the decision of the first example stays as it is:
+
+```json
+"period": {
+  "month": "string",
+  "status": {
+    "type": "enum", "values": ["open", "closed"],
+    "$db": {
+      "default": "open", "set": "later",
+      "moves": { "open": ["closed"] },
+      "needs": { "closed": { "expense.status": ["approved", "rejected"] } }
+    }
+  }
+},
+"expense": {
+  "$db": {
+    "add": { "period.status": ["open"] },
+    "change": { "status": ["draft"], "period.status": ["open"] },
+    "delete": { "status": ["draft", "rejected"], "period.status": ["open"] }
+  },
+  "period": { "type": "link", "to": "period", "$db": { "set": "once", "on_delete": "restrict" } },
+  "amount_cents": "int64",
+  "status": {
+    "type": "enum", "values": ["draft", "submitted", "approved", "rejected"],
+    "$db": {
+      "default": "draft", "set": "later",
+      "moves": { "draft": ["submitted"], "submitted": ["draft"], "rejected": ["draft", "submitted"] }
+    }
+  }
+}
+```
+
+A draft holds the period open too: send it or delete it first. Without `needs` a period closes at any time, and what is
+still pending can be approved later, which changes the total of a closed month.
+
 | Setting | On | Says |
 | --- | --- | --- |
 | `add` | model | a row can be added only while the linked row is so |
@@ -150,8 +186,8 @@ How they work:
   value that is there already is no change.
 - **Under a locked parent nothing of a row can be changed by a request on it**, its own status neither. A decision
   (`then`) is another way: it is bound neither by `moves` nor by the linked row's `change`, only by its own `add`. So an expense whose
-  `change` asks for an open period can still be approved when the period is closed. Who wants that
-  stricter writes a trigger.
+  `change` asks for an open period can still be approved when the period is closed. Who doesn't want that
+  gives the period a `needs`, as in the example above: then nothing is pending when it closes.
 - **A request over many rows is refused as a whole if one of them is locked.** Filter by the status, too. Rows that
   the person's roles don't reach are skipped, as always.
 - An add-or-change (upsert) of many rows that moves the link of a row to a parent later in the same list is refused

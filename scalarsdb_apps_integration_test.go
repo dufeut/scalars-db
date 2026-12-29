@@ -312,8 +312,9 @@ INSERT INTO inspections_answer (workspace_id, id, inspection_id, question, posit
 }
 
 // statusPage is what docs/access.md shows for rules on a status, as it stands
-// there: its samples as a bundle, and its two examples of triggers.
-func statusPage(t *testing.T) (raw []byte, triggers []string) {
+// there: its first two samples as a bundle, the one with periods as another, and
+// its two examples of triggers.
+func statusPage(t *testing.T) (raw, periods []byte, triggers []string) {
 	t.Helper()
 	page, err := os.ReadFile("docs/access.md")
 	if err != nil {
@@ -329,17 +330,51 @@ func statusPage(t *testing.T) (raw []byte, triggers []string) {
 		return all
 	}
 	samples, triggers := blocks("json"), blocks("sql")
-	if len(samples) != 2 || len(triggers) != 2 {
+	if len(samples) != 3 || len(triggers) != 2 {
 		t.Fatalf("%d samples and %d examples of triggers in the page", len(samples), len(triggers))
 	}
 	const access = `{"kind":"set_db","target":{"level":"project"},"key":"access","%s":"workspace"},{"kind":"set_db","target":{"level":"project"},"key":"id_default","%[1]s":"uuidv7"}`
 	const domain = `{"kind":"%s_domain","name":"app","contents":{%s}}`
-	models := strings.Join(samples, ",")
-	return bundletest.Make("p", [2]string{"[" + fmt.Sprintf(access, "to") + "," + fmt.Sprintf(domain, "add", models) + "]", "[" + fmt.Sprintf(domain, "remove", models) + "," + fmt.Sprintf(access, "from") + "]"}), triggers
+	bundle := func(models ...string) []byte {
+		all := strings.Join(models, ",")
+		return bundletest.Make("p", [2]string{"[" + fmt.Sprintf(access, "to") + "," + fmt.Sprintf(domain, "add", all) + "]", "[" + fmt.Sprintf(domain, "remove", all) + "," + fmt.Sprintf(access, "from") + "]"})
+	}
+	// The third sample has an expense of its own, for the decision of the first.
+	_, decision, ok := strings.Cut(samples[0], "\n\"decision\":")
+	if !ok {
+		t.Fatal("no decision in the first sample")
+	}
+	return bundle(samples[0], samples[1]), bundle(samples[2], `"decision":`+decision), triggers
+}
+
+// A period closes only when nothing in it is pending, and then stays as it is.
+func TestStatusPagePeriod(t *testing.T) {
+	_, raw, _ := statusPage(t)
+	onBoth(t, func(t *testing.T, env string) {
+		s := newStatusDB(t, env, raw, nil)
+		s.owner(`INSERT INTO app_period (workspace_id, id, month) VALUES ($ws, #10, 'done'), ($ws, #11, 'sent'), ($ws, #12, 'draft'), ($ws, #13, 'empty');
+			INSERT INTO app_expense (workspace_id, id, period_id, amount_cents, status, created_by) VALUES
+				($ws, #20, #10, 5, 'approved', 'own'), ($ws, #21, #10, 5, 'rejected', 'own'),
+				($ws, #22, #11, 5, 'submitted', 'own'), ($ws, #23, #12, 5, 'draft', 'own')`)
+		closing := `UPDATE app_period SET status = 'closed' WHERE id = `
+		approve := `INSERT INTO app_decision (expense_id, decision, amount_cents) VALUES (#22, 'approved', 5)`
+		s.try("all", 1, closing+"#10")
+		s.try("all", 1, closing+"#13")
+		s.try("all", notReady, closing+"#11")
+		s.try("all", notReady, closing+"#12")
+		s.try("all", 1, approve, closing+"#11")
+		s.try("all", 1, `DELETE FROM app_expense WHERE id = #23`, closing+"#12")
+		// Closed: nothing new, nothing sent again, nothing gone, and no way back.
+		s.try("all", wrongStatus, closing+"#10", `INSERT INTO app_expense (period_id, amount_cents) VALUES (#10, 1)`)
+		s.try("all", wrongStatus, closing+"#10", `UPDATE app_expense SET status = 'draft' WHERE id = #21`)
+		s.try("all", wrongStatus, closing+"#10", `DELETE FROM app_expense WHERE id = #21`)
+		s.try("all", wrongMove, closing+"#10", `UPDATE app_period SET status = 'open' WHERE id = #10`)
+		noDrift(t, s.pool, raw)
+	})
 }
 
 func TestStatusPage(t *testing.T) {
-	raw, triggers := statusPage(t)
+	raw, _, triggers := statusPage(t)
 	onBoth(t, func(t *testing.T, env string) {
 		s := newStatusDB(t, env, raw, nil)
 		for _, sql := range triggers {

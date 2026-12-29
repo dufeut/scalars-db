@@ -1013,7 +1013,7 @@ func TestTwoDecideAtOnce(t *testing.T) {
 // The rules hold it by then, each with a lock that the other's change waits for,
 // so the trigger must have locked it before them, as the page shows.
 func TestStatusPageLocksFirst(t *testing.T) {
-	raw, triggers := statusPage(t)
+	raw, _, triggers := statusPage(t)
 	answer := func(id string) string { return `UPDATE app_answer SET result = 'ok' WHERE id = ` + id }
 	reply := func(string) string { return `INSERT INTO app_answer (inspection_id, question) VALUES (#10, 'y')` }
 	for name, c := range map[string]struct {
