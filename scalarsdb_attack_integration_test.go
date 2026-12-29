@@ -28,9 +28,9 @@ func deskRoles(version int) []byte {
 		ticket, desk = "help:case", "help"
 	}
 	return rolesOf(fmt.Sprintf(`{
-		"agent":{"%[2]s:*":"write","crm:*":"read","$members":["read","add"]},
+		"agent":{"%[2]s:*":"write","crm:*":"read","$members":{"read":"all","add":"all"}},
 		"lead":{"*":"full","$members":"full","$workspace":"write"},
-		"reporter":{"%[1]s":["read","add"]},
+		"reporter":{"%[1]s":{"read":"all","add":"all"}},
 		"blind":{"crm:customer":["add"]},
 		"sales":{"*":"read","crm:*":"full","%[1]s":"none"}}`, ticket, desk))
 }

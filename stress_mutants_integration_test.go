@@ -81,7 +81,7 @@ func TestStressMutantsHold(t *testing.T) {
 		want = 1500
 	}
 	base := seed(t)
-	roles := rolesOf(`{"reader":{"*":"read"},"writer":{"*":"write","$members":["read","add"]},"adder":{"*":["add"]}}`)
+	roles := rolesOf(`{"reader":{"*":"read"},"writer":{"*":"write","$members":{"read":"all","add":"all"}},"adder":{"*":{"add":"all"}}}`)
 	const parts = 6
 	for p := range parts {
 		t.Run(fmt.Sprint(p), func(t *testing.T) {

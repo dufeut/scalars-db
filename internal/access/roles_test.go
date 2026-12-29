@@ -38,7 +38,8 @@ func fits(t *testing.T, s *jsonschema.Schema, raw []byte) bool {
 func TestParseRoles(t *testing.T) {
 	schema := rolesSchema(t)
 	raw := rolesFile(`{"b":{"*":"read","sales:*":"write","sales:invoice":"full","hr:*":"none"},
-		"a_1":{"$members":["read","add"],"$workspace":["change","read"]},"empty":{}}`)
+		"a_1":{"$members":{"add":"all","read":"all"},"$workspace":{"change":"all","read":"all"}},"empty":{},
+		"c":{"a:own":{"read":"own"},"a:add":{"add":"all"},"a:mix":{"delete":"own","change":"all","add":"all","read":"all"},"a:both":{"read":"own","delete":"own"}}}`)
 	if !fits(t, schema, raw) {
 		t.Error("the schema refuses it")
 	}
@@ -46,13 +47,16 @@ func TestParseRoles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"a_1", "b", "empty"}; !reflect.DeepEqual(r.Names(), want) {
+	if want := []string{"a_1", "b", "c", "empty"}; !reflect.DeepEqual(r.Names(), want) {
 		t.Errorf("names %v", r.Names())
 	}
+	none := []string{}
 	want := []Right{
-		{"a_1", "$members", []string{"read", "add"}}, {"a_1", "$workspace", []string{"read", "change"}},
-		{"b", "*", []string{"read"}}, {"b", "hr:*", []string{}}, {"b", "sales:*", []string{"read", "add", "change"}},
-		{"b", "sales:invoice", []string{"read", "add", "change", "delete"}},
+		{"a_1", "$members", []string{"read", "add"}, none}, {"a_1", "$workspace", []string{"read", "change"}, none},
+		{"b", "*", []string{"read"}, none}, {"b", "hr:*", none, none}, {"b", "sales:*", []string{"read", "add", "change"}, none},
+		{"b", "sales:invoice", []string{"read", "add", "change", "delete"}, none},
+		{"c", "a:add", []string{"add"}, none}, {"c", "a:both", []string{"read", "delete"}, []string{"read", "delete"}},
+		{"c", "a:mix", []string{"read", "add", "change", "delete"}, []string{"delete"}}, {"c", "a:own", []string{"read"}, []string{"read"}},
 	}
 	if !reflect.DeepEqual(r.Rights(), want) {
 		t.Errorf("rights %+v", r.Rights())
@@ -68,13 +72,19 @@ func TestParseRoles(t *testing.T) {
 		"another key":         {`{"format":"scalars-roles/1","roles":{},"role":{}}`, `"role"`, false},
 		"the role owner":      {string(rolesFile(`{"owner":{"*":"full"}}`)), "owner", false},
 		"an unknown word":     {string(rolesFile(`{"a":{"*":"all"}}`)), "all", false},
-		"own":                 {string(rolesFile(`{"a":{"*":"write own"}}`)), "not built yet", false},
-		"own alone":           {string(rolesFile(`{"a":{"*":"own"}}`)), "not built yet", false},
-		"an unknown action":   {string(rolesFile(`{"a":{"*":["read","write"]}}`)), "write", false},
-		"change without read": {string(rolesFile(`{"a":{"*":["change"]}}`)), "read", false},
-		"delete without read": {string(rolesFile(`{"a":{"*":["add","delete"]}}`)), "read", false},
-		"an empty list":       {string(rolesFile(`{"a":{"*":[]}}`)), "none", false},
-		"an action twice":     {string(rolesFile(`{"a":{"*":["read","read"]}}`)), "twice", false},
+		"own":                 {string(rolesFile(`{"a":{"*":"write own"}}`)), "write own", false},
+		"own alone":           {string(rolesFile(`{"a":{"*":"own"}}`)), "own", false},
+		"an unknown action":   {string(rolesFile(`{"a":{"*":{"read":"all","write":"all"}}}`)), "write", false},
+		"change without read": {string(rolesFile(`{"a":{"*":{"change":"own"}}}`)), "further than read", false},
+		"delete without read": {string(rolesFile(`{"a":{"*":{"add":"all","delete":"all"}}}`)), "further than read", false},
+		"change beyond read":  {string(rolesFile(`{"a":{"*":{"read":"own","change":"all"}}}`)), "further than read", false},
+		"delete beyond read":  {string(rolesFile(`{"a":{"*":{"read":"own","delete":"all"}}}`)), "further than read", false},
+		"adding one's own":    {string(rolesFile(`{"a":{"*":{"add":"own"}}}`)), `add is only "all"`, false},
+		"others":              {string(rolesFile(`{"a":{"*":{"read":"others"}}}`)), "others", false},
+		"a list":              {string(rolesFile(`{"a":{"*":["read"]}}`)), "a list is now an object", false},
+		"an empty object":     {string(rolesFile(`{"a":{"*":{}}}`)), `write "none"`, false},
+		"own members":         {string(rolesFile(`{"a":{"$members":{"read":"own"}}}`)), `only "all"`, false},
+		"own workspace":       {string(rolesFile(`{"a":{"$workspace":{"read":"all","change":"own"}}}`)), `only "all"`, false},
 		"a number":            {string(rolesFile(`{"a":{"*":1}}`)), "a:", false},
 		"a role twice":        {string(rolesFile(`{"a":{},"a":{}}`)), "", true},
 		"a capital":           {string(rolesFile(`{"Sales":{}}`)), "Sales", false},
@@ -91,6 +101,32 @@ func TestParseRoles(t *testing.T) {
 		}
 		if !c.onlyHere && fits(t, schema, []byte(c.raw)) {
 			t.Errorf("%s: the schema lets it through", name)
+		}
+	}
+}
+
+func TestOwnOnly(t *testing.T) {
+	r, err := ParseRoles(rolesFile(`{"a":{"*":{"read":"own","delete":"own"}},"b":{"*":"read"},"c":{"*":"full","desk:ticket":{"read":"all","delete":"own"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		roles     []string
+		model     string
+		may, only string
+	}{
+		{[]string{"a"}, "x:y", "read delete", "read delete"},
+		{[]string{"a", "b"}, "x:y", "read delete", "delete"},
+		{[]string{"a", "owner"}, "x:y", "read add change delete", ""},
+		{[]string{"c"}, "desk:ticket", "read delete", "delete"},
+		{[]string{"c"}, "desk:tag", "read add change delete", ""},
+		{nil, "x:y", "", ""},
+	} {
+		if got := strings.Join(r.Of(c.roles, c.model), " "); got != c.may {
+			t.Errorf("%v may %q with %s, want %q", c.roles, got, c.model, c.may)
+		}
+		if got := strings.Join(r.OwnOnly(c.roles, c.model), " "); got != c.only {
+			t.Errorf("%v: only one's own %q of %s, want %q", c.roles, got, c.model, c.only)
 		}
 	}
 }

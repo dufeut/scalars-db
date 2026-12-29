@@ -26,26 +26,65 @@
       "propertyNames": {
         "pattern": "^([a-z][a-z0-9_]*:([a-z][a-z0-9_]*|\\*)|\\*|\\$members|\\$workspace)$"
       },
-      "additionalProperties": { "$ref": "#/$defs/actions" }
+      "additionalProperties": { "$ref": "#/$defs/actions" },
+      "properties": {
+        "$members": {
+          "allOf": [
+            { "$ref": "#/$defs/actions" },
+            { "$ref": "#/$defs/all" }
+          ]
+        },
+        "$workspace": {
+          "allOf": [
+            { "$ref": "#/$defs/actions" },
+            { "$ref": "#/$defs/all" }
+          ]
+        }
+      }
     },
     "actions": {
-      "description": "read; write is read, add and change; full is also delete; none takes away what a wider key gives. Or a list, in which change and delete need read.",
+      "description": "read; write is read, add and change; full is also delete; none takes away what a wider key gives. Or an object: whose rows, for each action. An action left out isn't allowed, and change and delete reach no further than read.",
       "oneOf": [
         { "enum": ["read", "write", "full", "none"] },
         {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": { "enum": ["read", "add", "change", "delete"] },
-          "if": {
-            "anyOf": [
-              { "contains": { "const": "change" } },
-              { "contains": { "const": "delete" } }
-            ]
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "read": { "$ref": "#/$defs/whose" },
+            "add": { "const": "all" },
+            "change": { "$ref": "#/$defs/whose" },
+            "delete": { "$ref": "#/$defs/whose" }
           },
-          "then": { "contains": { "const": "read" } }
+          "dependentRequired": {
+            "change": ["read"],
+            "delete": ["read"]
+          },
+          "if": {
+            "properties": {
+              "read": { "const": "own" }
+            },
+            "required": ["read"]
+          },
+          "then": {
+            "properties": {
+              "change": { "const": "own" },
+              "delete": { "const": "own" }
+            }
+          }
         }
       ]
+    },
+    "whose": {
+      "description": "all rows of the workspace, or own: only those the person added.",
+      "enum": ["all", "own"]
+    },
+    "all": {
+      "description": "Members and the workspace itself have no rows of one's own.",
+      "if": { "type": "object" },
+      "then": {
+        "additionalProperties": { "const": "all" }
+      }
     }
   }
 }
