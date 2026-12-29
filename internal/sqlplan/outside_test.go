@@ -25,20 +25,23 @@ func TestLimitPlans(t *testing.T) {
 		"changed":                  {start(a9), changeField("a", a9, a5, ""), drop + "\n" + add5, 1},
 		"off":                      {start(a5), changeField("a", a5, a, ""), drop, 0},
 		"written another way":      {start(`{"type":"int32","lt":100}`), changeField("a", `{"type":"int32","lt":100}`, `{"type":"int32","lt":1e2}`, ""), "", 0},
-		"twice in a revision":      {start(a), changeField("a", a, a9, "") + "," + changeField("a", a9, a5, ""), "", 2},
+		"twice in a revision":      {start(a), changeField("a", a, a9, "") + "," + changeField("a", a9, a5, ""), add5, 1},
+		"stricter for a while":     {start(a9), changeField("a", a9, a5, "") + "," + changeField("a", a5, a9, ""), drop + "\n" + `ALTER TABLE "d_m" ADD CONSTRAINT "d_m_a_check" CHECK (char_length("a") <= 9);`, 1},
+		"on and off":               {start(a), changeField("a", a, a5, "") + "," + changeField("a", a5, a, ""), ";", 0},
+		"on and gone":              {`{"d":{"m":{"a":"string","b":"string"}}}`, changeField("a", a, a5, "") + `,{"kind":"remove_field","domain":"d","model":"m","name":"a","definition":` + a5 + `,"index":0}`, `ALTER TABLE "d_m" DROP COLUMN "a";`, 0},
 		"on a new and empty field": {start(a), `{"kind":"add_field","domain":"d","model":"m","name":"b","definition":{"type":"string","nullable":true,"max":5},"index":1}`, "", 0},
 		"on a new table":           {`{"d":{}}`, `{"kind":"add_model","domain":"d","name":"m","definition":{"a":` + a5 + `},"index":0}`, "", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := revision(t, c.start, "["+c.steps+"]")
 			sql := sqlplan.Text(p.Segments)
-			if c.sql != "" && sql != c.sql {
+			if c.sql != "" && sql != c.sql && !(c.sql == ";" && len(p.Segments) == 0) {
 				t.Errorf("got:\n%s", sql)
 			}
 			if name == "written another way" && len(p.Segments) != 0 {
 				t.Errorf("SQL for the same limit:\n%s", sql)
 			}
-			if len(p.Outside) != c.asks || p.Destructive {
+			if len(p.Outside) != c.asks || p.Destructive != (name == "on and gone") {
 				t.Errorf("%d counts, destructive %v: %+v", len(p.Outside), p.Destructive, p.Outside)
 			}
 		})
@@ -71,6 +74,14 @@ func TestOutsideAsks(t *testing.T) {
 				t.Errorf("got  %+v\nwant %+v", p.Outside, c.want)
 			}
 		})
+	}
+	// Renamed between two limits: only the last one is written, under the last name.
+	r := revision(t, `{"d":{"m":{"a":"string"}}}`, "["+changeField("a", `"string"`, `{"type":"string","max":2}`, "")+
+		`,{"kind":"rename_field","domain":"d","model":"m","from":"a","to":"z","rewrites":[]},`+changeField("z", `{"type":"string","max":2}`, `{"type":"string","max":7}`, "")+`,{"kind":"rename_model","domain":"d","from":"m","to":"n","rewrites":[]}]`)
+	if sql := sqlplan.Text(r.Segments); len(r.Outside) != 1 || strings.Contains(sql, "<= 2") || strings.Contains(sql, `"d_m_a_check"`) || strings.Contains(sql, "DROP") {
+		t.Errorf("renamed in between: %+v\n%s", r.Outside, sql)
+	} else {
+		inOrder(t, sql, `RENAME COLUMN "a" TO "z"`, `ADD CONSTRAINT "d_m_z_check" CHECK (char_length("z") <= 7)`, `RENAME CONSTRAINT "d_m_z_check" TO "d_n_z_check"`)
 	}
 	// Copies follow the field they copy, each with a limit of its own or not.
 	p := revision(t, `{"d":{"m":{"a":{"type":"string","max":9},"b":"m.a","c":{"type":"m.b","max":3},"e":{"type":"m.c","min":2}}}}`,

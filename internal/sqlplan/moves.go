@@ -19,6 +19,7 @@ func (d *differ) addColumns() error {
 			continue
 		}
 		var sets, notNull []string
+		var checks []*physical.Column
 		for _, ac := range at.Columns {
 			if bt.Column(ac.Key) != nil {
 				continue
@@ -27,10 +28,16 @@ func (d *differ) addColumns() error {
 				return errs.New(errs.UnsupportedChange, "%s.%s: a many link cannot become a single link; scalars-db cannot pick one row of the join table", at.Key, ac.Key)
 			}
 			nn := ac.NotNull
-			if expr := moveInto(bt, at, ac); expr != "" {
+			def := *ac
+			if expr := moveInto(bt, at, ac, func(c *physical.Column) string { return physical.Quote(c.Name) }); expr != "" {
 				sets = append(sets, physical.Quote(ac.Name)+" = "+expr)
 				if d.p.holding.table(at.Key) {
 					d.p.holding[at.Key][ac.Key] = true
+				}
+				d.movedInto(bt, at, ac)
+				if ac.Check != "" { // once it has its value
+					def.Check = ""
+					checks = append(checks, ac)
 				}
 				if nn {
 					nn = false
@@ -50,11 +57,14 @@ func (d *differ) addColumns() error {
 				d.add("ALTER TABLE %s ALTER COLUMN %s SET DEFAULT %s", tq(at), physical.Quote(ac.Name), ac.Default)
 				continue
 			}
-			d.add("ALTER TABLE %s ADD COLUMN %s", tq(at), d.columnDef(at, ac, nn))
+			d.add("ALTER TABLE %s ADD COLUMN %s", tq(at), d.columnDef(at, &def, nn))
 			d.rewrites(d.p.cat.AddRewrites(ac.Type), at, ac)
 		}
 		if len(sets) > 0 {
 			d.add("UPDATE %s SET %s", tq(at), strings.Join(sets, ", "))
+		}
+		for _, c := range checks {
+			d.addCheck(at, c)
 		}
 		for _, n := range notNull {
 			d.add("ALTER TABLE %s ALTER COLUMN %s SET NOT NULL", tq(at), physical.Quote(n))
@@ -66,15 +76,16 @@ func (d *differ) addColumns() error {
 
 // moveInto is the expression that fills new column ac from columns of bt
 // that go: a leaf from the jsonb it was stored in, or a jsonb from the leaf
-// columns it was flattened into. "" when ac is simply new.
-func moveInto(bt, at *physical.Table, ac *physical.Column) string {
+// columns it was flattened into, each written as read says. "" when ac is
+// simply new.
+func moveInto(bt, at *physical.Table, ac *physical.Column, read func(*physical.Column) string) string {
 	for i := len(ac.Key) - 1; i > 0; i-- {
 		if ac.Key[i] != '.' {
 			continue
 		}
 		src := bt.Column(ac.Key[:i])
 		if src != nil && src.Type == "jsonb" && at.Column(src.Key) == nil {
-			return fromJSON(physical.Quote(src.Name), strings.Split(ac.Key[i+1:], "."), ac.Type)
+			return fromJSON(read(src), strings.Split(ac.Key[i+1:], "."), ac.Type)
 		}
 	}
 	if ac.Type != "jsonb" {
@@ -89,7 +100,7 @@ func moveInto(bt, at *physical.Table, ac *physical.Column) string {
 	if len(leaves) == 0 {
 		return ""
 	}
-	expr := "pg_catalog.jsonb_strip_nulls(" + buildObject(leaves, len(ac.Key)+1) + ")"
+	expr := "pg_catalog.jsonb_strip_nulls(" + buildObject(leaves, len(ac.Key)+1, read) + ")"
 	if !ac.NotNull {
 		expr = "NULLIF(" + expr + ", '{}'::jsonb)"
 	}
@@ -133,13 +144,13 @@ func fromJSON(col string, path []string, typ string) string {
 
 // buildObject is a jsonb_build_object of the leaves, nested by the parts of
 // their keys after the first cut bytes, in column order.
-func buildObject(leaves []*physical.Column, cut int) string {
+func buildObject(leaves []*physical.Column, cut int, read func(*physical.Column) string) string {
 	var args []string
 	for i := 0; i < len(leaves); {
 		rest := leaves[i].Key[cut:]
 		head, _, nested := strings.Cut(rest, ".")
 		if !nested {
-			args = append(args, lit(head), physical.Quote(leaves[i].Name))
+			args = append(args, lit(head), read(leaves[i]))
 			i++
 			continue
 		}
@@ -147,7 +158,7 @@ func buildObject(leaves []*physical.Column, cut int) string {
 		for j < len(leaves) && strings.HasPrefix(leaves[j].Key[cut:], head+".") {
 			j++
 		}
-		args = append(args, lit(head), buildObject(leaves[i:j], cut+len(head)+1))
+		args = append(args, lit(head), buildObject(leaves[i:j], cut+len(head)+1, read))
 		i = j
 	}
 	return "pg_catalog.jsonb_build_object(" + strings.Join(args, ", ") + ")"

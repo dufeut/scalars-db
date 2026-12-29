@@ -121,6 +121,99 @@ func TestLimitsOfCopies(t *testing.T) {
 	})
 }
 
+// The version tightens x and keeps b as it was: rows that fit b are no reason to stop.
+func TestLimitsJudgedAtTheEnd(t *testing.T) {
+	const was, now, copied, own = `{"type":"string","max":9}`, `{"type":"string","max":5}`, `"person.x"`, `{"type":"person.x","max":9}`
+	raw := filledFrom(t, `{"x":`+was+`,"b":`+copied+`}`, "["+changePerson("x", was, now, "")+","+changePerson("b", copied, own, "")+"]",
+		"["+changePerson("b", own, copied, "")+","+changePerson("x", now, was, "")+"]", `{"x":`+now+`,"b":`+own+`}`)
+	eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
+		mustRun(t, pool, apply(raw, intp(1)))
+		exec(t, pool, `INSERT INTO "app_person" ("id","x","b") VALUES ('01890a5d-ac96-774b-bcce-000000000001','yak','zebra77')`)
+		mustRun(t, pool, apply(raw, nil))
+		noDrift(t, pool, raw)
+		mustRun(t, pool, rollbackTo1(raw))
+		noDrift(t, pool, raw)
+	})
+}
+
+// What was in jsonb, unchecked, is counted before it moves into columns.
+func TestLimitsOfMovedValues(t *testing.T) {
+	v := func(store string) string { return `{"type":"extra","nullable":true` + store + `}` }
+	const domain = `"$kind":"embedded","n":{"type":"int32","gt":5},"s":{"type":"string","nullable":true}`
+	model := func(store, more string) string { return `{"v":` + v(store) + more + `}` }
+	set := func(key string) string {
+		return `{"kind":"set_db","target":{"level":"field",` + onPerson + `,"field":"v"},"key":"store","` + key + `":"columns"}`
+	}
+	contents := func(person string) string { return `{"extra":{` + domain + `},"person":` + person + `}` }
+	nick := addField("nick", `"string"`, 1, `"x"`)
+	raw := genesis(t, "moved",
+		map[string]any{
+			"up":       js(t, `[{"kind":"add_domain","name":"app","contents":`+contents(model("", ""))+`}]`),
+			"down":     js(t, `[{"kind":"remove_domain","name":"app","contents":`+contents(model("", ""))+`}]`),
+			"risk":     js(t, `{"up":[[]],"down":[["destructive"]]}`),
+			"snapshot": js(t, `{"app":`+contents(model("", ""))+`}`),
+		},
+		map[string]any{
+			"up":       js(t, "["+nick+","+set("to")+"]"),
+			"down":     js(t, "["+set("from")+","+removeField("nick", `"string"`, 1)+"]"),
+			"risk":     js(t, `{"up":[[],[]],"down":[[],["destructive"]]}`),
+			"snapshot": js(t, `{"app":`+contents(model(`,"$db":{"store":"columns"}`, `,"nick":"string"`))+`}`),
+		})
+	eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
+		mustRun(t, pool, apply(raw, intp(1)))
+		exec(t, pool, `INSERT INTO "app_person" ("id","v") VALUES ('01890a5d-ac96-774b-bcce-000000000001','{"n":3,"s":"zebra"}'),('01890a5d-ac96-774b-bcce-000000000002','{"n":6}'),('01890a5d-ac96-774b-bcce-000000000003',NULL)`)
+		wantRefused(t, pool, apply(raw, nil), scalarsdb.OutsideLimits, "limits v.n in app:person, but 1 row has", "zebra")
+		exec(t, pool, `UPDATE "app_person" SET v = '{"n":7}' WHERE v @> '{"n":3}'`)
+		mustRun(t, pool, apply(raw, nil))
+		noDrift(t, pool, raw)
+	})
+}
+
+// The same, when the version first renames and fills inside the jsonb, and
+// loosens the limit at the end.
+func TestLimitsOfChangedMovedValues(t *testing.T) {
+	const v = `"$kind":"embedded",`
+	contents := func(fields, store string) string {
+		return `{"extra":{` + v + fields + `},"person":{"v":{"type":"extra","nullable":true` + store + `}}}`
+	}
+	const n5, n4, k5, k3 = `{"type":"int32","gt":5}`, `{"type":"int32","gt":4}`, `{"type":"int32","gt":5}`, `{"type":"int32","gt":3}`
+	const onExtra = `"domain":"app","model":"extra"`
+	from, to := contents(`"n":`+n5, ""), contents(`"m":`+n4+`,"k":`+k3, `,"$db":{"store":"columns"}`)
+	raw := genesis(t, "moved",
+		map[string]any{
+			"up":       js(t, `[{"kind":"add_domain","name":"app","contents":`+from+`}]`),
+			"down":     js(t, `[{"kind":"remove_domain","name":"app","contents":`+from+`}]`),
+			"risk":     js(t, `{"up":[[]],"down":[["destructive"]]}`),
+			"snapshot": js(t, `{"app":`+from+`}`),
+		},
+		map[string]any{
+			"up": js(t, `[{"kind":"rename_field",`+onExtra+`,"from":"n","to":"m","rewrites":[]},
+				{"kind":"add_field",`+onExtra+`,"name":"k","definition":`+k5+`,"index":1,"backfill":6},
+				{"kind":"set_db","target":{"level":"field",`+onPerson+`,"field":"v"},"key":"store","to":"columns"},
+				{"kind":"change_field",`+onExtra+`,"name":"m","from":`+n5+`,"to":`+n4+`},
+				{"kind":"change_field",`+onExtra+`,"name":"k","from":`+k5+`,"to":`+k3+`}]`),
+			"down": js(t, `[{"kind":"change_field",`+onExtra+`,"name":"k","from":`+k3+`,"to":`+k5+`},
+				{"kind":"change_field",`+onExtra+`,"name":"m","from":`+n4+`,"to":`+n5+`},
+				{"kind":"set_db","target":{"level":"field",`+onPerson+`,"field":"v"},"key":"store","from":"columns"},
+				{"kind":"remove_field",`+onExtra+`,"name":"k","definition":`+k5+`,"index":1},
+				{"kind":"rename_field",`+onExtra+`,"from":"m","to":"n","rewrites":[]}]`),
+			"risk":     js(t, `{"up":[[],[],[],[],[]],"down":[[],[],[],["destructive"],[]]}`),
+			"snapshot": js(t, `{"app":`+to+`}`),
+		})
+	eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
+		mustRun(t, pool, apply(raw, intp(1)))
+		exec(t, pool, `INSERT INTO "app_person" ("id","v") VALUES ('01890a5d-ac96-774b-bcce-000000000001','{"n":3}'),('01890a5d-ac96-774b-bcce-000000000002','{"n":9}'),('01890a5d-ac96-774b-bcce-000000000003',NULL)`)
+		wantRefused(t, pool, apply(raw, nil), scalarsdb.OutsideLimits, "limits v.m in app:person, but 1 row has")
+		exec(t, pool, `UPDATE "app_person" SET v = '{"n":5}' WHERE v @> '{"n":3}'`)
+		mustRun(t, pool, apply(raw, nil))
+		noDrift(t, pool, raw)
+		var got string
+		if err := pool.QueryRow(context.Background(), `SELECT string_agg(concat(v_m,' ',v_k), ',' ORDER BY id) FROM app_person`).Scan(&got); err != nil || got != "5 6,9 6, " {
+			t.Errorf("got %q, %v", got, err)
+		}
+	})
+}
+
 func TestLimitsRefuseFirstValues(t *testing.T) {
 	for name, c := range map[string][2]string{
 		"a backfill": {`{"type":"int32","gt":5}`, `5`},

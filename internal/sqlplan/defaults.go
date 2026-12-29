@@ -34,30 +34,39 @@ func (d *differ) dropDefault(t *physical.Table, c *physical.Column) {
 // colKey is a column by the keys of its table and its own.
 type colKey struct{ table, column string }
 
-// first is the place of a default in the plan: the end of the statements of a
-// step that changed the default or the type of its column. Only the last one
-// of a column is written, as between two steps the two may not fit; it is
-// written there, not at the end of the revision, since the app goes on adding
-// rows while the backfills of later steps run. over: a later step changed it.
-type first struct {
-	sql  string
-	over bool
-}
+// first is the place of a default, or of a check, in the plan: that of the
+// step that changed it, or the type of its column. Only the last one of a
+// column is written, as a revision is judged at its end: between two steps a
+// default may not fit, nor the rows a check. It is written there, not at the
+// end of the revision, since the app goes on adding rows while the backfills
+// of later steps run. over: a later step changed it.
+type first struct{ over bool }
 
-// firsts notes where the defaults of a step go, and follows those of earlier
-// steps to the keys that their columns have now.
-func (d *differ) firsts() {
-	was := d.p.firsts
-	d.p.firsts = map[colKey]*first{}
+// follow moves the places that earlier steps noted to the keys that their
+// columns have after this one.
+func (d *differ) follow(was map[colKey]*first) map[colKey]*first {
+	out := map[colKey]*first{}
 	for k, f := range was {
 		at := colKey{table: d.h.table(k.table)}
 		at.column = d.h.column(at.table, k.column)
 		if t := d.a.Table(at.table); t != nil && t.Column(at.column) != nil {
-			d.p.firsts[at] = f
+			out[at] = f
 		} else {
 			f.over = true
 		}
 	}
+	return out
+}
+
+// addCheck writes the check of column c, unless a later step changes it.
+func (d *differ) addCheck(t *physical.Table, c *physical.Column) {
+	f := &first{}
+	d.p.checks[colKey{t.Key, c.Key}] = f
+	d.pre = append(d.pre, Statement{first: f, SQL: fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s CHECK (%s)", tq(t), physical.Quote(physical.CheckName(t.Name, c.Name)), c.Check)})
+}
+
+// firsts notes where the defaults of a step go.
+func (d *differ) firsts() {
 	for _, t := range d.a.Tables {
 		bt := d.b.Table(t.Key)
 		for _, c := range t.Columns {
@@ -72,20 +81,21 @@ func (d *differ) firsts() {
 			if f := d.p.firsts[k]; f != nil {
 				f.over = true
 			}
-			f := &first{sql: fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s ", tq(t), physical.Quote(c.Name))}
+			f := &first{}
+			sql := fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s ", tq(t), physical.Quote(c.Name))
 			if c.First == "" {
-				f.sql += "DROP DEFAULT"
+				sql += "DROP DEFAULT"
 			} else {
-				f.sql += "SET DEFAULT " + c.First
+				sql += "SET DEFAULT " + c.First
 			}
 			d.p.firsts[k] = f
-			d.pre = append(d.pre, Statement{first: f})
+			d.pre = append(d.pre, Statement{SQL: sql, first: f})
 		}
 	}
 }
 
 // defaults keeps, of the places that firsts noted, those where a default is to
-// be written, and asks for each that the revision brings or whose column it
+// be written, and of those of the checks the last ones. It asks for each default that the revision brings or whose column it
 // changes to be probed.
 func (p *planner) defaults(segs []Segment) []Segment {
 	if p.last == nil {
@@ -116,7 +126,7 @@ func (p *planner) defaults(segs []Segment) []Segment {
 				if s.first.over {
 					continue
 				}
-				s = Statement{SQL: s.first.sql}
+				s.first = nil
 			}
 			kept.Statements = append(kept.Statements, s)
 		}

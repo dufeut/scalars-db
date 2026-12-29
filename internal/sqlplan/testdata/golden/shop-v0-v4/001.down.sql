@@ -1,6 +1,6 @@
 ALTER TABLE "shop"."order" DROP CONSTRAINT "order_customer_id_fkey";
 ALTER TABLE "shop"."order" ADD CONSTRAINT "order_customer_id_fkey" FOREIGN KEY ("customer_id") REFERENCES "auth"."user" ("id") ON DELETE NO ACTION;
-ALTER TABLE "shop"."order" ADD COLUMN "ship_to" jsonb CONSTRAINT "order_ship_to_check" CHECK (jsonb_typeof("ship_to") = 'object');
+ALTER TABLE "shop"."order" ADD COLUMN "ship_to" jsonb;
 UPDATE "shop"."order" SET "ship_to" = pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object('street', "ship_to_street", 'city', "ship_to_city"));
 ALTER TABLE "shop"."order" ALTER COLUMN "ship_to" SET NOT NULL;
 ALTER TABLE "shop"."order" DROP COLUMN "ship_to_street";
@@ -11,7 +11,6 @@ ALTER TABLE "public"."user" RENAME TO "auth_user";
 ALTER TABLE "public"."order" RENAME TO "shop_order";
 ALTER TABLE "auth_user" RENAME CONSTRAINT "user_pkey" TO "auth_user_pkey";
 ALTER TABLE "shop_order" RENAME CONSTRAINT "order_pkey" TO "shop_order_pkey";
-ALTER TABLE "shop_order" RENAME CONSTRAINT "order_ship_to_check" TO "shop_order_ship_to_check";
 ALTER TABLE "shop_order" RENAME CONSTRAINT "order_customer_id_fkey" TO "shop_order_customer_id_fkey";
 ALTER INDEX "order_customer_id_idx" RENAME TO "shop_order_customer_id_idx";
 ALTER TYPE "shop"."order_status" SET SCHEMA "public";

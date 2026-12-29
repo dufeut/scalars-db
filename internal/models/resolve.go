@@ -1,6 +1,7 @@
 package models
 
 import (
+	"maps"
 	"regexp"
 
 	"github.com/dufeut/scalars-db/internal/catalog"
@@ -29,7 +30,7 @@ type Resolved struct {
 	Items  *Resolved
 	Type   *catalog.Type
 	Def    any    // the definition, after following copies, with the settings that these have of their own
-	Source string // "domain:model.field" of the last copy followed, else ""; also "" for an enum with values of its own
+	Source string // "domain:model.field" of the last copy followed, else ""; a copied enum with values of its own is the last one
 }
 
 var refPattern = regexp.MustCompile(`^(?:([a-z][a-z0-9_]*):)?([a-z][a-z0-9_]*)(?:\.([a-z][a-z0-9_]*))?$`)
@@ -88,33 +89,48 @@ const maxCopies = 100
 // Resolve says what a field really is, following copies ("domain:model.field"),
 // at most maxCopies of them.
 func Resolve(f *jsonx.Object, domain string, def any, cat *catalog.Catalog) Resolved {
-	return resolve(f, domain, def, cat, map[string]bool{}, "")
+	return resolve(f, domain, def, cat, map[string]bool{}, "", true)
 }
 
-func resolve(f *jsonx.Object, domain string, def any, cat *catalog.Catalog, seen map[string]bool, source string) Resolved {
+// target is the model that a link's own definition names.
+func target(def any, domain string) (d, model string, ok bool) {
+	if o, isObj := def.(*jsonx.Object); isObj {
+		to, _ := o.Get("to")
+		if s, isStr := to.(string); isStr {
+			if r, ok := parseRef(s); ok && r.field == "" {
+				return r.in(domain), r.model, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+// resolve is Resolve for the definition of the field source, "" for the first
+// one. seen are the fields on the way to it. Without inside, a list's items
+// are left out: a copy that names its own doesn't ask for them, or lists of
+// copies of lists would double the work with each.
+func resolve(f *jsonx.Object, domain string, def any, cat *catalog.Catalog, seen map[string]bool, source string, inside bool) Resolved {
 	typ := fieldType(def)
 	base := Resolved{Def: def, Source: source}
 	if typ == "link" {
 		base.Kind = Link
 		base.Many, base.One = flag(def, "many"), flag(def, "one")
-		if o, ok := def.(*jsonx.Object); ok {
-			to, _ := o.Get("to")
-			if s, isStr := to.(string); isStr {
-				if r, ok := parseRef(s); ok && r.field == "" {
-					base.Domain, base.Model = r.in(domain), r.model
-				}
-			}
-		}
+		base.Domain, base.Model, _ = target(def, domain)
 		return base
 	}
+	var items any
 	if o, ok := def.(*jsonx.Object); ok {
-		if items, has := o.Get("items"); has {
-			it := resolve(f, domain, items, cat, seen, "")
-			base.Kind, base.Items = List, &it
-			return base
-		}
+		items, _ = o.Get("items")
 	}
 	if t, ok := cat.Lookup(typ); ok {
+		if items != nil {
+			base.Kind = List
+			if inside {
+				it := resolve(f, domain, items, cat, seen, "", true)
+				base.Items = &it
+			}
+			return base
+		}
 		base.Kind, base.Type = Plain, t
 		return base
 	}
@@ -144,8 +160,17 @@ func resolve(f *jsonx.Object, domain string, def any, cat *catalog.Catalog, seen
 	if seen[key] || len(seen) == maxCopies || !found || isMeta(r.field) {
 		return Resolved{}
 	}
-	seen[key] = true
-	return withOwn(resolve(f, d, src, cat, seen, key), def)
+	way := seen
+	if items != nil {
+		way = maps.Clone(seen)
+	}
+	way[key] = true
+	out := withOwn(resolve(f, d, src, cat, way, key, inside && items == nil), def, domain, source)
+	if items != nil && inside && out.Kind == List {
+		it := resolve(f, domain, items, cat, seen, "", true)
+		out.Items = &it
+	}
+	return out
 }
 
 // IsNullable reports the field's own `nullable` when set, otherwise that of

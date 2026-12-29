@@ -65,6 +65,47 @@ func (d *differ) convert(t *physical.Table, bc, ac *physical.Column) {
 	d.setValue(t, ac.Key, v)
 }
 
+// changedInside follows a change of what a jsonb column holds: change gives,
+// for a column, its new value and the rows that get it. args are those of the
+// new value.
+func (d *differ) changedInside(t *physical.Table, key string, change func(c string) (to, where string), args ...any) {
+	v, ok := d.valueOf(t, key)
+	if !ok || v.never {
+		return
+	}
+	to, where := change("j")
+	d.setValue(t, key, value{
+		sql:  "(SELECT CASE WHEN " + where + " THEN " + to + " ELSE j END FROM (SELECT " + v.sql + " AS j) j)",
+		args: append(append([]any{}, args...), v.args...),
+	})
+}
+
+// movedInto follows a value that moves from one column to others, or back.
+func (d *differ) movedInto(bt, at *physical.Table, ac *physical.Column) {
+	var args []any
+	never := true
+	as := *ac
+	if ac.Enum != "" { // see convert
+		as.Enum, as.Type = "", "text"
+	}
+	expr := moveInto(bt, at, &as, func(c *physical.Column) string {
+		o := d.from[at.Key]
+		if o == nil {
+			return "NULL"
+		}
+		v, ok := o.vals[c.Key]
+		if !ok || v.never {
+			return "NULL::" + c.Type
+		}
+		never = false
+		args = append(args, v.args...)
+		return "(" + v.sql + ")"
+	})
+	if !never {
+		d.setValue(at, ac.Key, value{sql: expr, args: args})
+	}
+}
+
 // filled follows a backfill, whose value is written expr with arg as $1.
 func (d *differ) filled(f fill, expr string, arg any) {
 	v, ok := d.valueOf(f.t, f.c.Key)

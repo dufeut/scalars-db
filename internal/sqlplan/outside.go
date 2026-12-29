@@ -17,10 +17,13 @@ type Outside struct {
 	// they are before the revision.
 	SQL  string
 	Args []any
+
+	check *first // the check, when the revision writes it: rows are not judged by one that is over
 }
 
 // outside adds the counts for the checks of a step that are new or changed, or
-// whose column gets another type. The value of a new column is probed.
+// whose column gets another type. The value of a new column is probed, unless
+// it comes from other columns.
 func (d *differ) outside() {
 	for _, at := range d.a.Tables {
 		bt, o := d.b.Table(at.Key), d.p.origins[at.Key]
@@ -29,7 +32,8 @@ func (d *differ) outside() {
 		}
 		for _, ac := range at.Columns {
 			bc := bt.Column(ac.Key)
-			if bc == nil || ac.Check == "" || normCheck(bc) == normCheck(ac) && bc.Type == ac.Type {
+			f := d.p.checks[colKey{at.Key, ac.Key}]
+			if ac.Check == "" || bc == nil && f == nil || bc != nil && normCheck(bc) == normCheck(ac) && bc.Type == ac.Type {
 				continue
 			}
 			v, _ := d.valueOf(at, ac.Key)
@@ -40,7 +44,7 @@ func (d *differ) outside() {
 			for i := range v.args {
 				sql = strings.Replace(sql, argMark, fmt.Sprintf("$%d", i+1), 1)
 			}
-			d.p.outside = append(d.p.outside, Outside{Model: at.Key, Field: ac.Key, Args: v.args,
+			d.p.outside = append(d.p.outside, Outside{Model: at.Key, Field: ac.Key, Args: v.args, check: f,
 				SQL: fmt.Sprintf("SELECT count(*) FROM (SELECT %s AS %s FROM %s) v WHERE (%s) IS FALSE", sql, physical.Quote(ac.Name), o.name, ac.Check)})
 		}
 	}

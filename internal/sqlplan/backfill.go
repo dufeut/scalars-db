@@ -58,16 +58,24 @@ func (d *differ) backfills() error {
 			return err
 		}
 		t, c, p := tq(at), physical.Quote(at.Column(j.column).Name), pathLit(j.path)
-		missing := fmt.Sprintf("NOT (%s #> %s) IS NOT NULL", c, p)
-		if j.change {
-			missing = fmt.Sprintf("(%s OR pg_catalog.jsonb_typeof(%s #> %s) = 'null')", missing, c, p)
+		rows := func(c string) (missing, where string) {
+			missing = fmt.Sprintf("NOT (%s #> %s) IS NOT NULL", c, p)
+			if j.change {
+				missing = fmt.Sprintf("(%s OR pg_catalog.jsonb_typeof(%s #> %s) = 'null')", missing, c, p)
+			}
+			where = c + " IS NOT NULL AND " + missing
+			if len(j.path) > 1 {
+				// jsonb_set does nothing when the parent is missing: skip those
+				// rows, or the batch would repeat forever.
+				where += fmt.Sprintf(" AND pg_catalog.jsonb_typeof(%s #> %s) = 'object'", c, pathLit(j.path[:len(j.path)-1]))
+			}
+			return missing, where
 		}
-		where := c + " IS NOT NULL AND " + missing
-		if len(j.path) > 1 {
-			// jsonb_set does nothing when the parent is missing: skip those
-			// rows, or the batch would repeat forever.
-			where += fmt.Sprintf(" AND pg_catalog.jsonb_typeof(%s #> %s) = 'object'", c, pathLit(j.path[:len(j.path)-1]))
-		}
+		missing, where := rows(c)
+		d.changedInside(at, j.column, func(c string) (string, string) {
+			_, where := rows(c)
+			return fmt.Sprintf("pg_catalog.jsonb_set(%s, %s, %s::jsonb)", c, p, argMark), where
+		}, arg)
 		d.batch = append(d.batch, Statement{
 			SQL:     fmt.Sprintf("UPDATE %s SET %s = pg_catalog.jsonb_set(%s, %s, $1::jsonb) WHERE ctid IN (SELECT ctid FROM %s WHERE %s LIMIT %d) RETURNING %s", t, c, c, p, t, where, BatchSize, missing),
 			Args:    []any{arg},

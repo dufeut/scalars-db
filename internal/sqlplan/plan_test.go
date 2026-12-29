@@ -222,7 +222,7 @@ func TestStoreJsonbToColumns(t *testing.T) {
 	startCols := strings.Replace(start, `"ship_to": "address"`, `"ship_to": {"type": "address", "$db": {"store": "columns"}}`, 1)
 	sql = sqlplan.Text(plan(t, startCols, back))
 	inOrder(t, sql,
-		`ALTER TABLE "shop_order" ADD COLUMN "ship_to" jsonb CONSTRAINT "shop_order_ship_to_check" CHECK (jsonb_typeof("ship_to") = 'object');`,
+		`ALTER TABLE "shop_order" ADD COLUMN "ship_to" jsonb;`,
 		`UPDATE "shop_order" SET "ship_to" = pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object('street', "ship_to_street", 'city', "ship_to_city"));`,
 		`ALTER TABLE "shop_order" ALTER COLUMN "ship_to" SET NOT NULL;`,
 		`ALTER TABLE "shop_order" DROP COLUMN "ship_to_street";`,

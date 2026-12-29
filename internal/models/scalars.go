@@ -109,8 +109,9 @@ func SettingsOf(r Resolved) map[string]any {
 var limitTwin = map[string]string{"gt": "gte", "gte": "gt", "lt": "lte", "lte": "lt"}
 
 // withOwn puts the settings that a copy has of its own over those of what it
-// copies. Values make it an enum of its own, no longer the source's.
-func withOwn(r Resolved, def any) Resolved {
+// copies. The copy is the field source, written in domain. Values make it an
+// enum of its own, no longer that of the field it copies.
+func withOwn(r Resolved, def any, domain, source string) Resolved {
 	own, ok := def.(*jsonx.Object)
 	if !ok {
 		return r
@@ -134,13 +135,16 @@ func withOwn(r Resolved, def any) Resolved {
 		v, _ := own.Get(k)
 		out.Set(k, v)
 		if k == "values" {
-			r.Source = ""
+			r.Source = source
 		}
 	}
 	if out != nil {
 		r.Def = out
 		if r.Kind == Link {
 			r.Many, r.One = flag(out, "many"), flag(out, "one")
+			if d, m, ok := target(own, domain); ok {
+				r.Domain, r.Model = d, m
+			}
 		}
 	}
 	return r

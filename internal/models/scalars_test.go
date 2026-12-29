@@ -15,6 +15,7 @@ import (
 	"github.com/dufeut/scalars-db/internal/errs"
 	"github.com/dufeut/scalars-db/internal/jsonx"
 	"github.com/dufeut/scalars-db/internal/models"
+	"github.com/dufeut/scalars-db/internal/scalars"
 )
 
 func objectOf(t *testing.T, raw string) *jsonx.Object {
@@ -120,9 +121,85 @@ func TestSettingsOf(t *testing.T) {
 	}
 }
 
+// What a field is, is what scalars says it is, for every field of files that scalars takes.
+func TestResolveAgreesWithScalars(t *testing.T) {
+	files := map[string]string{"copies": `{"b":{"other":{"name":"string"},"more":{"far":{"type":"a:m.link","to":"other"},"list":{"type":"a:m.list","items":"other.name"}}},"a":{"o":{"n":"int32"},"n":{"n":"int32"},"m":{
+		"text":{"type":"string","max":9}, "one":{"type":"m.text","min":1}, "two":{"type":"m.one","max":4},
+		"list":{"type":"array","items":"m.text","max":3}, "own":{"type":"m.list","items":"int32","max":2}, "kept":{"type":"m.own","min":1}, "deep":{"type":"m.list","items":{"type":"array","items":"m.two","min":1}},
+		"link":{"type":"link","to":"o"}, "to":{"type":"m.link","to":"n","nullable":true}, "many":{"type":"m.to","many":true}, "single":{"type":"m.link","one":true},
+		"e":{"type":"enum","values":["a","b"]}, "f":{"type":"m.e","values":["b"]}, "g":"m.f"
+	}}}`}
+	names, _ := fs.Glob(contract.Examples, "examples/*.json")
+	for _, name := range names {
+		raw, _ := fs.ReadFile(contract.Examples, name)
+		var b struct {
+			Revisions []struct{ Snapshot json.RawMessage }
+		}
+		if err := json.Unmarshal(raw, &b); err != nil {
+			t.Fatal(err)
+		}
+		for i, r := range b.Revisions {
+			files[fmt.Sprint(name, i)] = string(r.Snapshot)
+		}
+	}
+	apps, _ := filepath.Glob("../bundletest/apps/*.models.json")
+	for _, name := range apps {
+		raw, _ := os.ReadFile(name)
+		files[name] = string(raw)
+	}
+	text := func(v any) string {
+		b, _ := json.Marshal(v)
+		return strings.Replace(string(b), "null", "{}", 1)
+	}
+	n := 0
+	for name, raw := range files {
+		f := objectOf(t, raw)
+		var data any
+		_ = json.Unmarshal([]byte(raw), &data)
+		set, err := scalars.Models(data)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, d := range f.Keys() {
+			dom, _ := f.Get(d)
+			if strings.HasPrefix(d, "$") {
+				continue
+			}
+			for _, m := range dom.(*jsonx.Object).Keys() {
+				model, _ := dom.(*jsonx.Object).Get(m)
+				theirs, _ := set.Get(d + ":" + m)
+				fields := theirs.Fields()
+				for _, k := range models.Fields(model.(*jsonx.Object)) {
+					n++
+					def, _ := model.(*jsonx.Object).Get(k)
+					r, want := models.Resolve(f, d, def, catalog.Default()), fields[k]
+					place := name + " " + d + ":" + m + "." + k
+					for {
+						target := ""
+						if r.Kind == models.Link {
+							target = r.Domain + ":" + r.Model
+						}
+						if (r.Kind == models.Plain || r.Kind == models.List) && text(models.SettingsOf(r)) != text(want.Settings) ||
+							target != want.To || r.Many != want.Many || r.One != want.One || r.Kind == models.Plain && r.Type.Name != want.TypeName || (r.Items == nil) != (want.Items == nil) {
+							t.Errorf("%s: %+v, %s; scalars says %+v", place, r, text(models.SettingsOf(r)), want)
+						}
+						if r.Items == nil || want.Items == nil {
+							break
+						}
+						r, want, place = *r.Items, *want.Items, place+".items"
+					}
+				}
+			}
+		}
+	}
+	if n < 60 {
+		t.Errorf("only %d fields", n)
+	}
+}
+
 // A copy of an enum with values of its own is an enum of its own.
 func TestResolveOwnValues(t *testing.T) {
-	f := objectOf(t, `{"a":{"m":{"e":{"type":"enum","values":["a","b"]},"c":{"type":"m.e","values":["b","c"]},"d":"m.e"}}}`)
+	f := objectOf(t, `{"a":{"m":{"e":{"type":"enum","values":["a","b"]},"c":{"type":"m.e","values":["b","c"]},"d":"m.e","g":"m.c"}}}`)
 	def := func(name string) any {
 		dom, _ := f.Get("a")
 		m, _ := dom.(*jsonx.Object).Get("m")
@@ -132,6 +209,9 @@ func TestResolveOwnValues(t *testing.T) {
 	r := models.Resolve(f, "a", def("c"), catalog.Default())
 	if text, _ := jsonx.Marshal(r.Def); r.Source != "" || string(text) != `{"type":"enum","values":["b","c"]}` {
 		t.Errorf("own values: source %q, %s", r.Source, text)
+	}
+	if r := models.Resolve(f, "a", def("g"), catalog.Default()); r.Source != "a:m.c" {
+		t.Errorf("a copy of that one: source %q", r.Source)
 	}
 	if r := models.Resolve(f, "a", def("d"), catalog.Default()); r.Source != "a:m.e" {
 		t.Errorf("a plain copy: source %q", r.Source)

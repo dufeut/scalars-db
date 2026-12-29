@@ -36,6 +36,13 @@ hand, remove the link first.
 - `Resolve` puts a copy's own settings over those it copies (`withOwn`). Nothing reads settings from the models in
   another way: ask `SettingsOf`, whose names are the exact ones (`max_length`).
 - Rows are counted before a revision (`internal/sqlplan/outside.go`), beside the duplicates.
+- A revision is judged at its end: of a column's checks only the last one is written, at the step that brings it, and
+  only that one is counted (`first` in `internal/sqlplan/defaults.go`, as for defaults).
+- What moves between `jsonb` and columns is followed (`movedInto`, `changedInside`), so it is counted too.
+- `TestResolveAgreesWithScalars` compares `Resolve` with scalars' own answer for each field of all the samples.
+- Known, deferred: a failed change of type shows the row's value in Postgres's message (as before limits); the advice
+  "change that row" also when the value is the revision's own backfill; enum values removed through a copy's own list
+  give `sql_failed`, not `enum_value_removed`. Nothing is lost in any of them.
 - Known, deferred: changing how a list that exists is stored, from `jsonb` to `array`, fails in Postgres
   (`0A000`, a subquery in `USING`). It always did.
 - Next: Studio and `scalars-backend` move to scalars 0.13.0 together. Until then Studio writes `length`, which this
