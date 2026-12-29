@@ -253,7 +253,13 @@ take this one case now: Frappe refuses self-approval by default. It would be one
 ```
 
 The person who adds the decision may not be the one who added the expense, `owner` included. A row that a program added is nobody's, so
-anybody may decide on it. Only `"others"`, only in `add`. Not tried yet.
+anybody may decide on it. Only `"others"`, only in `add`. Tried on Postgres 16 and 18.
+
+**The amount that the approver saw, as a setting?** `"matches": "expense.amount_cents"` on the decision's `amount_cents`: a new row is
+refused unless it sends the value that the linked row has now (`changed_meanwhile`, 409). It takes the place of the trigger that the expenses app
+would have to keep. Only one app needs it, but there it is about money. Tried in the same way, also while the amount changes.
+
+More ideas from other projects, for later: `docs/research/2026-12-29-ideas-to-take.md`.
 
 ## Not in this
 
