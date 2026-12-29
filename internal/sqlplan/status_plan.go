@@ -183,6 +183,12 @@ func (d *differ) followStatus(bt, at *physical.Table, was *models.StatusRules) *
 			if of == nil {
 				continue
 			}
+			if c.Others { // not a field of that name
+				if d.p.had(of, physical.AuthorKey) {
+					kept = append(kept, c)
+				}
+				continue
+			}
 			var ok bool
 			if c.Field, ok = column(of, c.Field); ok {
 				kept = append(kept, c)
@@ -197,6 +203,45 @@ func (d *differ) followStatus(bt, at *physical.Table, was *models.StatusRules) *
 				out.Moves = map[string]map[string][]string{}
 			}
 			out.Moves[key] = moves
+		}
+	}
+	// through is a link, the table that it leads to and a field there; nil when
+	// one of them is gone.
+	through := func(link, field string) (string, *physical.Table, string) {
+		link, ok := column(at, link)
+		of := statusOwner(d.a, at, link)
+		if !ok || of == nil {
+			return "", nil, ""
+		}
+		if field, ok = column(of, field); !ok {
+			return "", nil, ""
+		}
+		return link, of, field
+	}
+	if was.Then != nil {
+		link, of, status := through(was.Then.Link, was.Then.Status)
+		if from, ok := column(at, was.Then.From); ok && of != nil && of.Access == models.AccessWorkspace {
+			out.Then = &models.Then{Link: link, Status: status, From: from}
+		}
+	}
+	for _, m := range was.Matches {
+		link, of, there := through(m.Link, m.Of)
+		if field, ok := column(at, m.Field); ok && of != nil {
+			out.Matches = append(out.Matches, models.Match{Field: field, Link: link, Of: there})
+		}
+	}
+	for _, n := range was.Needs {
+		n.Below = d.h.table(n.Below)
+		below := d.a.Table(n.Below)
+		status, ok := column(at, n.Status)
+		if !ok || below == nil {
+			continue
+		}
+		link, ok := column(below, n.Link)
+		field, there := column(below, n.Field)
+		if fk := linkOf(below, link); ok && there && fk != nil && fk.RefTable == at.Key {
+			n.Status, n.Link, n.Field = status, link, field
+			out.Needs = append(out.Needs, n)
 		}
 	}
 	return out

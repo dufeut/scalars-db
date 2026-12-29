@@ -111,9 +111,13 @@ func statusOwner(s *physical.Schema, t *physical.Table, link string) *physical.T
 
 // statusWriter writes the bodies of the functions of table t.
 type statusWriter struct {
-	s     *physical.Schema
-	t     *physical.Table
-	lines []string
+	s       *physical.Schema
+	t       *physical.Table
+	lines   []string
+	lookups []*lookup // those that linked writes
+	// What the lookups find wrong is raised after the last of them, as the error
+	// that comes first may be in any: see added.
+	later bool
 }
 
 func (w *statusWriter) line(depth int, format string, args ...any) {
@@ -140,7 +144,11 @@ func column(row string, t *physical.Table, key string) string {
 // refuse is an error whose detail says which status allows key; now is the SQL
 // of the status that there is, and allowed that of a text.
 func (w *statusWriter) refuse(depth int, code string, of *physical.Table, field, now, key, allowed string) {
-	w.line(depth, "RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = '%s', DETAIL = pg_catalog.concat(%s, %s, %s, %s);", code,
+	w.line(depth, "RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = '%s', DETAIL = %s;", code, w.detail(of, field, now, key, allowed))
+}
+
+func (w *statusWriter) detail(of *physical.Table, field, now, key, allowed string) string {
+	return fmt.Sprintf("pg_catalog.concat(%s, %s, %s, %s)",
 		text(fmt.Sprintf(`%s: "%s" is "`, of.Key, field)), now, text(fmt.Sprintf(`", and "%s" of %s allows only `, key, w.t.Model)), allowed)
 }
 
@@ -170,13 +178,35 @@ type ruleUse struct {
 
 // lookup is every row of one table that a function looks at.
 type lookup struct {
-	depth  int // 1 for a row that is found through another one
-	of     *physical.Table
-	refs   []string // SQL of their ids
-	guards []string
-	fields []string // the columns that it reads, by key
-	checks []lookupCheck
-	links  []string // those that a change may have given another row, which must be there
+	depth   int // 1 for a row that is found through another one
+	of      *physical.Table
+	refs    []string // SQL of their ids
+	guards  []string
+	fields  []string // the columns that it reads, by key
+	checks  []lookupCheck
+	links   []string // those that a change may have given another row, which must be there
+	matches []models.Match
+	changes bool // then will change the row
+}
+
+// find is the lookup for table of, a new one if there is none yet.
+func (w *statusWriter) find(depth int, of *physical.Table) *lookup {
+	for _, l := range w.lookups {
+		if l.depth == depth && l.of == of {
+			return l
+		}
+	}
+	l := &lookup{depth: depth, of: of}
+	w.lookups = append(w.lookups, l)
+	return l
+}
+
+func addNew(to *[]string, vs ...string) {
+	for _, v := range vs {
+		if !slices.Contains(*to, v) {
+			*to = append(*to, v)
+		}
+	}
 }
 
 type lookupCheck struct {
@@ -212,28 +242,10 @@ func (w *statusWriter) ref(link, row string) string {
 // row is refused as the foreign key would, whatever the reason. That also refuses
 // a request that lists a child before its new parent; the other way round works.
 func (w *statusWriter) linked(depth int, row string, uses ...ruleUse) {
-	var all []*lookup
-	find := func(depth int, of *physical.Table) *lookup {
-		for _, l := range all {
-			if l.depth == depth && l.of == of {
-				return l
-			}
-		}
-		l := &lookup{depth: depth, of: of}
-		all = append(all, l)
-		return l
-	}
-	addNew := func(to *[]string, vs ...string) {
-		for _, v := range vs {
-			if !slices.Contains(*to, v) {
-				*to = append(*to, v)
-			}
-		}
-	}
 	for _, u := range uses {
 		for _, c := range u.list {
 			of := statusOwner(w.s, w.t, c.Link)
-			if c.Link == "" || c.Others || of == nil {
+			if c.Link == "" || of == nil {
 				continue
 			}
 			changed := row == "OLD" && slices.Contains(u.rows, "NEW")
@@ -244,7 +256,7 @@ func (w *statusWriter) linked(depth int, row string, uses ...ruleUse) {
 			if w.join() && c.Link != "owner" {
 				// The record is locked first, so its link stays what it is.
 				far = 1
-				record := find(0, w.s.Table(w.t.Model))
+				record := w.find(0, w.s.Table(w.t.Model))
 				for _, r := range u.rows {
 					addNew(&record.refs, w.ref("owner", r))
 				}
@@ -253,22 +265,25 @@ func (w *statusWriter) linked(depth int, row string, uses ...ruleUse) {
 					addNew(&record.links, "owner")
 				}
 			}
-			l := find(far, of)
+			l := w.find(far, of)
 			if changed && far == 0 {
 				addNew(&l.links, c.Link)
 			}
 			addNew(&l.refs, refs...)
 			addNew(&l.guards, guard)
-			addNew(&l.fields, c.Field)
+			if !c.Others {
+				addNew(&l.fields, c.Field)
+			}
 			l.checks = append(l.checks, lookupCheck{u.key, guard, refs, c})
 		}
 	}
-	slices.SortStableFunc(all, func(a, b *lookup) int {
+	slices.SortStableFunc(w.lookups, func(a, b *lookup) int {
 		return cmp.Or(cmp.Compare(a.depth, b.depth), strings.Compare(a.of.Key, b.of.Key))
 	})
-	for _, l := range all {
+	for _, l := range w.lookups {
 		w.lookup(depth, row, l)
 	}
+	w.lookups = nil
 }
 
 func (w *statusWriter) lookup(depth int, row string, l *lookup) {
@@ -281,6 +296,16 @@ func (w *statusWriter) lookup(depth int, row string, l *lookup) {
 	for i, f := range l.fields {
 		read = append(read, fmt.Sprintf("%s::text AS s%d", column("r", l.of, f), i+1))
 	}
+	if slices.ContainsFunc(l.checks, func(c lookupCheck) bool { return c.c.Others }) {
+		// A row that a program added has nobody there, so this is NULL.
+		read = append(read, fmt.Sprintf("%s = %s AS own", column("r", l.of, physical.AuthorKey), column(row, w.t, physical.AuthorKey)))
+	}
+	for i, m := range l.matches {
+		// As JSON any two types can be compared: enums of two types, or fields that
+		// are of two types for a moment, between two steps. 1.0 is 1.00 there, and
+		// 24 hours aren't a day.
+		read = append(read, fmt.Sprintf("pg_catalog.to_jsonb(%s) IS NOT DISTINCT FROM pg_catalog.to_jsonb(%s) AS m%d", column("r", l.of, m.Of), column(row, w.t, m.Field), i+1))
+	}
 	where, order := column("r", l.of, "id")+" = "+l.refs[0], ""
 	if len(l.refs) > 1 {
 		where = column("r", l.of, "id") + " = ANY (ARRAY[" + strings.Join(l.refs, ", ") + "])"
@@ -292,7 +317,11 @@ func (w *statusWriter) lookup(depth int, row string, l *lookup) {
 	if len(l.links) > 0 {
 		w.line(depth, "seen := '{}';")
 	}
-	w.line(depth, "FOR k IN SELECT %s FROM %s r WHERE %s%s FOR SHARE LOOP", strings.Join(read, ", "), fullName(l.of), where, order)
+	lock := "SHARE"
+	if l.changes { // or each of two requests could hold the lock that the other waits for
+		lock = "NO KEY UPDATE"
+	}
+	w.line(depth, "FOR k IN SELECT %s FROM %s r WHERE %s%s FOR %s LOOP", strings.Join(read, ", "), fullName(l.of), where, order, lock)
 	if len(l.links) > 0 {
 		w.line(depth+1, "seen := seen || k.id::uuid;")
 	}
@@ -304,12 +333,34 @@ func (w *statusWriter) lookup(depth int, row string, l *lookup) {
 		if len(c.refs) < len(l.refs) {
 			cond += "k.id IN (" + strings.Join(c.refs, ", ") + ") AND "
 		}
+		if c.c.Others {
+			w.line(depth+1, "IF %sk.own THEN", cond)
+			w.line(depth+2, "own := %s;", text(fmt.Sprintf(`%s: "%s" is yourself, and "%s" of %s allows only "others"`, l.of.Key, c.c.Field, c.key, w.t.Model)))
+			w.line(depth+1, "END IF;")
+			continue
+		}
 		now := fmt.Sprintf("k.s%d", slices.Index(l.fields, c.c.Field)+1)
+		if w.later {
+			cond = "wrong IS NULL AND " + cond
+		}
 		w.line(depth+1, "IF %s(%s = ANY (%s)) IS NOT TRUE THEN", cond, now, texts(c.c.Values))
-		w.refuse(depth+2, "wrong_status", l.of, c.c.Field, now, c.key, allowedText(c.c.Values))
+		if w.later {
+			w.line(depth+2, "wrong := %s;", w.detail(l.of, c.c.Field, now, c.key, allowedText(c.c.Values)))
+		} else {
+			w.refuse(depth+2, "wrong_status", l.of, c.c.Field, now, c.key, allowedText(c.c.Values))
+		}
 		w.line(depth+1, "END IF;")
 	}
-	if len(l.checks)+len(l.links) == 0 {
+	for i, m := range l.matches {
+		cond := ""
+		if len(l.refs) > 1 {
+			cond = "k.id = " + w.ref(m.Link, row) + " AND "
+		}
+		w.line(depth+1, "IF %sNOT k.m%d THEN", cond, i+1)
+		w.line(depth+2, "changed := %s;", text(fmt.Sprintf(`%s: "%s" is not what "%s" of %s is now`, w.t.Key, m.Field, m.Of, l.of.Key)))
+		w.line(depth+1, "END IF;")
+	}
+	if len(l.checks)+len(l.links)+len(l.matches) == 0 {
 		w.line(depth+1, "NULL;") // only locked
 	}
 	w.line(depth, "END LOOP;")
@@ -332,11 +383,13 @@ func always(string) string { return "" }
 // deleted, "" for none.
 func (w *statusWriter) rules() string {
 	r := w.t.Status
-	add, del := ruleUse{key: "add", list: r.Add}, ruleUse{key: "delete", list: r.Delete, guard: always, rows: []string{"OLD"}}
+	// "others" is about the moment a row is added, and its link stays.
+	adds := slices.DeleteFunc(slices.Clone(r.Add), func(c models.Condition) bool { return c.Others })
+	add, del := ruleUse{key: "add", list: adds}, ruleUse{key: "delete", list: r.Delete, guard: always, rows: []string{"OLD"}}
 	if w.join() { // whatever is done to a link changes its record
 		del.key, del.list = "change", r.Change
 	}
-	if len(r.Add)+len(r.Change)+len(r.Moves)+len(del.list) == 0 {
+	if len(adds)+len(r.Change)+len(r.Moves)+len(r.Needs)+len(del.list) == 0 {
 		return ""
 	}
 	w.line(1, "IF TG_OP = 'DELETE' THEN")
@@ -355,6 +408,7 @@ func (w *statusWriter) rules() string {
 		declare = append(declare, "moves text[]")
 		w.moves()
 	}
+	w.needs()
 	add.rows = []string{"NEW"}
 	add.guard = func(link string) string {
 		return fmt.Sprintf("%s IS DISTINCT FROM %s", w.ref(link, "NEW"), w.ref(link, "OLD"))
@@ -408,17 +462,95 @@ func (w *statusWriter) moves() {
 	}
 }
 
-// added is the body of the function that looks at a new row, "" for none.
+// needs looks at the rows below when the status becomes one that needs something
+// of them. This row is locked by now, and whoever adds or changes one below locks
+// it too, so either waits for the other, and then sees what that did. At a
+// stricter isolation level than READ COMMITTED it wouldn't see it.
+func (w *statusWriter) needs() {
+	for i, n := range w.t.Status.Needs {
+		was, is := column("OLD", w.t, n.Status)+"::text", column("NEW", w.t, n.Status)+"::text"
+		first := i == 0 || w.t.Status.Needs[i-1].Status != n.Status || w.t.Status.Needs[i-1].To != n.To
+		last := i == len(w.t.Status.Needs)-1 || w.t.Status.Needs[i+1].Status != n.Status || w.t.Status.Needs[i+1].To != n.To
+		if first {
+			w.line(1, "IF %s = %s AND %s IS DISTINCT FROM %s THEN", is, text(n.To), is, was)
+			w.line(2, "IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN")
+			w.line(3, "RAISE EXCEPTION USING ERRCODE = 'PT500', MESSAGE = 'needs_read_committed', DETAIL = %s;",
+				text(fmt.Sprintf(`%s: "%s" can become "%s" only in a transaction that is READ COMMITTED`, w.t.Key, n.Status, n.To)))
+			w.line(2, "END IF;")
+		}
+		below, id := w.s.Table(n.Below), column("OLD", w.t, "id")
+		where := column("b", below, n.Link) + " = " + id
+		if below.Column(physical.WorkspaceKey) != nil {
+			where = column("b", below, physical.WorkspaceKey) + " = " + column("OLD", w.t, physical.WorkspaceKey) + " AND " + where
+		}
+		unready := func(row string, t *physical.Table) string {
+			return fmt.Sprintf("(%s::text = ANY (%s)) IS NOT TRUE", column(row, t, n.Field), texts(n.Values))
+		}
+		self := ""
+		if below.Key == w.t.Key { // a row below itself counts as it is about to be
+			where += " AND " + column("b", below, "id") + " <> " + id
+			self = fmt.Sprintf(" OR %s = %s AND %s", column("NEW", w.t, n.Link), id, unready("NEW", w.t))
+		}
+		w.line(2, "IF EXISTS (SELECT FROM %s b WHERE %s AND %s)%s THEN", fullName(below), where, unready("b", below), self)
+		w.line(3, "RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'not_ready', DETAIL = pg_catalog.concat(%s, %s, %s);",
+			text(fmt.Sprintf(`%s: "%s" is "`, w.t.Key, n.Status)), was,
+			text(fmt.Sprintf(`", and "%s" needs "%s" of every %s below to be one of `, n.To, n.Field, n.Below)+`"`+strings.Join(n.Values, `", "`)+`"`))
+		w.line(2, "END IF;")
+		if last {
+			w.line(1, "END IF;")
+		}
+	}
+}
+
+// added is the body of the function that looks at a new row, "" for none, and
+// gives the linked one its status. Of several errors the first is that the
+// linked row is one's own, and the last that it has changed.
 func (w *statusWriter) added() string {
-	use := ruleUse{"add", w.t.Status.Add, always, []string{"NEW"}}
+	r := w.t.Status
+	use := ruleUse{"add", r.Add, always, []string{"NEW"}}
 	if w.join() {
-		use.key, use.list = "change", w.t.Status.Change
+		use.key, use.list = "change", r.Change
+	}
+	own := slices.ContainsFunc(r.Add, func(c models.Condition) bool { return c.Others })
+	w.later = own || len(r.Matches) > 0
+	for _, m := range r.Matches {
+		l := w.find(0, statusOwner(w.s, w.t, m.Link))
+		addNew(&l.refs, w.ref(m.Link, "NEW"))
+		addNew(&l.guards, "")
+		l.matches = append(l.matches, m)
+	}
+	if r.Then != nil {
+		l := w.find(0, statusOwner(w.s, w.t, r.Then.Link))
+		addNew(&l.refs, w.ref(r.Then.Link, "NEW"))
+		addNew(&l.guards, "")
+		l.changes = true
 	}
 	if w.linked(1, "NEW", use); len(w.lines) == 0 {
 		return ""
 	}
+	declare := []string{"k record"}
+	raise := func(name, status, code string) {
+		declare = append(declare, name+" text")
+		w.line(1, "IF %s IS NOT NULL THEN", name)
+		w.line(2, "RAISE EXCEPTION USING ERRCODE = '%s', MESSAGE = '%s', DETAIL = %s;", status, code, name)
+		w.line(1, "END IF;")
+	}
+	if own {
+		raise("own", "PT403", "not_your_own")
+	}
+	if w.later && slices.ContainsFunc(r.Add, func(c models.Condition) bool { return !c.Others }) {
+		raise("wrong", "PT409", "wrong_status")
+	}
+	if len(r.Matches) > 0 {
+		raise("changed", "PT409", "changed_meanwhile")
+	}
+	if r.Then != nil {
+		of := statusOwner(w.s, w.t, r.Then.Link)
+		w.line(1, "UPDATE %s r SET %s = %s::text WHERE %s = %s AND %s = %s;", fullName(of), physical.Quote(of.Column(r.Then.Status).Name), column("NEW", w.t, r.Then.From),
+			column("r", of, physical.WorkspaceKey), column("NEW", w.t, physical.WorkspaceKey), column("r", of, "id"), w.ref(r.Then.Link, "NEW"))
+	}
 	w.line(1, "RETURN NULL;")
-	return w.body("k record")
+	return w.body(declare...)
 }
 
 // since is the body of the function that fills in and empties times, "" for

@@ -125,12 +125,31 @@ CREATE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON "public"."expenses_dec
 CREATE FUNCTION "scalars_rules"."expenses:decision added"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
+  own text;
+  wrong text;
+  changed text;
 BEGIN
-  FOR k IN SELECT r."id" AS id, r."status"::text AS s1 FROM "public"."expenses_expense" r WHERE r."workspace_id" = NEW."workspace_id" AND r."id" = NEW."expense_id" FOR SHARE LOOP
-    IF (k.s1 = ANY (ARRAY['submitted']::text[])) IS NOT TRUE THEN
-      RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = pg_catalog.concat('expenses:expense: "status" is "', k.s1, '", and "add" of expenses:decision allows only ', '"submitted"');
+  FOR k IN SELECT r."id" AS id, r."status"::text AS s1, r."created_by" = NEW."created_by" AS own, pg_catalog.to_jsonb(r."amount_cents") IS NOT DISTINCT FROM pg_catalog.to_jsonb(NEW."amount_cents") AS m1 FROM "public"."expenses_expense" r WHERE r."workspace_id" = NEW."workspace_id" AND r."id" = NEW."expense_id" FOR NO KEY UPDATE LOOP
+    IF wrong IS NULL AND (k.s1 = ANY (ARRAY['submitted']::text[])) IS NOT TRUE THEN
+      wrong := pg_catalog.concat('expenses:expense: "status" is "', k.s1, '", and "add" of expenses:decision allows only ', '"submitted"');
+    END IF;
+    IF k.own THEN
+      own := 'expenses:expense: "created_by" is yourself, and "add" of expenses:decision allows only "others"';
+    END IF;
+    IF NOT k.m1 THEN
+      changed := 'expenses:decision: "amount_cents" is not what "amount_cents" of expenses:expense is now';
     END IF;
   END LOOP;
+  IF own IS NOT NULL THEN
+    RAISE EXCEPTION USING ERRCODE = 'PT403', MESSAGE = 'not_your_own', DETAIL = own;
+  END IF;
+  IF wrong IS NOT NULL THEN
+    RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_status', DETAIL = wrong;
+  END IF;
+  IF changed IS NOT NULL THEN
+    RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'changed_meanwhile', DETAIL = changed;
+  END IF;
+  UPDATE "public"."expenses_expense" r SET "status" = NEW."decision"::text WHERE r."workspace_id" = NEW."workspace_id" AND r."id" = NEW."expense_id";
   RETURN NULL;
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."expenses:decision added"() FROM PUBLIC;

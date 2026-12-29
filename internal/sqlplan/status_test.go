@@ -1,6 +1,7 @@
 package sqlplan_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -25,16 +26,17 @@ const (
 		"tags":{"type":"link","to":"tag","many":true}
 	},
 	"decision":{
-		"$db":{"add":{"expense.status":["submitted"]},"delete":"never"},
+		"$db":{"add":{"expense.status":["submitted"],"expense.created_by":"others"},"then":{"expense.status":"decision"},"delete":"never"},
 		"expense":{"type":"link","to":"expense","$db":{"set":"once","on_delete":"cascade"}},
 		"decision":{"type":"enum","values":["approved","rejected"],"$db":{"set":"once"}},
-		"amount_cents":{"type":"int32","$db":{"set":"once"}}
+		"amount_cents":{"type":"int32","$db":{"set":"once","matches":"expense.amount_cents"}}
 	}}`
 	inspections = `{"template":{"title":"string","archived":{"type":"boolean","$db":{"default":false}}},"photo":{"name":"string"},
 	"inspection":{
 		"$db":{"add":{"template.archived":[false]},"change":{"status":["draft"]},"delete":{"status":["draft"]}},
 		"template":{"type":"link","to":"template","nullable":true,"$db":{"set":"once"}},
-		"status":{"type":"enum","values":["draft","finished"],"$db":{"default":"draft","set":"later","moves":{"draft":["finished"]}}}
+		"status":{"type":"enum","values":["draft","finished"],"$db":{"default":"draft","set":"later","moves":{"draft":["finished"]},
+			"needs":{"finished":{"answer.result":["ok","problem","not_applicable"]}}}}
 	},
 	"answer":{
 		"$db":{"add":{"inspection.status":["draft"]},"change":{"inspection.status":["draft"]},"delete":{"inspection.status":["draft"]}},
@@ -108,6 +110,31 @@ func TestStatusLocksInOrder(t *testing.T) {
 	}
 }
 
+// A table gets its trigger also for one of these settings alone.
+func TestStatusAlone(t *testing.T) {
+	const p = `"p":{"s":{"type":"enum","values":["on","off"]%s},"n":"int32"}`
+	for name, c := range map[string]struct {
+		needs, model string
+		want         []string
+		table, no    string
+	}{
+		"others":  {``, `{"$db":{"add":{"up.created_by":"others"}},"up":{"type":"link","to":"p","$db":{"set":"once"}}}`, []string{`"d:m added"`, "not_your_own", "FOR SHARE"}, "d:m", `"d:m rules"`},
+		"matches": {``, `{"up":{"type":"link","to":"p","$db":{"set":"once"}},"n":{"type":"int32","$db":{"set":"once","matches":"up.n"}}}`, []string{`"d:m added"`, "changed_meanwhile", "FOR SHARE"}, "d:m", `"d:m rules"`},
+		"needs":   {`,"$db":{"needs":{"off":{"m.ok":[true]}}}`, `{"$db":{"add":{"up.s":["on"]},"change":{"up.s":["on"]}},"up":{"type":"link","to":"p"},"ok":"boolean"}`, []string{`"d:p rules"`, "not_ready"}, "d:p", `"d:p added"`},
+	} {
+		s := schemaOf(t, `{"$db":{"access":"workspace"},"d":{`+fmt.Sprintf(p, c.needs)+`,"m":`+c.model+`}}`)
+		got := strings.Join(sqlplan.StatusSQL(s, s.Table(c.table), "scalars_rules"), ";\n")
+		for _, want := range c.want {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: no %q in\n%s", name, want, got)
+			}
+		}
+		if strings.Contains(got, c.no) {
+			t.Errorf("%s: %q in\n%s", name, c.no, got)
+		}
+	}
+}
+
 func TestNeverDeletedIsNoRight(t *testing.T) {
 	s := schemaOf(t, `{"$db":{"access":"workspace"},"expenses":`+expenses+`}`)
 	for key, can := range map[string]bool{"expenses:expense": true, "expenses:decision": false, "expenses:expense.tags": true} {
@@ -128,7 +155,9 @@ func TestNeverDeletedIsNoRight(t *testing.T) {
 }
 
 const statusModels = `{"p":{"$db":{"change":{"s":["on"]}},"s":{"type":"enum","values":["on","off"]},"n":"string"},
-	"c":{"$db":{"add":{"up.s":["on"]}},"up":{"type":"link","to":"p"}},"other":{"n":"string"}}`
+	"c":{"$db":{"add":{"up.s":["on"]}},"up":{"type":"link","to":"p"}},"other":{"n":"string"},
+	"q":{"s":{"type":"enum","values":["on","off"],"$db":{"needs":{"off":{"below.ok":[true]}}}}},
+	"below":{"$db":{"add":{"up.s":["on"]},"change":{"up.s":["on"]}},"up":{"type":"link","to":"q"},"ok":"boolean"}}`
 
 func statusPlan(t *testing.T, up string) string {
 	t.Helper()
@@ -149,6 +178,8 @@ func TestStatusIsWrittenOnce(t *testing.T) {
 			[]string{`"d:p rules"`}, []string{`"d:c rules"`, `SCHEMA "scalars_rules"`}},
 		"the status": {`{"kind":"rename_field","domain":"d","model":"p","from":"s","to":"z","rewrites":[]}`,
 			[]string{`"d:p rules"`, `"d:c rules"`, `"d:c added"`}, []string{`SCHEMA "scalars_rules"`}},
+		"what the rows below need": {`{"kind":"rename_field","domain":"d","model":"below","from":"ok","to":"fine","rewrites":[]}`,
+			[]string{`"d:q rules"`, `"d:below rules"`}, []string{`"d:p rules"`, `"d:c rules"`}},
 		"a model": {`{"kind":"remove_model","domain":"d","name":"c","definition":{"$db":{"add":{"up.s":["on"]}},"up":{"type":"link","to":"p"}},"index":1}`,
 			[]string{`DROP FUNCTION "scalars_rules"."d:c rules"()`, `DROP FUNCTION "scalars_rules"."d:c added"()`}, []string{"CREATE FUNCTION", `"d:p rules"`, `SCHEMA "scalars_rules"`}},
 		"the last rule goes": {`{"kind":"remove_domain","name":"d","contents":` + statusModels + `}`,

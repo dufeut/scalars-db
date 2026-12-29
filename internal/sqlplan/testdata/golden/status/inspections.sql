@@ -24,6 +24,14 @@ BEGIN
       RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'wrong_move', DETAIL = pg_catalog.concat('inspections:inspection: "status" is "', OLD."status"::text, '", and "moves" of inspections:inspection allows only ', CASE WHEN moves = '{}' THEN 'nothing' ELSE '"' || pg_catalog.array_to_string(moves, '", "') || '"' END);
     END IF;
   END IF;
+  IF NEW."status"::text = 'finished' AND NEW."status"::text IS DISTINCT FROM OLD."status"::text THEN
+    IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+      RAISE EXCEPTION USING ERRCODE = 'PT500', MESSAGE = 'needs_read_committed', DETAIL = 'inspections:inspection: "status" can become "finished" only in a transaction that is READ COMMITTED';
+    END IF;
+    IF EXISTS (SELECT FROM "public"."inspections_answer" b WHERE b."workspace_id" = OLD."workspace_id" AND b."inspection_id" = OLD."id" AND (b."result"::text = ANY (ARRAY['ok', 'problem', 'not_applicable']::text[])) IS NOT TRUE) THEN
+      RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'not_ready', DETAIL = pg_catalog.concat('inspections:inspection: "status" is "', OLD."status"::text, '", and "finished" needs "result" of every inspections:answer below to be one of "ok", "problem", "not_applicable"');
+    END IF;
+  END IF;
   IF NEW."template_id" IS DISTINCT FROM OLD."template_id" THEN
     seen := '{}';
     FOR k IN SELECT r."id" AS id, r."archived"::text AS s1 FROM "public"."inspections_template" r WHERE r."workspace_id" = OLD."workspace_id" AND r."id" = NEW."template_id" FOR SHARE LOOP

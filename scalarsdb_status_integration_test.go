@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	scalarsdb "github.com/dufeut/scalars-db"
 	at "github.com/dufeut/scalars-db/internal/accesstest"
@@ -63,19 +64,23 @@ const (
 	}}`
 	wrongStatus = "PT409 wrong_status"
 	wrongMove   = "PT409 wrong_move"
+	notReady    = "PT409 not_ready"
+	changedNow  = "PT409 changed_meanwhile"
+	notYourOwn  = "PT403 not_your_own"
+	wrongLevel  = "PT500 needs_read_committed"
 )
 
 // statusDB is a database with people in the workspace ws, named like their
 // roles, and "boss", who owns it.
 type statusDB struct {
-	t    *testing.T
-	pool *pgxpool.Pool
-	ws   string
+	t           *testing.T
+	pool, admin *pgxpool.Pool
+	ws          string
 }
 
 func newStatusDB(t *testing.T, env string, raw []byte, to *int) statusDB {
 	t.Helper()
-	pool, _ := at.New(t, env)
+	pool, admin := at.New(t, env)
 	mustRun(t, pool, ownJob(raw, to))
 	if _, err := scalarsdb.ApplyRoles(t.Context(), rolesOf(`{"all":{"*":"full"},"own":{"*":{"read":"all","add":"all","change":"own","delete":"own"}},"reader":{"*":"read"}}`), false, pool); err != nil {
 		t.Fatal(err)
@@ -88,7 +93,7 @@ func newStatusDB(t *testing.T, env string, raw []byte, to *int) statusDB {
 		exec(t, pool, `INSERT INTO scalars_access.org_members SELECT id, $1, 'member' FROM scalars_access.orgs`, p)
 		exec(t, pool, `INSERT INTO scalars_access.members (workspace_id, user_id, roles) VALUES ($1, $2, ARRAY[$2])`, ws, p)
 	}
-	return statusDB{t, pool, ws}
+	return statusDB{t, pool, admin, ws}
 }
 
 func (s statusDB) owner(sql string) {
@@ -460,6 +465,500 @@ func TestStatusUpsert(t *testing.T) {
 	}
 }
 
+// The samples of the design again, with an amount that may be empty in a decision,
+// and an answer that needs two things and may move to another inspection.
+const (
+	approvals = `{"expense":{
+		"$db":{"change":{"status":["draft"]},"delete":{"status":["draft","rejected"]}},
+		"title":"string","amount_cents":"int32",
+		"status":{"type":"enum","values":["draft","submitted","approved","rejected"],
+			"$db":{"default":"draft","set":"later","moves":{"draft":["submitted"],"submitted":["draft"],"rejected":["draft"]}}},
+		"closed_at":{"type":"date_time","nullable":true,"$db":{"set":"never","since":{"status":["approved","rejected"]}}}
+	},
+	"decision":{
+		"$db":{"add":{"expense.status":["submitted"],"expense.created_by":"others"},"then":{"expense.status":"decision"},"delete":"never"},
+		"expense":{"type":"link","to":"expense","$db":{"set":"once","on_delete":"cascade"}},
+		"decision":{"type":"enum","values":["approved","rejected"],"$db":{"set":"once"}},
+		"amount_cents":{"type":"int32","nullable":true,"$db":{"set":"once","matches":"expense.amount_cents"}}
+	}}`
+	finishing = `{"photo":{"name":"string"},"inspection":{
+		"$db":{"change":{"status":["draft"]},"delete":{"status":["draft"]}},
+		"title":"string","tags":{"type":"link","to":"photo","many":true},
+		"status":{"type":"enum","values":["draft","finished"],
+			"$db":{"default":"draft","set":"later","moves":{"draft":["finished"]},"needs":{"finished":{"answer.result":["ok","problem"],"answer.seen":[true]}}}}
+	},
+	"answer":{
+		"$db":{"add":{"inspection.status":["draft"]},"change":{"inspection.status":["draft"]},"delete":{"inspection.status":["draft"]}},
+		"inspection":{"type":"link","to":"inspection","$db":{"on_delete":"cascade"}},
+		"result":{"type":"enum","values":["ok","problem","open"],"nullable":true},
+		"seen":{"type":"boolean","nullable":true,"$db":{"default":true}},
+		"photos":{"type":"link","to":"photo","many":true}
+	}}`
+	toDecide = `INSERT INTO d_expense (workspace_id, id, title, amount_cents, status, created_by) VALUES ($ws, #10, 'draft', 700, 'draft', 'own'),
+		($ws, #11, 'sent', 700, 'submitted', 'own'), ($ws, #12, 'boss', 700, 'submitted', 'boss'), ($ws, #13, 'a program', 700, 'submitted', NULL), ($ws, #20, 'more', 700, 'submitted', 'own')`
+	toFinish = `INSERT INTO d_photo (workspace_id, id, name) VALUES ($ws, #30, 'p');
+		INSERT INTO d_inspection (workspace_id, id, title) VALUES ($ws, #10, 'answered'), ($ws, #11, 'empty'), ($ws, #12, 'nothing'), ($ws, #13, 'unseen');
+		INSERT INTO d_answer (workspace_id, id, inspection_id, result, seen) VALUES ($ws, #20, #10, 'ok', true), ($ws, #21, #10, 'problem', true),
+			($ws, #22, #11, 'ok', true), ($ws, #23, #11, NULL, true), ($ws, #30, #13, 'ok', NULL)`
+)
+
+// decides adds a decision.
+func decides(expense, decision, amount string) string {
+	return `INSERT INTO d_decision (expense_id, decision, amount_cents) VALUES (` + expense + `, '` + decision + `', ` + amount + `)`
+}
+
+func TestDecision(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		raw := inWorkspaces(approvals)
+		s := newStatusDB(t, env, raw, nil)
+		s.owner(toDecide)
+		if _, err := scalarsdb.ApplyRoles(t.Context(), rolesOf(`{"all":{"*":"full"},"own":{"*":{"read":"all","add":"all","change":"own","delete":"own"}},
+			"reader":{"*":"read"},"approver":{"*":"read","d:decision":{"read":"all","add":"all"}}}`), false, s.pool); err != nil {
+			t.Fatal(err)
+		}
+		exec(t, s.pool, `INSERT INTO scalars_access.org_members SELECT id, 'approver', 'member' FROM scalars_access.orgs`)
+		exec(t, s.pool, `INSERT INTO scalars_access.members (workspace_id, user_id, roles) VALUES ($1, 'approver', '{approver}')`, s.ws)
+		is := func(id, status, closed string) string {
+			return `SELECT FROM d_expense WHERE id = ` + id + ` AND status = '` + status + `' AND closed_at ` + closed
+		}
+		for _, who := range []string{"approver", "all"} {
+			s.try(who, 1, decides("#11", "approved", "700"))
+			s.try(who, 1, decides("#11", "approved", "700"), is("#11", "approved", "= now()"))
+			s.try(who, 1, decides("#11", "rejected", "700"), is("#11", "rejected", "= now()"))
+			s.try(who, wrongStatus, decides("#11", "rejected", "700"), decides("#11", "approved", "700"))
+			s.try(who, wrongStatus, decides("#11", "rejected", "700")+`, (#11, 'approved', 700)`)
+			s.try(who, 2, decides("#11", "rejected", "700")+`, (#20, 'approved', 700)`)
+			s.try(who, 1, decides("#13", "approved", "700")) // nobody's
+			s.try(who, wrongStatus, decides("#10", "approved", "700"))
+			for _, amount := range []string{"699", "NULL"} {
+				s.try(who, changedNow, decides("#11", "approved", amount))
+			}
+			s.try(who, "23503", decides("#40", "approved", "700"))
+		}
+		s.try("approver", "PT403 not_allowed", `UPDATE d_expense SET status = 'draft' WHERE id = #11`)
+		s.try("own", wrongMove, `UPDATE d_expense SET status = 'approved' WHERE id = #11`)
+		s.try("reader", "PT403 not_allowed", decides("#11", "approved", "700"))
+		s.try("own", notYourOwn, decides("#11", "approved", "700"))
+		s.try("boss", notYourOwn, decides("#12", "approved", "700"))
+		s.try("all", 1, decides("#12", "approved", "700"))
+		// One's own comes first, then the status, then the amount.
+		s.try("own", notYourOwn, decides("#10", "approved", "1"))
+		s.try("boss", wrongStatus, decides("#10", "approved", "1"))
+
+		says := func(who, sql string, want, not string) {
+			t.Helper()
+			_, err := at.By(who, s.ws).Exec(s.pool, ids(sql))
+			if d := detail(err); !strings.Contains(d, want) || strings.Contains(d, not) {
+				t.Errorf("the detail: %q (%v)", d, err)
+			}
+		}
+		says("all", decides("#11", "approved", "699"), `"amount_cents"`, "700")
+		says("own", decides("#11", "approved", "700"), `d:expense: "created_by"`, "submitted")
+		says("all", decides("#10", "approved", "700"), `d:expense: "status" is "draft"`, "700")
+
+		s.owner(`UPDATE d_expense SET status = 'submitted' WHERE id = #10`)
+		s.owner(`INSERT INTO d_decision (workspace_id, id, expense_id, decision) VALUES ($ws, #30, #10, 'approved')`) // the owner's login isn't bound
+		if got := one(t, s.pool, ids(`SELECT status FROM d_expense WHERE id = #10`)); got != "submitted" {
+			t.Errorf("a program's decision made it %s", got)
+		}
+		wantClosed(t, s.pool)
+		noDrift(t, s.pool, raw)
+	})
+}
+
+// Errors come in their order also when each is about another row.
+func TestDecisionOnTwo(t *testing.T) {
+	const thing = `{"$db":{"access":"workspace"},"open":"boolean","n":{"type":"int32","$db":{"default":1}}}`
+	raw := inWorkspaces(`{"a":` + thing + `,"b":` + thing + `,"m":{"$db":{"add":{"x.open":[true],"z.open":[true],"y.created_by":"others"}},
+		"x":{"type":"link","to":"a","$db":{"set":"once"}},"y":{"type":"link","to":"b","$db":{"set":"once"}},"z":{"type":"link","to":"b","nullable":true,"$db":{"set":"once"}},
+		"n":{"type":"int32","$db":{"set":"once","matches":"x.n"}}}}`)
+	onBoth(t, func(t *testing.T, env string) {
+		s := newStatusDB(t, env, raw, nil)
+		for _, m := range []string{"a", "b"} {
+			s.owner(`INSERT INTO d_` + m + ` (workspace_id, id, open, created_by) VALUES ($ws, #10, true, 'own'), ($ws, #11, false, 'own'), ($ws, #12, true, 'all')`)
+		}
+		add := func(x, y, z, n string) string {
+			return `INSERT INTO d_m (x_id, y_id, z_id, n) VALUES (` + strings.Join([]string{x, y, z, n}, ", ") + `)`
+		}
+		s.try("all", 1, add("#10", "#10", "#12", "1")) // z may be one's own, and y closed
+		s.try("all", 1, add("#10", "#11", "NULL", "1"))
+		s.try("all", notYourOwn, add("#11", "#12", "#11", "2"))
+		s.try("all", wrongStatus, add("#11", "#10", "NULL", "2"))
+		s.try("all", wrongStatus, add("#10", "#10", "#11", "2"))
+		s.try("all", changedNow, add("#10", "#10", "#12", "2"))
+	})
+}
+
+// matches compares whatever can be stored in one column, and empty is a value.
+func TestMatches(t *testing.T) {
+	type field struct{ def, same, other string }
+	fields := map[string]field{
+		"decimal":  {`{"type":"decimal"%s}`, `1.50`, `1.51`},
+		"digits":   {`{"type":"decimal","precision":9,"scale":2%s}`, `1.5`, `1.51`},
+		"text":     {`{"type":"string"%s}`, `'a'`, `'A'`},
+		"time":     {`{"type":"duration"%s}`, `'1 day'`, `'24 hours'`},
+		"moment":   {`{"type":"date_time"%s}`, `'2020-01-01T01:00+01'`, `'2020-01-01T01:00Z'`},
+		"bytes":    {`{"type":"binary"%s}`, `'\x01'`, `'\x02'`},
+		"float":    {`{"type":"float64"%s}`, `0.1`, `0.10000000000000002`},
+		"link":     {`{"type":"link","to":"tag"%s}`, `#30`, `#31`},
+		"kind":     {`{"type":"enum","values":["x","y"]%s}`, `'x'`, `'y'`},
+		"yes":      {`{"type":"boolean"%s}`, `true`, `false`},
+		"list":     {`{"type":"array","items":"int32"%s}`, `'{1,2}'`, `'{2,1}'`},
+		"times":    {`{"type":"array","items":"duration"%s}`, `'{1 day}'`, `'{24 hours}'`},
+		"netmask":  {`{"type":"cidr"%s}`, `'10.0.0.0/8'`, `'10.0.0.0/9'`},
+		"any_date": {`{"type":"date"%s}`, `'2020-01-01'`, `'2020-01-02'`},
+	}
+	with := func(def string, settings ...string) string {
+		more := `,"nullable":true`
+		if strings.Contains(def, "array") {
+			settings = append(settings, `"store":"array"`)
+		}
+		if len(settings) > 0 {
+			more += `,"$db":{` + strings.Join(settings, ",") + `}`
+		}
+		return fmt.Sprintf(def, more)
+	}
+	var of, own []string
+	for name, f := range fields {
+		of = append(of, `"`+name+`":`+with(f.def))
+		own = append(own, `"my_`+name+`":`+with(f.def, `"set":"once"`, `"matches":"up.`+name+`"`))
+	}
+	models := `{"tag":{"name":"string"},"p":{` + strings.Join(of, ",") + `},"m":{"up":{"type":"link","to":"p","nullable":true,"$db":{"set":"once"}},` + strings.Join(own, ",") + `}}`
+	raw := inWorkspaces(models)
+	onBoth(t, func(t *testing.T, env string) {
+		s := newStatusDB(t, env, raw, nil)
+		s.owner(`INSERT INTO d_tag (workspace_id, id, name) VALUES ($ws, #30, 't'), ($ws, #31, 'u')`)
+		s.owner(`INSERT INTO d_p (workspace_id, id) VALUES ($ws, #10), ($ws, #11)`)
+		column := func(name string) string {
+			if name == "link" {
+				return "link_id"
+			}
+			return name
+		}
+		all, values := `INSERT INTO d_m (up_id`, `) VALUES (#11`
+		for name, f := range fields {
+			c := column(name)
+			s.owner(`UPDATE d_p SET ` + c + ` = ` + f.same + ` WHERE id = #11`)
+			all, values = all+`, my_`+c, values+`, `+f.same
+			s.try("boss", changedNow, `INSERT INTO d_m (up_id, my_`+c+`) VALUES (#10, `+f.same+`)`) // empty there
+			s.try("boss", 1, `INSERT INTO d_m (my_`+c+`) VALUES (`+f.same+`)`)                      // no link, nothing to match
+		}
+		s.try("boss", 1, `INSERT INTO d_m (up_id) VALUES (#10)`)
+		s.try("boss", 1, all+values+`)`)
+		s.try("boss", changedNow, `INSERT INTO d_m (up_id) VALUES (#11)`)
+		for _, f := range fields {
+			s.try("boss", changedNow, strings.Replace(all+values+`)`, `, `+f.same, `, `+f.other, 1))
+		}
+	})
+}
+
+func TestFinishing(t *testing.T) {
+	const finish = `UPDATE d_inspection SET status = 'finished' WHERE id = `
+	onBoth(t, func(t *testing.T, env string) {
+		raw := inWorkspaces(finishing)
+		s := newStatusDB(t, env, raw, nil)
+		s.owner(toFinish)
+		for _, who := range []string{"boss", "all"} {
+			s.try(who, 1, finish+`#10`)
+			s.try(who, 1, finish+`#12`)
+			s.try(who, notReady, finish+`#11`)
+			s.try(who, notReady, finish+`#13`) // the other field
+			s.try(who, notReady, `UPDATE d_inspection SET status = 'finished' WHERE id IN (#10, #11)`)
+			s.try(who, 1, `UPDATE d_answer SET result = 'ok' WHERE id = #23`, finish+`#11`)
+			s.try(who, notReady, `UPDATE d_answer SET result = 'open' WHERE id = #23`, finish+`#11`)
+			s.try(who, 1, `DELETE FROM d_answer WHERE id = #23`, finish+`#11`)
+			s.try(who, notReady, `INSERT INTO d_answer (inspection_id) VALUES (#10)`, finish+`#10`)
+			s.try(who, wrongStatus, finish+`#10`, `INSERT INTO d_answer (inspection_id) VALUES (#10)`)
+			s.try(who, wrongStatus, finish+`#10`, `UPDATE d_answer SET result = NULL WHERE id = #20`)
+			s.try(who, wrongStatus, finish+`#10`, `UPDATE d_answer SET inspection_id = #10 WHERE id = #23`)
+			s.try(who, 1, `UPDATE d_inspection SET title = 'x' WHERE id = #11`)
+		}
+		_, err := at.By("boss", s.ws).Exec(s.pool, ids(finish+`#11`))
+		if d := detail(err); !strings.Contains(d, `d:inspection: "status" is "draft"`) || !strings.Contains(d, `"result" of every d:answer`) || !strings.Contains(d, `"ok", "problem"`) {
+			t.Errorf("the detail: %s", d)
+		}
+		for _, level := range []string{"REPEATABLE READ", "SERIALIZABLE"} {
+			at := func(want string, sql string) {
+				t.Helper()
+				tx, err := s.pool.BeginTx(t.Context(), pgx.TxOptions{IsoLevel: pgx.TxIsoLevel(strings.ToLower(level))})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = tx.Rollback(context.Background()) }()
+				if err := at.By("boss", s.ws).Set(t.Context(), tx); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := tx.Exec(t.Context(), ids(sql)); at.Code(err) != want {
+					t.Errorf("%s: %s: %v, want %q", level, sql, err, want)
+				}
+			}
+			at(wrongLevel, finish+`#10`)
+			at("", `UPDATE d_inspection SET title = 'x' WHERE id = #10`)
+			at("", `UPDATE d_inspection SET status = 'draft' WHERE id = #10`)
+			at("", `UPDATE d_answer SET result = NULL WHERE id = #20`)
+			at("", `INSERT INTO d_answer (inspection_id) VALUES (#10)`)
+		}
+		s.owner(finish + `#11`) // the owner's login isn't bound
+		noDrift(t, s.pool, raw)
+	})
+}
+
+// A model that links to itself, with rows that come and change in one request.
+func TestStatusOfItself(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		s := newStatusDB(t, env, inWorkspaces(`{"m":{"$db":{"add":{"up.status":["open"]},"change":{"up.status":["open"]}},"ok":{"type":"boolean","nullable":true},
+			"status":{"type":"enum","values":["open","done"],"$db":{"default":"open","set":"later","needs":{"done":{"m.ok":[true]}}}},
+			"up":{"type":"link","to":"m","nullable":true}},
+			"n":{"$db":{"add":{"up.status":["open"]},"then":{"up.status":"says"}},"says":{"type":"enum","values":["open","done"],"$db":{"set":"once"}},
+			"status":{"type":"enum","values":["open","done"],"$db":{"default":"open","set":"later"}},"at":{"type":"date_time","nullable":true,"$db":{"set":"never","since":{"status":["done"]}}},
+			"up":{"type":"link","to":"n","$db":{"set":"once"}}}}`), nil)
+		s.owner(`INSERT INTO d_m (workspace_id, id, ok) VALUES ($ws, #10, true), ($ws, #13, true)`)
+		s.owner(`INSERT INTO d_m (workspace_id, id, ok, up_id) VALUES ($ws, #11, true, #10), ($ws, #12, NULL, #13)`)
+		both := func(rows ...string) string {
+			return `INSERT INTO d_m (id, ok, up_id) VALUES ` + strings.Join(rows, ", ") + ` ON CONFLICT (workspace_id, id) DO UPDATE SET ok = EXCLUDED.ok, up_id = EXCLUDED.up_id`
+		}
+		const done = `UPDATE d_m SET status = 'done' WHERE id = `
+		s.try("boss", 1, done+`#10`)
+		s.try("boss", notReady, done+`#13`)
+		s.try("boss", notReady, both(`(#11, NULL, #10)`), done+`#10`)
+		s.try("boss", notReady, both(`(#20, NULL, #10)`), done+`#10`)
+		s.try("boss", wrongStatus, done+`#10`, both(`(#20, true, #10)`))
+		s.try("boss", wrongStatus, done+`#10`, both(`(#11, NULL, #10)`))
+		s.try("boss", 1, both(`(#12, true, #13)`), done+`#13`)
+		// Emptied and finished in one statement, in whatever order Postgres takes them.
+		if _, err := at.By("boss", s.ws).Exec(s.pool, ids(`UPDATE d_m SET ok = NULL, status = 'done' WHERE id IN (#10, #11)`)); at.Code(err) != notReady && at.Code(err) != wrongStatus {
+			t.Errorf("emptied and finished: %v", err)
+		}
+		// A row that is its own parent.
+		s.try("boss", 1, `UPDATE d_m SET up_id = id WHERE id = #11`, done+`#11`)
+		s.try("boss", notReady, `UPDATE d_m SET up_id = id WHERE id = #11`, `UPDATE d_m SET status = 'done', ok = NULL WHERE id = #11`)
+		s.try("boss", notReady, `UPDATE d_m SET status = 'done', ok = NULL, up_id = id WHERE id = #11`)
+		s.try("boss", 1, `UPDATE d_m SET ok = NULL WHERE id = #11`, `UPDATE d_m SET up_id = id WHERE id = #11`, `UPDATE d_m SET status = 'done', ok = true WHERE id = #11`)
+
+		s.owner(`INSERT INTO d_n (workspace_id, id, says, up_id) VALUES ($ws, #10, 'open', #10)`)
+		add := func(rows ...string) string {
+			return `INSERT INTO d_n (id, says, up_id) VALUES ` + strings.Join(rows, ", ")
+		}
+		is := func(done string) string {
+			return `SELECT FROM d_n WHERE (status = 'done') = (at IS NOT NULL) AND ('0' || right(id::text, 2)) || status IN (` + done + `)`
+		}
+		s.try("boss", 1, add(`(#11, 'done', #10)`), is(`'010done'`))
+		s.try("boss", 2, add(`(#12, 'done', #11)`, `(#11, 'done', #10)`), is(`'010done', '011done'`))
+		s.try("boss", 2, add(`(#11, 'done', #10)`, `(#12, 'done', #11)`), is(`'010done', '011done'`))
+		s.try("boss", wrongStatus, add(`(#11, 'done', #10)`, `(#12, 'open', #10)`))
+	})
+}
+
+// session is a request that stays open on a connection of its own.
+type session struct {
+	s    statusDB
+	conn *pgxpool.Conn
+	tx   pgx.Tx
+	done chan error
+}
+
+func (s statusDB) session(who string) *session {
+	s.t.Helper()
+	conn, err := s.pool.Acquire(s.t.Context())
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	tx, err := conn.Begin(s.t.Context())
+	if err == nil && who != "" {
+		err = at.By(who, s.ws).Set(s.t.Context(), tx)
+	}
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return &session{s, conn, tx, make(chan error, 1)}
+}
+
+func (c *session) run(sql string) error {
+	_, err := c.tx.Exec(context.Background(), ids(sql))
+	return err
+}
+
+// waits runs sql and returns when it is seen waiting for a lock of one of by. Only the
+// server's own login sees what others wait for.
+func (c *session) waits(sql string, by ...*session) {
+	c.s.t.Helper()
+	var pids []int32
+	for _, b := range by {
+		pids = append(pids, int32(b.conn.Conn().PgConn().PID()))
+	}
+	go func() { c.done <- c.run(sql) }()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for waiting := false; !waiting; {
+		select {
+		case err := <-c.done:
+			c.done <- err
+			c.s.t.Errorf("%s: didn't wait (%v)", sql, err)
+			return
+		default:
+		}
+		if err := c.s.admin.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock' AND pg_blocking_pids(pid) && $2)`,
+			c.conn.Conn().PgConn().PID(), pids).Scan(&waiting); err != nil {
+			c.s.t.Fatalf("%s: never waited: %v", sql, err)
+		}
+	}
+}
+
+// end commits what worked, and frees the connection.
+func (c *session) end(err error) string {
+	if err == nil {
+		err = c.tx.Commit(context.Background())
+	} else {
+		_ = c.tx.Rollback(context.Background())
+	}
+	c.conn.Release()
+	return at.Code(err)
+}
+
+// Two people at once. The second waits for the first, and then sees what it did:
+// one of them gets an error, and never both or none.
+func TestStatusRaces(t *testing.T) {
+	const finish, status = `UPDATE d_inspection SET status = 'finished' WHERE id = #10`, `SELECT status FROM d_inspection WHERE id = #10`
+	const open = `SELECT status || (SELECT count(*) FROM d_decision) FROM d_expense WHERE id = #11`
+	const empty = `SELECT status || (SELECT count(*) FROM d_answer WHERE inspection_id = #10 AND result IS NULL) FROM d_inspection WHERE id = #10`
+	const photos = `SELECT status || (SELECT count(*) FROM d_answer_photos) FROM d_inspection WHERE id = #10`
+	const tags = `SELECT status || (SELECT count(*) FROM d_inspection_tags) FROM d_inspection WHERE id = #10`
+	const title = `SELECT status || title FROM d_inspection WHERE id = #10`
+	const answers = `SELECT status || (SELECT count(*) FROM d_answer WHERE inspection_id = #10) FROM d_inspection WHERE id = #10`
+	const (
+		addEmpty = `INSERT INTO d_answer (inspection_id) VALUES (#10)`
+		emptied  = `UPDATE d_answer SET result = NULL WHERE id = #21`
+		moved    = `UPDATE d_answer SET inspection_id = #10 WHERE id = #23`
+		remove   = `DELETE FROM d_answer WHERE id = #21`
+		addPhoto = `INSERT INTO d_answer_photos (answer_id, photo_id) VALUES (#20, #30)`
+		addTag   = `INSERT INTO d_inspection_tags (inspection_id, photo_id) VALUES (#10, #30)`
+		rename   = `UPDATE d_inspection SET title = 'new' WHERE id = #10`
+		again    = `UPDATE d_expense SET status = 'draft' WHERE id = #11; UPDATE d_expense SET amount_cents = 900 WHERE id = #11; UPDATE d_expense SET status = 'submitted' WHERE id = #11`
+		amount   = `UPDATE d_expense SET amount_cents = 900 WHERE id = #11`
+	)
+	for name, c := range map[string]struct {
+		models, rows   string
+		one, two       string // who
+		first, second  string
+		want, end, see string // of the second, and what see gives afterwards
+	}{
+		"two approvers":               {approvals, toDecide, "boss", "all", decides("#11", "approved", "700"), decides("#11", "rejected", "700"), wrongStatus, "approved1", open},
+		"the amount, then a decision": {approvals, toDecide, "own", "all", again, decides("#11", "approved", "700"), changedNow, "submitted0", open},
+		"a program's amount":          {approvals, toDecide, "", "all", amount, decides("#11", "approved", "700"), changedNow, "submitted0", open},
+		"a decision, then the amount": {approvals, toDecide, "all", "own", decides("#11", "approved", "700"), amount, wrongStatus, "approved1", open},
+		"a decision, then taken back": {approvals, toDecide, "all", "own", decides("#11", "approved", "700"), `UPDATE d_expense SET status = 'draft' WHERE id = #11`, wrongMove, "approved1", open},
+		"taken back, then a decision": {approvals, toDecide, "own", "all", `UPDATE d_expense SET status = 'draft' WHERE id = #11`, decides("#11", "approved", "700"), wrongStatus, "draft0", open},
+		"added, then finished":        {finishing, toFinish, "all", "boss", addEmpty, finish, notReady, "draft1", empty},
+		"finished, then added":        {finishing, toFinish, "all", "boss", finish, addEmpty, wrongStatus, "finished0", empty},
+		"emptied, then finished":      {finishing, toFinish, "all", "boss", emptied, finish, notReady, "draft1", empty},
+		"finished, then emptied":      {finishing, toFinish, "all", "boss", finish, emptied, wrongStatus, "finished0", empty},
+		"moved here, then finished":   {finishing, toFinish, "all", "boss", moved, finish, notReady, "draft1", empty},
+		"finished, then moved here":   {finishing, toFinish, "all", "boss", finish, moved, wrongStatus, "finished0", empty},
+		"finished, then changed":      {finishing, toFinish, "all", "boss", finish, rename, wrongStatus, "finishedanswered", title},
+		"changed, then finished":      {finishing, toFinish, "all", "boss", rename, finish, "", "finishednew", title},
+		"finished, then deleted":      {finishing, toFinish, "all", "boss", finish, remove, wrongStatus, "finished2", answers},
+		"deleted, then finished":      {finishing, toFinish, "all", "boss", remove, finish, "", "finished1", answers},
+		"finished, then a photo":      {finishing, toFinish, "all", "boss", finish, addPhoto, wrongStatus, "finished0", photos},
+		"a photo, then finished":      {finishing, toFinish, "all", "boss", addPhoto, finish, "", "finished1", photos},
+		"finished, then a tag":        {finishing, toFinish, "all", "boss", finish, addTag, wrongStatus, "finished0", tags},
+		"finished, then finished":     {finishing, toFinish, "all", "boss", finish, finish, "", "finished", status},
+	} {
+		t.Run(name, func(t *testing.T) {
+			onBoth(t, func(t *testing.T, env string) {
+				s := newStatusDB(t, env, inWorkspaces(c.models), nil)
+				s.owner(c.rows)
+				one, two := s.session(c.one), s.session(c.two)
+				for _, sql := range strings.Split(c.first, "; ") {
+					if err := one.run(sql); err != nil {
+						t.Fatalf("%s: %v", sql, err)
+					}
+				}
+				two.waits(c.second, one)
+				if got := one.end(nil); got != "" {
+					t.Errorf("the first: %s", got)
+				}
+				if got := two.end(<-two.done); got != c.want {
+					t.Errorf("the second: %q, want %q", got, c.want)
+				}
+				if got := oneOf(t, s, c.see); got != c.end {
+					t.Errorf("afterwards: %s, want %s", got, c.end)
+				}
+			})
+		})
+	}
+}
+
+// Both approvers have the lock of the foreign key before either looks at the
+// expense, so neither may need one that the other's stands in the way of.
+func TestTwoDecideAtOnce(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		s := newStatusDB(t, env, inWorkspaces(approvals), nil)
+		s.owner(toDecide)
+		holder, one, two := s.session(""), s.session("boss"), s.session("all")
+		if err := holder.run(`SELECT FROM d_expense WHERE id = #11 FOR NO KEY UPDATE`); err != nil {
+			t.Fatal(err)
+		}
+		one.waits(decides("#11", "approved", "700"), holder)
+		two.waits(decides("#11", "approved", "700"), holder, one)
+		if got := holder.end(nil); got != "" {
+			t.Fatal(got)
+		}
+		var first, second string
+		select {
+		case err := <-one.done:
+			first = one.end(err)
+			second = two.end(<-two.done)
+		case err := <-two.done:
+			first = two.end(err)
+			second = one.end(<-one.done)
+		}
+		if first != "" || second != wrongStatus {
+			t.Errorf("the first: %q, the second: %q", first, second)
+		}
+		if got := oneOf(t, s, `SELECT status || (SELECT count(*) FROM d_decision) FROM d_expense WHERE id = #11`); got != "approved1" {
+			t.Errorf("afterwards: %s", got)
+		}
+	})
+}
+
+func oneOf(t *testing.T, s statusDB, sql string) string {
+	t.Helper()
+	return one(t, s.pool, ids(sql))
+}
+
+// Finishing asks for the rows below by their link, which has an index.
+func TestStatusSpeed(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		raw := inWorkspaces(finishing)
+		s := newStatusDB(t, env, raw, nil)
+		s.owner(`INSERT INTO d_inspection (workspace_id, id, title) SELECT $ws, scalars_api.new_id(), 'x' FROM generate_series(1, 5)`)
+		s.owner(`INSERT INTO d_answer (workspace_id, inspection_id, result) SELECT $ws, i.id, 'ok' FROM d_inspection i, generate_series(1, 50000)`)
+		exec(t, s.pool, `ANALYZE d_answer`)
+		id := one(t, s.pool, `SELECT id::text FROM d_inspection LIMIT 1`)
+
+		// The lookup as the function has it, for one row.
+		body := one(t, s.pool, `SELECT prosrc FROM pg_proc WHERE proname = 'd:inspection rules'`)
+		_, rest, _ := strings.Cut(body, "IF EXISTS (")
+		query, _, ok := strings.Cut(rest, ") THEN\n")
+		if !ok || !strings.Contains(query, `"d_answer"`) {
+			t.Fatalf("no lookup in\n%s", body)
+		}
+		query = strings.NewReplacer(`OLD."workspace_id"`, "'"+s.ws+"'", `OLD."id"`, "'"+id+"'").Replace(query)
+		rows, err := s.pool.Query(t.Context(), `EXPLAIN SELECT EXISTS (`+query+`)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(plan, "\n"); !strings.Contains(got, "inspection_id") || !strings.Contains(got, "Index") || strings.Contains(got, "Seq Scan") {
+			t.Errorf("without the index of the link:\n%s", got)
+		}
+		s.try("boss", 1, `UPDATE d_inspection SET status = 'finished' WHERE id = '`+id+`'`)
+	})
+}
+
 func TestStatusOddNames(t *testing.T) {
 	model := func(field, on, off, title string) string {
 		return fmt.Sprintf(`{"$db":{"change":{%[1]q:[%[2]q]},"delete":{%[1]q:[%[2]q]}},%[4]q:"string",%[1]q:{"type":"enum","values":[%[2]q,%[3]q],"$db":{"default":%[2]q,"set":"later","moves":{%[2]q:[%[3]q]}}},"at":{"type":"date_time","nullable":true,"$db":{"set":"never","since":{%[1]q:[%[3]q]}}}}`, field, on, off, title)
@@ -505,6 +1004,32 @@ func TestStatusOddNames(t *testing.T) {
 		holds(s, "d_up", "edited", "on", "off", "holds", "d_after", one(t, s.pool, `SELECT attname::text FROM pg_attribute WHERE attrelid = 'd_after'::regclass AND attname LIKE 'mm%'`))
 		noDrift(t, s.pool, raw)
 		mustRun(t, s.pool, rollback(raw, 0))
+	})
+	t.Run("approving and finishing", func(t *testing.T) {
+		const lost = `'"%s\ $rules1$`
+		name := strings.Repeat("n", 63)
+		raw := inWorkspaces(fmt.Sprintf(`{"up":{%[1]q:{"type":"enum","values":[%[2]q,%[3]q,%[4]q],"$db":{"default":%[2]q,"set":"later","needs":{%[3]q:{"below.%[1]s":[%[2]q]}}}},"order":"int32"},
+			"below":{"$db":{"add":{"%[5]s.%[1]s":[%[2]q]},"change":{"%[5]s.%[1]s":[%[2]q]}},%[1]q:{"type":"enum","values":[%[2]q,%[3]q],"nullable":true},%[5]q:{"type":"link","to":"up"}},
+			"v":{"$db":{"add":{"%[5]s.%[1]s":[%[2]q],"%[5]s.created_by":"others"},"then":{"%[5]s.%[1]s":%[1]q}},%[1]q:{"type":"enum","values":[%[4]q],"$db":{"set":"once"}},
+				%[5]q:{"type":"link","to":"up","$db":{"set":"once"}},"select":{"type":"int32","$db":{"set":"once","matches":"%[5]s.order"}}}}`, name, on, off, lost, long))
+		onBoth(t, func(t *testing.T, env string) {
+			s := newStatusDB(t, env, raw, nil)
+			col := func(table string, n int) string { // after the workspace, the author and the id
+				return one(t, s.pool, fmt.Sprintf(`SELECT quote_ident(attname) FROM pg_attribute WHERE attrelid = '%s'::regclass AND attnum = %d`, table, n+3))
+			}
+			state := col("d_up", 1)
+			s.owner(`INSERT INTO d_up (workspace_id, id, "order", created_by) VALUES ($ws, #10, 1, 'all'), ($ws, #11, 1, 'all')`)
+			s.owner(`INSERT INTO d_below (workspace_id, ` + col("d_below", 1) + `, ` + col("d_below", 2) + `) VALUES ($ws, ` + lit(on) + `, #10), ($ws, ` + lit(off) + `, #11)`)
+			s.try("boss", 1, `UPDATE d_up SET `+state+` = `+lit(off)+` WHERE id = #10`)
+			s.try("boss", notReady, `UPDATE d_up SET `+state+` = `+lit(off)+` WHERE id = #11`)
+			says := func(n string) string {
+				return `INSERT INTO d_v (` + col("d_v", 1) + `, ` + col("d_v", 2) + `, "select") VALUES (` + lit(lost) + `, #11, ` + n + `)`
+			}
+			s.try("boss", 1, says("1"), `SELECT FROM d_up WHERE id = #11 AND `+state+` = `+lit(lost))
+			s.try("boss", changedNow, says("2"))
+			s.try("all", notYourOwn, says("1"))
+			noDrift(t, s.pool, raw)
+		})
 	})
 	// scalars allows no such names today, but the SQL must not depend on it.
 	t.Run("quotes and capitals", func(t *testing.T) {
@@ -572,32 +1097,36 @@ func TestStatusOddNames(t *testing.T) {
 	})
 }
 
-// A parent with every rule on its own status, and a child with every one on it.
+// A parent with every rule on its own status, a child with every one on it, and
+// a verdict that moves it.
 const statusFamily = `{"p":{"$db":{"change":{"status":["open"],"paid":[false]},"delete":{"status":["open"]}},"title":"string",
 		"paid":{"type":"boolean","$db":{"default":false}},
-		"status":{"type":"enum","values":["open","closed"],"$db":{"default":"open","set":"later","moves":{"open":["closed"]}}},
-		"at":{"type":"date_time","nullable":true,"$db":{"set":"never","since":{"status":["closed"]}}},
+		"status":{"type":"enum","values":["open","closed","lost"],"$db":{"default":"open","set":"later","moves":{"open":["closed"]},"needs":{"closed":{"c.ok":["yes"]}}}},
+		"at":{"type":"date_time","nullable":true,"$db":{"set":"never","since":{"status":["closed","lost"]}}},
+		"amount":{"type":"int32","$db":{"default":5}},
 		"tags":{"type":"link","to":"tag","many":true}},
 	"c":{"$db":{"add":{"up.status":["open"]},"change":{"up.status":["open"]},"delete":{"up.status":["open"]}},"title":"string",
-		"up":{"type":"link","to":"p"},"tags":{"type":"link","to":"tag","many":true}},
+		"up":{"type":"link","to":"p"},"ok":{"type":"enum","values":["yes","no"],"nullable":true},"tags":{"type":"link","to":"tag","many":true}},
+	"v":{"$db":{"add":{"up.status":["open"],"up.created_by":"others"},"then":{"up.status":"says"}},"up":{"type":"link","to":"p","$db":{"set":"once"}},
+		"says":{"type":"enum","values":["lost"],"$db":{"set":"once"}},"amount":{"type":"int32","$db":{"set":"once","matches":"up.amount"}}},
 	"tag":{"name":"string"}}`
 
 const statusFamilyRows = `INSERT INTO d_tag (workspace_id, id, name) VALUES ($ws, #30, 't');
-	INSERT INTO d_p (workspace_id, id, title, status) VALUES ($ws, #10, 'x', 'open'), ($ws, #11, 'x', 'closed');
-	INSERT INTO d_c (workspace_id, id, title, up_id) VALUES ($ws, #20, 'x', #10), ($ws, #21, 'x', #11)`
+	INSERT INTO d_p (workspace_id, id, title, status, created_by) VALUES ($ws, #10, 'x', 'open', 'all'), ($ws, #11, 'x', 'closed', 'all'), ($ws, #12, 'x', 'open', NULL);
+	INSERT INTO d_c (workspace_id, id, title, up_id, ok) VALUES ($ws, #20, 'x', #10, 'yes'), ($ws, #21, 'x', #11, 'yes'), ($ws, #22, 'x', #12, NULL)`
 
 // familyOf is the numbers of the tables of statusFamily, which stay whatever
 // their names become.
-func familyOf(t *testing.T, pool *pgxpool.Pool) (oids [4]string) {
+func familyOf(t *testing.T, pool *pgxpool.Pool) (oids [5]string) {
 	t.Helper()
-	for i, n := range []string{"d_p", "d_c", "d_p_tags", "d_c_tags"} {
+	for i, n := range []string{"d_p", "d_c", "d_p_tags", "d_c_tags", "d_v"} {
 		oids[i] = one(t, pool, `SELECT '`+n+`'::regclass::oid::text`)
 	}
 	return oids
 }
 
 // keeps tries every rule of the family, by the names that there are now.
-func (s statusDB) keeps(oids [4]string, when string) {
+func (s statusDB) keeps(oids [5]string, when string) {
 	t := s.t
 	t.Helper()
 	table := func(i int) string { return one(t, s.pool, `SELECT `+oids[i]+`::regclass::text`) }
@@ -605,7 +1134,7 @@ func (s statusDB) keeps(oids [4]string, when string) {
 	col := func(i, n int) string {
 		return one(t, s.pool, fmt.Sprintf(`SELECT quote_ident(attname) FROM pg_attribute WHERE attrelid = %s AND attnum = %d`, oids[i], n))
 	}
-	p, c, pt, ct := table(0), table(1), table(2), table(3)
+	p, c, pt, ct, v := table(0), table(1), table(2), table(3), table(4)
 	failed := t.Failed()
 	s.try("boss", 1, `UPDATE `+p+` SET title = 'y' WHERE id = #10`)
 	s.try("boss", wrongStatus, `UPDATE `+p+` SET title = 'y' WHERE id = #11`)
@@ -623,6 +1152,15 @@ func (s statusDB) keeps(oids [4]string, when string) {
 		s.try("boss", 1, `INSERT INTO `+j+` (`+cols+`) VALUES (`+open+`, #30)`)
 		s.try("boss", wrongStatus, `INSERT INTO `+j+` (`+cols+`) VALUES (`+locked+`, #30)`)
 	}
+	s.try("boss", notReady, `UPDATE `+p+` SET `+col(0, 6)+` = 'closed' WHERE id = #12`)
+	says := func(id, amount string) string {
+		return `INSERT INTO ` + v + ` (` + col(4, 4) + `, ` + col(4, 5) + `, ` + col(4, 6) + `) VALUES (` + id + `, 'lost', ` + amount + `)`
+	}
+	s.try("boss", 1, says("#10", "5"), `SELECT FROM `+p+` WHERE id = #10 AND `+col(0, 6)+` = 'lost' AND `+col(0, 7)+` IS NOT NULL`)
+	s.try("all", notYourOwn, says("#10", "5"))
+	s.try("all", 1, says("#12", "5"))
+	s.try("boss", wrongStatus, says("#11", "5"))
+	s.try("boss", changedNow, says("#10", "6"))
 	if n := count(t, s.pool, `SELECT count(*) FROM `+p+` WHERE (`+col(0, 7)+` IS NULL) <> (`+col(0, 6)+` = 'open')`); n != 0 {
 		t.Errorf("%d times don't follow the status", n)
 	}
@@ -641,10 +1179,12 @@ func renames(kind, at, from, to string) aStep {
 	return aStep{step(from, to, ""), step(to, from, `,"reversed":true`)}
 }
 
-// linkedTo says that the link field of d:m follows a rename of its model.
+// linkedTo says that the link field of d:m follows a rename of its model, as one
+// more of those that do.
 func (s aStep) linkedTo(m, field, from, to string) aStep {
 	for i := range s {
-		s[i] = strings.Replace(s[i], `"rewrites":[]`, `"rewrites":[{"at":{"domain":"d","model":"`+m+`","field":"`+field+`","path":["to"]},"from":"`+from+`","to":"`+to+`"}]`, 1)
+		s[i] = strings.Replace(s[i], `"rewrites":[`, `"rewrites":[{"at":{"domain":"d","model":"`+m+`","field":"`+field+`","path":["to"]},"from":"`+from+`","to":"`+to+`"},`, 1)
+		s[i] = strings.Replace(s[i], `},]`, `}]`, 1)
 	}
 	return s
 }
@@ -713,14 +1253,20 @@ func TestStatusMoves(t *testing.T) {
 		step         aStep
 		domain, p, c string // the names afterwards
 	}{
-		"the status": {renames("field", on("p"), "status", "state"), "d", "p", "c"},
-		"the time":   {renames("field", on("p"), "at", "since"), "d", "p", "c"},
-		"the link":   {renames("field", on("c"), "up", "over"), "d", "p", "c"},
-		"many links": {renames("field", on("c"), "tags", "labels"), "d", "p", "c"},
-		"the parent": {renames("model", `"domain":"d",`, "p", "q").linkedTo("c", "up", "p", "q"), "d", "q", "c"},
-		"the child":  {renames("model", `"domain":"d",`, "c", "q"), "d", "p", "q"},
-		"the domain": {renames("domain", ``, "d", "e"), "e", "p", "c"},
-		"schemas":    {projectStep("tables", "schema"), "d", "p", "c"},
+		"the status":          {renames("field", on("p"), "status", "state"), "d", "p", "c"},
+		"the time":            {renames("field", on("p"), "at", "since"), "d", "p", "c"},
+		"the link":            {renames("field", on("c"), "up", "over"), "d", "p", "c"},
+		"many links":          {renames("field", on("c"), "tags", "labels"), "d", "p", "c"},
+		"the parent":          {renames("model", `"domain":"d",`, "p", "q").linkedTo("c", "up", "p", "q").linkedTo("v", "up", "p", "q"), "d", "q", "c"},
+		"the child":           {renames("model", `"domain":"d",`, "c", "q"), "d", "p", "q"},
+		"the result":          {renames("field", on("c"), "ok", "fine"), "d", "p", "c"},
+		"the verdict":         {renames("field", on("v"), "says", "verdict"), "d", "p", "c"},
+		"its link":            {renames("field", on("v"), "up", "over"), "d", "p", "c"},
+		"its amount":          {renames("field", on("v"), "amount", "sum"), "d", "p", "c"},
+		"the parent's amount": {renames("field", on("p"), "amount", "sum"), "d", "p", "c"},
+		"its model":           {renames("model", `"domain":"d",`, "v", "q"), "d", "p", "c"},
+		"the domain":          {renames("domain", ``, "d", "e"), "e", "p", "c"},
+		"schemas":             {projectStep("tables", "schema"), "d", "p", "c"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			raw := inWorkspaces(statusFamily, revision(c.step, fills(c.domain, c.p, "more"), fills(c.domain, c.c, "more")))
@@ -749,26 +1295,34 @@ func TestStoppedStatus(t *testing.T) {
 	model := func(from, to string) aStep { return renames("model", `"domain":"d",`, from, to) }
 	const paid = `"domain":"d","model":"p","name":"paid","definition":{"type":"boolean","$db":{"default":false}},"index":1}`
 	const both, open = `{"status":["open"],"paid":[false]}`, `{"status":["open"]}`
-	const rest = `,"$db":{"default":"open","set":"later","moves":{"open":["closed"]}}}`
+	const rest = `,"$db":{"default":"open","set":"later","moves":{"open":["closed"]},"needs":{"closed":{"c.ok":["yes"]}}}}`
+	const ok, adds, number = `{"closed":{"c.ok":["yes"]}}`, `{"up.status":["open"],"up.created_by":"others"}`, `"$db":{"default":5}}`
 	for name, second := range map[string][]aStep{
 		"names": {
 			sets("p", "", "change", both, open), {`{"kind":"remove_field",` + paid, `{"kind":"add_field",` + paid}, fills("d", "p", "one"),
 			field("p", "status", "state"), fills("d", "c", "one"),
-			model("p", "q").linkedTo("c", "up", "p", "q"), fills("d", "q", "two"),
-			field("c", "up", "over"), fills("d", "c", "two"),
-			model("c", "p"), fills("d", "p", "three"),
+			model("p", "q").linkedTo("c", "up", "p", "q").linkedTo("v", "up", "p", "q"), fills("d", "q", "two"),
+			field("c", "up", "over"), field("c", "ok", "fine"), fills("d", "c", "two"),
+			field("v", "up", "over"), field("v", "says", "verdict"), fills("d", "q", "three"), field("q", "amount", "sum"), fills("d", "c", "four"),
+			model("c", "p"), field("v", "amount", "sum"), fills("d", "p", "three"),
 		},
 		// Between these steps the settings don't fit, or aren't there.
 		"settings": {
 			sets("p", "status", "default", `"open"`, ""), fills("d", "p", "one"), sets("p", "status", "default", "", `"open"`),
 			sets("p", "", "change", both, ""), sets("c", "", "add", `{"up.status":["open"]}`, ""), fills("d", "c", "one"),
+			sets("p", "status", "needs", ok, ""), sets("v", "", "then", `{"up.status":"says"}`, ""), sets("v", "", "add", adds, ""), sets("v", "amount", "matches", `"up.amount"`, ""),
 			field("p", "status", "state"), fills("d", "p", "two"),
+			sets("v", "amount", "matches", "", `"up.amount"`), sets("v", "", "add", "", `{"up.state":["open"],"up.created_by":"others"}`), sets("v", "", "then", "", `{"up.state":"says"}`),
 			sets("p", "", "change", "", `{"state":["open"],"paid":[false]}`), sets("c", "", "add", "", `{"up.state":["open"]}`),
+			sets("p", "state", "needs", "", ok),
 		},
 		"schemas": {
 			fills("d", "p", "one"), projectStep("tables", "schema"), fills("d", "c", "one"),
-			changes("p", "status", `{"type":"enum","values":["open","closed"]`+rest, `{"type":"enum","values":["open","closed","lost"]`+rest),
+			changes("p", "status", `{"type":"enum","values":["open","closed","lost"]`+rest, `{"type":"enum","values":["open","closed","lost","found"]`+rest),
 			fills("d", "c", "two"),
+			// For a moment the two amounts are of two types.
+			changes("p", "amount", `{"type":"int32",`+number, `{"type":"int64",`+number), fills("d", "p", "two"),
+			changes("v", "amount", `{"type":"int32","$db":{"set":"once","matches":"up.amount"}}`, `{"type":"int64","$db":{"set":"once","matches":"up.amount"}}`), fills("d", "c", "three"),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -859,7 +1413,7 @@ func TestStatusKeepsUpWithTypes(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer app.Close()
-		a := statusDB{t, app, s.ws}
+		a := statusDB{t, app, s.admin, s.ws}
 		check := func() {
 			t.Helper()
 			a.try("boss", 1, `UPDATE d_m SET n = '2' WHERE id = #10`)
