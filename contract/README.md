@@ -6,6 +6,9 @@ The migration bundle Schema Studio exports from its migrations page
 anything that builds storage from a schema.
 
 - `scalars-migrations-1.schema.json`: JSON Schema (draft 2020-12) for the bundle.
+- `db-cases.json`: models files with settings in `$db`. One without `refused` fits; otherwise
+  `refused` names the place (`domain:model`, `domain:model.field`, a domain, or `""` for the project) and the
+  setting. Whoever checks settings runs them, so that all give the same verdict; the wording is their own.
 - `examples/`: sample bundles exported from a fixed project. Build and test a
   consumer against them.
   - `shop-v0-v4.migrations.json`: from an empty database, the full history

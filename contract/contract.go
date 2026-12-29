@@ -16,6 +16,12 @@ var Schema []byte
 //go:embed db-settings.json
 var DBSettings []byte
 
+// DBCases are models files with settings, and which one is refused where, for
+// everybody who checks them: see README.md.
+//
+//go:embed db-cases.json
+var DBCases []byte
+
 // RolesSchema is the JSON Schema of a scalars-roles/1 file.
 //
 //go:embed scalars-roles-1.schema.json
