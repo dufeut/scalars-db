@@ -117,7 +117,8 @@ program added is nobody's, so anybody can.
 
 **`change`** looks at the row **as it was before the request**.
 
-- The row's own fields that it names, here `status`, aren't locked by it; `moves` is for those. So a submitted
+- The row's own fields that it names, here `status`, are free of its own conditions, or a status could never move; `moves` is for
+  those. A condition on a linked row holds for every field: under a locked parent nothing of the row can be changed. So a submitted
   expense can go back to `draft`, and be edited in the next request, but not both in one.
 - Sending the value that is there already is no change.
 - With a link, both the row it led to and the one it leads to now must allow it.
@@ -139,7 +140,8 @@ status, without the status that needs something; otherwise an empty answer could
 
 **`then`** names a required enum field of the model with `"set": "once"`, all of whose values are statuses. The link is required.
 The model must also have `add` on the same status: that says from where. It isn't bound by `moves`, as it is the other way to
-reach a status. It can't lead to a status with `needs`.
+reach a status. It can't lead to a status with `needs`. Where a `needs` looks at the status that it moves, it can make a row ready but not
+undo that: it is refused if `add` allows a value that is enough and the field has one that isn't.
 
 **`since`** is filled in when the status enters the list, kept while it stays in it, and emptied when it leaves. Only entering and
 leaving do something, so rows from before the setting stay as they are. It follows
@@ -191,6 +193,8 @@ writes `decision` again.
   expenses. Each looks up by workspace and id together.
 - The linked row is locked while it is looked at: `FOR SHARE`, and with `then` `FOR NO KEY UPDATE`, or two approvers could each
   hold the lock that the other waits for.
+- If the status that `then` moves is part of a `unique`, two approvers at the same instant can get Postgres's `40P01` (deadlock) in place of
+  `wrong_status`: the foreign key takes its lock before the trigger runs. It is still one decision and one error.
 - A move with `needs` is refused unless the transaction is `READ COMMITTED`, Postgres's default. At the stricter levels it can miss a
   row that was added a moment ago (measured), and `SERIALIZABLE` helps only if everybody uses it.
 - `"delete": "never"` is no trigger: the right to delete isn't granted.

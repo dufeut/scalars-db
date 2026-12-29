@@ -380,6 +380,44 @@ func TestStatusRemoval(t *testing.T) {
 	}
 }
 
+// A then on a status that a needs looks at may make a row ready, but never undo
+// that: the row above may have its status by then.
+func TestThenUnderNeeds(t *testing.T) {
+	file := func(from, says, needs string) string {
+		return fmt.Sprintf(`{"$db":{"access":"workspace"},"d":{"decision":{"$db":{"add":{"item.status":%s},"then":{"item.status":"says"}},
+				"item":{"type":"link","to":"item","$db":{"set":"once"}},"says":{"type":"enum","values":%s,"$db":{"set":"once"}}},
+			"item":{"$db":{"add":{"order.status":["open"]},"change":{"order.status":["open"]}},"order":{"type":"link","to":"x:order"},
+				"status":{"type":"enum","values":["submitted","approved","rejected","paid"]}}},
+			"x":{"order":{"status":{"type":"enum","values":["open","done","sent"],"$db":{"needs":%s}}}}}`, from, says, needs)
+	}
+	const approved = `{"done":{"d:item.status":["approved","paid"]}}`
+	for name, f := range map[string]string{
+		"makes it ready":      file(`["submitted"]`, `["approved","rejected"]`, approved),
+		"from ready to ready": file(`["submitted","approved"]`, `["approved","paid"]`, approved),
+	} {
+		if err := CheckDB(obj(t, f), catalog.Default()); err != nil || statusOf(t, f, "d", "decision").Then == nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, f := range map[string]string{
+		"undoes it":            file(`["submitted","approved"]`, `["approved","rejected"]`, approved),
+		"undoes the later one": file(`["submitted","paid"]`, `["approved"]`, `{"done":{"d:item.status":["approved","paid"]},"sent":{"d:item.status":["paid"]}}`),
+	} {
+		err := CheckDB(obj(t, f), catalog.Default())
+		var e *errs.Error
+		if !errors.As(err, &e) || e.Code != errs.UnsupportedSetting || !strings.HasPrefix(e.Message, `d:decision: $db "then": `) || !strings.Contains(e.Message, `"needs" of "x:order.status"`) {
+			t.Errorf("%s: %v", name, err)
+		}
+		// Between two steps it is this one that counts as none.
+		if got := statusOf(t, f, "d", "decision"); got.Then != nil || len(got.Add) != 1 {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if got := statusOf(t, f, "x", "order"); len(got.Needs) == 0 {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
 // Between two steps a setting may not fit; it then counts as none.
 func TestStatusBetweenSteps(t *testing.T) {
 	f := changed(t, expenses, `["draft","submitted","approved","rejected"]`, `["draft","sent","approved","rejected"]`)

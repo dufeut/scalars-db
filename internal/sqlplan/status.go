@@ -399,10 +399,18 @@ func (w *statusWriter) rules() string {
 	w.line(1, "END IF;")
 
 	declare := []string{"k record", "seen uuid[]"}
+	edited := "edited"
 	if len(r.Change) > 0 {
 		declare = append(declare, "edited boolean")
-		w.line(1, "edited := %s;", w.edited())
+		others, named := w.edited()
+		w.line(1, "edited := %s;", others)
 		w.own(1, "edited AND ", "change", r.Change)
+		if named != "" && slices.ContainsFunc(r.Change, func(c models.Condition) bool { return c.Link != "" }) {
+			// The named fields are free of the row's own conditions alone.
+			edited = "touched"
+			declare = append(declare, "touched boolean")
+			w.line(1, "touched := edited OR %s;", named)
+		}
 	}
 	if len(r.Moves) > 0 {
 		declare = append(declare, "moves text[]")
@@ -413,18 +421,19 @@ func (w *statusWriter) rules() string {
 	add.guard = func(link string) string {
 		return fmt.Sprintf("%s IS DISTINCT FROM %s", w.ref(link, "NEW"), w.ref(link, "OLD"))
 	}
-	edited := func(string) string { return "edited" }
-	w.linked(1, "OLD", ruleUse{"change", r.Change, edited, []string{"OLD", "NEW"}}, add)
+	w.linked(1, "OLD", ruleUse{"change", r.Change, func(string) string { return edited }, []string{"OLD", "NEW"}}, add)
 	w.line(1, "RETURN NEW;")
 	return w.body(declare...)
 }
 
-// edited is whether anything changes but the row's own fields that change names.
-func (w *statusWriter) edited() string {
-	var out []string
+// edited is whether anything changes but the row's own fields that change names,
+// and whether one of those does, "" when it names none.
+func (w *statusWriter) edited() (others, named string) {
+	var rest, own []string
 	for _, c := range w.t.Columns {
+		to := &rest
 		if slices.ContainsFunc(w.t.Status.Change, func(x models.Condition) bool { return x.Link == "" && x.Field == c.Key }) {
-			continue
+			to = &own
 		}
 		as := ""
 		if strings.HasPrefix(c.Type, "interval") || strings.HasPrefix(c.Type, "scalars.duration") {
@@ -433,9 +442,9 @@ func (w *statusWriter) edited() string {
 				as = "::text[]"
 			}
 		}
-		out = append(out, fmt.Sprintf("%s%s IS DISTINCT FROM %s%[2]s", column("NEW", w.t, c.Key), as, column("OLD", w.t, c.Key)))
+		*to = append(*to, fmt.Sprintf("%s%s IS DISTINCT FROM %s%[2]s", column("NEW", w.t, c.Key), as, column("OLD", w.t, c.Key)))
 	}
-	return strings.Join(out, "\n    OR ")
+	return strings.Join(rest, "\n    OR "), strings.Join(own, "\n    OR ")
 }
 
 func (w *statusWriter) moves() {

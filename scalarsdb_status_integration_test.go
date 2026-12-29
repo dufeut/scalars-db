@@ -502,6 +502,44 @@ const (
 			($ws, #22, #11, 'ok', true), ($ws, #23, #11, NULL, true), ($ws, #30, #13, 'ok', NULL)`
 )
 
+// An order that needs its items done, each approved by a review. An item names its
+// own fields in change too, which are then free of these conditions alone.
+const (
+	ordering = `{"order":{"status":{"type":"enum","values":["open","done"],
+			"$db":{"default":"open","set":"later","needs":{"done":{"item.done":[true],"item.state":["approved"]}}}}},
+	"item":{"$db":{"add":{"order.status":["open"]},"change":{"order.status":["open"],"done":[false],"state":["submitted"]}},
+		"title":{"type":"string","nullable":true},"done":"boolean","state":{"type":"enum","values":["submitted","approved","rejected"]},
+		"order":{"type":"link","to":"order"},"labels":{"type":"link","to":"label","many":true}},
+	"label":{"name":"string"},
+	"review":{"$db":{"add":{"item.state":["submitted"]},"then":{"item.state":"says"}},
+		"item":{"type":"link","to":"item","$db":{"set":"once"}},"says":{"type":"enum","values":["approved","rejected"],"$db":{"set":"once"}}}}`
+	toOrder = `INSERT INTO d_order (workspace_id, id) VALUES ($ws, #10), ($ws, #11);
+		INSERT INTO d_item (workspace_id, id, done, state, order_id) VALUES ($ws, #20, true, 'approved', #10), ($ws, #21, false, 'submitted', #11)`
+)
+
+func TestStatusOwnFieldBelow(t *testing.T) {
+	const done = `UPDATE d_order SET status = 'done' WHERE id = `
+	onBoth(t, func(t *testing.T, env string) {
+		s := newStatusDB(t, env, inWorkspaces(ordering), nil)
+		s.owner(toOrder)
+		// Under an open order the named fields move, and hold the others back.
+		s.try("boss", 1, `UPDATE d_item SET done = false WHERE id = #20`)
+		s.try("boss", 1, `UPDATE d_item SET state = 'rejected' WHERE id = #20`)
+		s.try("boss", wrongStatus, `UPDATE d_item SET title = 'x' WHERE id = #20`)
+		s.try("boss", 1, `UPDATE d_item SET title = 'x' WHERE id = #21`)
+		// Under one that is done nothing does.
+		s.try("boss", wrongStatus, done+`#10`, `UPDATE d_item SET done = false WHERE id = #20`)
+		s.try("boss", wrongStatus, done+`#10`, `UPDATE d_item SET state = 'rejected' WHERE id = #20`)
+		s.try("boss", 1, done+`#10`, `UPDATE d_item SET done = true, state = 'approved' WHERE id = #20`) // as it is
+		// A review makes an item ready, and can't undo it.
+		s.try("boss", notReady, `UPDATE d_item SET done = true WHERE id = #21`, done+`#11`)
+		review := func(says string) string { return `INSERT INTO d_review (item_id, says) VALUES (#21, '` + says + `')` }
+		s.try("boss", 1, `UPDATE d_item SET done = true WHERE id = #21`, review("approved"), done+`#11`)
+		s.try("boss", notReady, `UPDATE d_item SET done = true WHERE id = #21`, review("rejected"), done+`#11`)
+		s.try("boss", wrongStatus, `UPDATE d_item SET done = true WHERE id = #21`, review("approved"), done+`#11`, review("rejected"))
+	})
+}
+
 // decides adds a decision.
 func decides(expense, decision, amount string) string {
 	return `INSERT INTO d_decision (expense_id, decision, amount_cents) VALUES (` + expense + `, '` + decision + `', ` + amount + `)`
@@ -825,7 +863,10 @@ func TestStatusRaces(t *testing.T) {
 	const tags = `SELECT status || (SELECT count(*) FROM d_inspection_tags) FROM d_inspection WHERE id = #10`
 	const title = `SELECT status || title FROM d_inspection WHERE id = #10`
 	const answers = `SELECT status || (SELECT count(*) FROM d_answer WHERE inspection_id = #10) FROM d_inspection WHERE id = #10`
+	const items = `SELECT status || (SELECT count(*) FROM d_item WHERE order_id = #10 AND NOT done) FROM d_order WHERE id = #10`
 	const (
+		ordered  = `UPDATE d_order SET status = 'done' WHERE id = #10`
+		undone   = `UPDATE d_item SET done = false WHERE id = #20`
 		addEmpty = `INSERT INTO d_answer (inspection_id) VALUES (#10)`
 		emptied  = `UPDATE d_answer SET result = NULL WHERE id = #21`
 		moved    = `UPDATE d_answer SET inspection_id = #10 WHERE id = #23`
@@ -862,6 +903,8 @@ func TestStatusRaces(t *testing.T) {
 		"a photo, then finished":      {finishing, toFinish, "all", "boss", addPhoto, finish, "", "finished1", photos},
 		"finished, then a tag":        {finishing, toFinish, "all", "boss", finish, addTag, wrongStatus, "finished0", tags},
 		"finished, then finished":     {finishing, toFinish, "all", "boss", finish, finish, "", "finished", status},
+		"done, then an own field":     {ordering, toOrder, "all", "boss", ordered, undone, wrongStatus, "done0", items},
+		"an own field, then done":     {ordering, toOrder, "all", "boss", undone, ordered, notReady, "open1", items},
 	} {
 		t.Run(name, func(t *testing.T) {
 			onBoth(t, func(t *testing.T, env string) {

@@ -407,10 +407,43 @@ func (r *statusReader) then(v any) (*Then, string) {
 		}
 	}
 	add, _ := r.modelConditions(addKey)
-	if conditionOn(add, link, status) == nil {
+	c := conditionOn(add, link, status)
+	if c == nil {
 		return nil, fmt.Sprintf("it needs %q on %q, which says from which statuses", addKey, name)
 	}
+	if why := r.undoes(to.Domain+":"+to.Model, status, c.Values, results); why != "" {
+		return nil, why
+	}
 	return &Then{Link: link, Status: status, From: from}, ""
+}
+
+// undoes is why a then may not take field of model key from one of these values
+// to one of those: a needs that the first is enough for looks at it, and nobody
+// looks again when the second isn't.
+func (r *statusReader) undoes(key, field string, from, to []string) (why string) {
+	_ = eachModel(r.f, func(d, m string, model *jsonx.Object) error {
+		above := &statusReader{f: r.f, d: d, m: m, model: model, cat: r.cat}
+		for _, name := range Fields(model) {
+			def, _ := model.Get(name)
+			db, err := fieldDB(def)
+			if err != nil || db == nil || !has(db, needsKey) {
+				continue
+			}
+			needs, _ := above.needs(name, mustGet(db, needsKey)) // one that doesn't fit is refused by itself
+			for _, n := range needs {
+				if why != "" || n.Below != key || n.Field != field {
+					continue
+				}
+				enough := slices.IndexFunc(from, func(s string) bool { return slices.Contains(n.Values, s) })
+				not := slices.IndexFunc(to, func(s string) bool { return !slices.Contains(n.Values, s) })
+				if enough >= 0 && not >= 0 {
+					why = fmt.Sprintf("it could take %q from %q to %q, which %q of \"%s:%s.%s\" doesn't allow for %q", field, from[enough], to[not], needsKey, d, m, name, n.To)
+				}
+			}
+		}
+		return nil
+	})
+	return why
 }
 
 // conditionOn is the condition on a status of a linked row, or nil.
