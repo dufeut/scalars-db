@@ -210,7 +210,11 @@ func TestHTTPNewModel(t *testing.T) {
 func TestHTTPKeys(t *testing.T) {
 	onAPI(t, nil, func(t *testing.T, a *api) {
 		answer, status := "", 200
-		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/moved" {
+				http.Redirect(w, r, "/keys", http.StatusFound)
+				return
+			}
 			w.WriteHeader(status)
 			_, _ = io.WriteString(w, answer)
 		}))
@@ -237,11 +241,17 @@ func TestHTTPKeys(t *testing.T) {
 			t.Error("keys came over plain http: ", err)
 		}
 		for name, bad := range map[string]string{"an error page": "<html>", "no keys": `{"keys":[]}`, "something else": `{"a":1}`, "a list": `[1]`, "nothing": "",
-			"a shared secret": `{"keys":[{"kty":"oct","kid":"x","k":"AAAA"}]}`, "a key without a kid": `{"keys":[{"kty":"EC"}]}`} {
+			"a shared secret": `{"keys":[{"kty":"oct","kid":"x","k":"AAAA"}]}`, "a key without a kid": `{"keys":[{"kty":"EC"}]}`,
+			"keys that are no list": `{"keys":` + strings.TrimSuffix(strings.TrimPrefix(a.KeySet("b"), `{"keys":[`), `]}`) + `}`} {
 			answer = bad
 			if err := a.KeysScript(address, plain); err == nil || a.KeyFile() != before {
 				t.Errorf("%s was taken: %v", name, err)
 			}
+		}
+		// Whoever answers at the other address could give keys of their own.
+		answer = a.KeySet("a", "b")
+		if err := a.KeysScript(strings.Replace(address, "/keys", "/moved", 1), plain); err == nil || a.KeyFile() != before {
+			t.Error("a redirect was followed: ", err)
 		}
 		answer, status = a.KeySet("a", "b"), 500
 		if err := a.KeysScript(address, plain); err == nil || a.KeyFile() != before {
@@ -393,5 +403,55 @@ func TestHTTPNamesOfItsOwn(t *testing.T) {
 		in := append(here, "Accept-Profile", "z")
 		wantAnswer(t, "one schema", b.Get(b.Front+"/visit?select=place_id", b.Token(nil), in...), 200, "[]")
 		wantAnswer(t, "a link to another", b.Get(b.Front+"/visit?select=*,place(*)", b.Token(nil), in...), 400, "PGRST200")
+	})
+}
+
+// With one key that it can't read, PostgREST takes the whole file as a shared
+// secret, and an issuer's keys are public. So such keys must not get there.
+func TestHTTPOddKeys(t *testing.T) {
+	onAPI(t, nil, func(t *testing.T, a *api) {
+		answer := ""
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) }))
+		l, err := net.Listen("tcp", ":0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.Listener = l
+		srv.Start()
+		defer srv.Close()
+		address := fmt.Sprintf("http://localhost:%d/keys", l.Addr().(*net.TCPAddr).Port)
+		a.AddKey("b")
+		get := func(token string) int {
+			return a.Get(a.Front+"/crm_customer", token, "X-Workspace-Id", a.mine).Status
+		}
+		good := a.KeySet("b")
+		x43, n := strings.Repeat("A", 43), strings.Repeat("A", 342)
+		for name, odd := range map[string]string{
+			"another curve":         `{"kty":"EC","kid":"o","crv":"secp256k1","x":"` + x43 + `","y":"` + x43 + `"}`,
+			"a point off the curve": `{"kty":"EC","kid":"o","crv":"P-256","x":"` + x43 + `","y":"` + x43 + `"}`,
+			"X25519":                `{"kty":"OKP","kid":"o","crv":"X25519","x":"` + x43 + `"}`,
+			"an unknown use":        `{"kty":"RSA","kid":"o","use":"","e":"AQAB","n":"` + n + `"}`,
+			"RSA without n":         `{"kty":"RSA","kid":"o","e":"AQAB"}`,
+			"ordinary base64":       `{"kty":"RSA","kid":"o","e":"AQAB","n":"+/` + n[2:] + `=="}`,
+			"a number as kid":       `{"kty":"RSA","kid":7,"e":"AQAB","n":"` + n + `"}`,
+			"no object":             `"x"`,
+		} {
+			answer = good[:len(good)-2] + "," + odd + "]}"
+			a.Keys("a")
+			if err := a.KeysScript(address, "ALLOW_HTTP=1"); err != nil {
+				t.Errorf("%s: %v", name, err)
+				continue
+			}
+			// The point is what the issuer publishes; the file itself nobody sees.
+			time.Sleep(500 * time.Millisecond)
+			if s := get(a.ByText(answer)); s != 401 {
+				t.Errorf("%s: signed in with the public text: %d", name, s)
+			}
+			if name != "a point off the curve" { // keys.sh can't tell, so nobody gets in
+				a.Wait(name+", and the good key", func() bool { return get(a.TokenBy("b", nil)) == 200 })
+			} else if before := a.KeyFile(); a.KeysScript(address, "ALLOW_HTTP=1") != nil || a.KeyFile() == before {
+				t.Error("the file can be guessed: ", before)
+			}
+		}
 	})
 }

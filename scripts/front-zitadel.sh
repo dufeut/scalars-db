@@ -62,7 +62,8 @@ psql() { compose exec -T db psql -X -q -v ON_ERROR_STOP=1 -U postgres app "$@"; 
 psql -c "CREATE ROLE app_owner LOGIN PASSWORD 'test'"
 sdb api-roles --user-role app_user --owner app_owner --issuer http://zitadel.test:8080 | psql
 psql -c "CREATE ROLE app_user_login LOGIN NOINHERIT PASSWORD 'test'" \
-	-c 'GRANT app_user, app_user_anon, "http://zitadel.test:8080" TO app_user_login'
+	-c 'GRANT app_user, app_user_anon, "http://zitadel.test:8080" TO app_user_login' \
+	-c 'REVOKE CONNECT ON DATABASE app FROM PUBLIC' -c 'GRANT CONNECT ON DATABASE app TO app_owner, app_user_login'
 # shellcheck disable=SC2059
 export SCALARS_DB_URL=$(printf "$db" app_owner)
 sdb apply scripts/front-zitadel.migrations.json --user-role app_user --issuer http://zitadel.test:8080 --audience "$app"

@@ -37,7 +37,15 @@ owner's, as whoever has it can claim to be anybody:
 ```sql
 CREATE ROLE app_user_login LOGIN NOINHERIT PASSWORD '...';
 GRANT app_user, app_user_anon, "https://login.example.com" TO app_user_login;
+REVOKE CONNECT ON DATABASE app FROM PUBLIC;
+GRANT CONNECT ON DATABASE app TO app_owner, app_user_login;
 ```
+
+**The last two lines matter when several apps share a server and an issuer.**
+The issuer's role is then the same for all of them, so without these lines the
+engine's password of one app would also open the database of the next. Give
+`CONNECT` to other logins that need it, such as one for backups. Grant nothing
+else to the issuer's role: `drift` doesn't look at it.
 
 Now `apply` and `roles`, as in [access.md](access.md), with the same issuer.
 
@@ -64,8 +72,11 @@ with a Zitadel for tests. What matters in it:
 - PostgREST reads the keys from a folder. Don't mount the file alone: it is
   replaced, and PostgREST would go on seeing the old one.
 - `keys.sh` runs before PostgREST starts, and then every 5 minutes. That must be
-  sooner than the issuer uses a new key after publishing it. Only `https`
-  addresses are taken, and when the answer is wrong the old keys stay. **Watch
+  sooner than the issuer uses a new key after publishing it. It takes
+  only `https` addresses, follows no redirect, writes only kinds of keys that
+  PostgREST can read, and keeps the old ones when the answer is wrong. **Never
+  write that file in another way**: PostgREST takes a text that it can't read as a
+  shared secret, and the issuer's is public. **Watch
   for its failures**: the API works on, until the issuer changes its key.
 
 After an `apply`, PostgREST sees new models by itself.
@@ -82,10 +93,13 @@ rows ([access.md](access.md)). `front` asks the API that runs:
 The address must answer that person with at least one row, or refusals would
 prove nothing. `front` tries changed tokens, headers that claim to be somebody,
 double workspaces and estimated counts, and exits 1 when something is let
-through. It only reads. Some bad tokens can only be made by the issuer; give
+through. It only reads. A mistyped `--other-workspace` can't be told from
+somebody else's. Some bad tokens can only be made by the issuer; give
 those you can get in a file
 ([schema](../contract/scalars-front-1.schema.json)), and `front` says which it
-didn't try:
+didn't try. Make them new each time: one that has ended meanwhile, or is wrong
+in another way than its name says, is a usage error (exit 2), as its refusal
+would prove nothing.
 
 ```json
 { "format": "scalars-front/1", "tokens": { "expired": "eyJ...", "other_audience": "eyJ..." } }

@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -83,12 +84,7 @@ func Run(ctx context.Context, in Input) (*Report, error) {
 		return usage("the address must be a full one, such as https://api.example.com/crm_customer")
 	}
 	in.Token = strings.TrimSpace(in.Token)
-	parts := strings.Split(in.Token, ".")
-	var claims map[string]any
-	if len(parts) == 3 && parts[2] != "" && !strings.ContainsAny(in.Token, " \t\r\n") {
-		raw, _ := base64.RawURLEncoding.DecodeString(parts[1])
-		_ = json.Unmarshal(raw, &claims) // nil says it
-	}
+	claims := claimsOf(in.Token)
 	if claims == nil {
 		return usage("the token must be one signed JWT, in three parts with dots between")
 	}
@@ -102,9 +98,11 @@ func Run(ctx context.Context, in Input) (*Report, error) {
 	if in.Other != "" && (!isID.MatchString(in.Other) || strings.EqualFold(in.Other, in.Workspace)) {
 		return usage("the other workspace must be the id of another one")
 	}
-	for kind, token := range in.Tokens {
-		if strings.TrimSpace(token) == in.Token {
-			return usage("the token %q of the file is the good one", kind)
+	for _, kind := range Kinds { // in order, to name the same one each time
+		if token, given := in.Tokens[kind]; given {
+			if why := wrongKind(kind, strings.TrimSpace(token), in.Token, claims); why != "" {
+				return usage("the token %q of the file %s, so its refusal would prove nothing", kind, why)
+			}
 		}
 	}
 
@@ -117,13 +115,93 @@ func Run(ctx context.Context, in Input) (*Report, error) {
 	if err := f.good("the good token and workspace"); err != nil {
 		return nil, err
 	}
-	f.tokens(parts, claims, sub)
+	f.tokens(strings.Split(in.Token, "."), claims, sub)
 	f.workspaces()
 	f.telling()
 	if err := f.good("the good token and workspace, asked again at the end"); err != nil {
 		return nil, err
 	}
 	return f.report, ctx.Err()
+}
+
+// wrongKind says why token is not good but for what its kind says, or "". What
+// only its signature shows, it can't tell.
+func wrongKind(kind, token, good string, goodClaims map[string]any) string {
+	if token == good {
+		return "is the good one"
+	}
+	c := claimsOf(token)
+	if c == nil {
+		return "is no signed JWT"
+	}
+	if sub, _ := c["sub"].(string); sub == "" {
+		return "names no user (sub)"
+	}
+	exp, ends := c["exp"].(float64)
+	now := float64(time.Now().Unix())
+	switch kind {
+	case "expired":
+		if !ends || exp > now-60 {
+			return "didn't end more than a minute ago"
+		}
+	case "no_expiry":
+		if c["exp"] != nil {
+			return "has an end"
+		}
+	default:
+		if !ends || exp <= now {
+			return "ended, or has no end"
+		}
+	}
+	mine, theirs := audiences(goodClaims), audiences(c)
+	shared := func(a string) bool { return slices.Contains(theirs, a) }
+	switch kind {
+	case "no_audience":
+		if c["aud"] != nil {
+			return "has an audience"
+		}
+	case "other_audience":
+		if len(theirs) == 0 || !slices.ContainsFunc(mine, func(a string) bool { return !shared(a) }) {
+			return "has no other audience than the good one"
+		}
+	default:
+		if !slices.ContainsFunc(mine, shared) {
+			return "is for another audience"
+		}
+	}
+	same := reflect.DeepEqual(c["iss"], goodClaims["iss"])
+	switch {
+	case same && kind == "other_issuer":
+		return "is of the same issuer"
+	case !same && kind != "other_issuer":
+		return "is of another issuer"
+	}
+	return ""
+}
+
+// claimsOf is what a signed JWT says, or nil. It doesn't check the signature.
+func claimsOf(token string) (claims map[string]any) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 || parts[2] == "" || strings.ContainsAny(token, " \t\r\n") {
+		return nil
+	}
+	raw, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	_ = json.Unmarshal(raw, &claims) // nil says it
+	return claims
+}
+
+func audiences(claims map[string]any) (out []string) {
+	switch aud := claims["aud"].(type) {
+	case string:
+		return []string{aud}
+	case []any:
+		for _, a := range aud {
+			if s, ok := a.(string); ok {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
 }
 
 type front struct {

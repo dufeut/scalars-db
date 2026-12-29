@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dufeut/scalars-db/contract"
 	"github.com/dufeut/scalars-db/internal/errs"
@@ -24,9 +25,25 @@ const (
 
 func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 
-var good = b64(`{"alg":"ES256","typ":"JWT"}`) + "." + b64(`{"sub":"user-7","exp":9999999999}`) + "." + b64("a signature that only the issuer can make")
+// jwt makes a token with these claims changed, or taken away by nil.
+func jwt(name string, change map[string]any) string {
+	claims := map[string]any{"iss": "https://id.test", "aud": []string{"app"}, "sub": "user-7", "exp": 9999999999}
+	for k, v := range change {
+		if claims[k] = v; v == nil {
+			delete(claims, k)
+		}
+	}
+	raw, _ := json.Marshal(claims)
+	return b64(`{"alg":"ES256","typ":"JWT"}`) + "." + b64(string(raw)) + "." + b64("a signature that only the issuer can make: "+name)
+}
 
-var bad = map[string]string{"expired": "x.expired.x", "no_expiry": "x.no_expiry.x", "no_audience": "x.no_audience.x", "other_audience": "x.other_audience.x", "other_issuer": "x.other_issuer.x", "unknown_key": "x.unknown_key.x"}
+var good = jwt("good", nil)
+
+var bad = map[string]string{
+	"expired": jwt("1", map[string]any{"exp": 5}), "no_expiry": jwt("2", map[string]any{"exp": nil}),
+	"no_audience": jwt("3", map[string]any{"aud": nil}), "other_audience": jwt("4", map[string]any{"aud": "other"}),
+	"other_issuer": jwt("5", map[string]any{"iss": "https://evil.test"}), "unknown_key": jwt("6", nil),
+}
 
 // server answers as the contract says, but for one mistake.
 func server(t *testing.T, mistake string) string {
@@ -44,7 +61,7 @@ func server(t *testing.T, mistake string) string {
 		signedIn := token == good
 		switch mistake {
 		case "no signature":
-			signedIn = signedIn || len(parts) == 3 && strings.HasPrefix(parts[0], "ey")
+			signedIn = signedIn || len(parts) == 3 && !slices.Contains(slices.Collect(maps.Values(bad)), token)
 		case "alg none":
 			if len(parts) == 3 {
 				head, _ := base64.RawURLEncoding.DecodeString(parts[0])
@@ -291,6 +308,40 @@ func TestParseTokens(t *testing.T) {
 		`{"format":"scalars-front/1","tokens":{"expired":"SECRET","expired":"b"}}`} {
 		if _, err := ParseTokens([]byte(raw)); err == nil || strings.Contains(err.Error(), "SECRET") {
 			t.Errorf("%s: %v", raw, err)
+		}
+	}
+}
+
+// A token that is refused for another reason than its name proves nothing.
+func TestTokensAreWhatTheySay(t *testing.T) {
+	address := server(t, "")
+	soon := time.Now().Add(-10 * time.Second).Unix()
+	for name, c := range map[string]struct {
+		kind, token string
+	}{
+		"no token at all":             {"other_audience", "eyJ..."},
+		"ended long ago":              {"other_audience", jwt("", map[string]any{"aud": "other", "exp": 5})},
+		"an unknown key's that ended": {"unknown_key", jwt("", map[string]any{"exp": 5})},
+		"without an end":              {"no_audience", jwt("", map[string]any{"aud": nil, "exp": nil})},
+		"expired, but still good":     {"expired", jwt("", nil)},
+		"expired just now":            {"expired", jwt("", map[string]any{"exp": soon})},
+		"expired without an end":      {"expired", jwt("", map[string]any{"exp": nil})},
+		"no_expiry with one":          {"no_expiry", jwt("", nil)},
+		"no_audience with one":        {"no_audience", jwt("", nil)},
+		"this app's audience":         {"other_audience", jwt("", map[string]any{"aud": []string{"other", "app"}})},
+		"other_audience without one":  {"other_audience", jwt("", map[string]any{"aud": nil})},
+		"the same issuer":             {"other_issuer", jwt("", nil)},
+		"expired, of another app":     {"expired", jwt("", map[string]any{"exp": 5, "aud": "other"})},
+		"another issuer's key":        {"unknown_key", jwt("", map[string]any{"iss": "https://evil.test"})},
+		"an issuer that is a list":    {"unknown_key", jwt("", map[string]any{"iss": []string{"x"}})},
+		"nobody's":                    {"unknown_key", jwt("", map[string]any{"sub": nil})},
+	} {
+		in := input(address)
+		in.Tokens = map[string]string{c.kind: c.token}
+		_, err := Run(context.Background(), in)
+		var u Usage
+		if !errors.As(err, &u) || !strings.Contains(err.Error(), c.kind) || strings.Contains(err.Error(), c.token) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

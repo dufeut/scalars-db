@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -200,6 +201,15 @@ func (b *Bench) TokenBy(kid string, claims map[string]any) string {
 	r.FillBytes(sig[:32])
 	s.FillBytes(sig[32:])
 	return signed + "." + b64(sig[:])
+}
+
+// ByText is a good token for "ann", but signed with a text that is no key pair:
+// what PostgREST makes of a file of keys that it can't read.
+func (b *Bench) ByText(secret string) string {
+	signed := b64([]byte(`{"alg":"HS256","typ":"JWT"}`)) + "." + b64([]byte(text(map[string]any{"iss": at.Iss, "aud": at.Aud, "sub": "ann", "exp": time.Now().Add(time.Hour).Unix()})))
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(signed))
+	return signed + "." + b64(mac.Sum(nil))
 }
 
 // Requests -------------------------------------------------------------------

@@ -179,7 +179,7 @@ func TestAPIRoles(t *testing.T) {
 		t.Errorf("without an owner: exit %d", code)
 	}
 	out.Reset()
-	if code := run([]string{"api-roles", "--user-role", "x", "--owner", "o", "--issuer", "https://id.test"}, &out, &errOut, none); code != 0 || !strings.Contains(out.String(), `CREATE ROLE "https://id.test" NOLOGIN`) || !strings.Contains(out.String(), `GRANT "x", "x_anon", "https://id.test" TO "x_login"`) {
+	if code := run([]string{"api-roles", "--user-role", "x", "--owner", "o", "--issuer", "https://id.test"}, &out, &errOut, none); code != 0 || !strings.Contains(out.String(), `CREATE ROLE "https://id.test" NOLOGIN`) || !strings.Contains(out.String(), `GRANT "x", "x_anon", "https://id.test" TO "x_login"`) || !strings.Contains(out.String(), `REVOKE CONNECT ON DATABASE`) {
 		t.Errorf("with an issuer: exit %d\n%s", code, out.String())
 	}
 	// Postgres would cut a longer name, and another issuer's could then be the same.
@@ -201,8 +201,8 @@ func TestAttackNeedsRoles(t *testing.T) {
 
 func TestFront(t *testing.T) {
 	const ws = "01980000-0000-7000-8000-00000000000a"
-	const token = "e30.eyJzdWIiOiJhbm4ifQ.c2ln" // {"sub":"ann"}
-	open := false                               // lets everybody in
+	const token = "e30.eyJzdWIiOiJhbm4iLCJhdWQiOiJhcHAifQ.c2ln" // {"sub":"ann","aud":"app"}
+	open := false                                               // lets everybody in
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ids := r.Header.Values("X-Workspace-Id")
 		switch {
@@ -238,7 +238,7 @@ func TestFront(t *testing.T) {
 		t.Errorf("exit %d\n%s%s", code, out.String(), errOut.String())
 	}
 	env := func(k string) string { return map[string]string{"SCALARS_FRONT_TOKEN": token}[k] }
-	tokens := file("tokens.json", `{"format":"scalars-front/1","tokens":{"expired":"a.b.c"}}`)
+	tokens := file("tokens.json", `{"format":"scalars-front/1","tokens":{"expired":"e30.eyJzdWIiOiJhbm4iLCJhdWQiOiJhcHAiLCJleHAiOjV9.c2ln"}}`) // the same with "exp":5
 	if code := call(env, srv.URL, "--workspace", ws, "--tokens", tokens, "--json"); code != 0 || !json.Valid([]byte(out.String())) || !strings.Contains(out.String(), `"state": "not_tried"`) {
 		t.Errorf("exit %d\n%s%s", code, out.String(), errOut.String())
 	}

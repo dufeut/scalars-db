@@ -194,7 +194,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE %[2]s REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 -- anybody, so it is as secret as the owner's. Choose one, then run:
 --   CREATE ROLE %[4]s LOGIN NOINHERIT PASSWORD '...';
 --   GRANT %[5]s TO %[4]s;
-`, id(user), id(owner), lit(owner), id(login), members), nil
+-- Are there other apps on this server? Then let only this app's logins into its
+-- database: the role of an issuer is the same for all apps that use it.
+--   REVOKE CONNECT ON DATABASE %[6]s FROM PUBLIC;
+--   GRANT CONNECT ON DATABASE %[6]s TO %[2]s, %[4]s;
+`, id(user), id(owner), lit(owner), id(login), members, "<this database>"), nil
 }
 
 func wrap(what string, err error) error {
