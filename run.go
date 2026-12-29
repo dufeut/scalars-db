@@ -512,15 +512,21 @@ func (r *runner) statement(ctx context.Context, e querier, u *unit, st sqlplan.S
 	}
 }
 
-// probe refuses a revision with a backfill value its column would refuse,
+// probe refuses a revision with a backfill value or a default its column would refuse,
 // before the revision changes anything: its batches run after earlier
 // statements are committed, and failing there leaves it partial for good.
 func (r *runner) probe(ctx context.Context, u *unit) error {
 	for _, p := range u.plan.Probes {
 		refuse := func(why string) error {
+			if p.Default {
+				return coded(errs.UnsupportedSetting, u.version, "revision %d: the default of %s cannot be used: %s; nothing of the revision was applied", u.version, p.Column, why)
+			}
 			return coded(errs.UnsupportedBackfill, u.version, "revision %d: the backfill of %s cannot be used: %s; nothing of the revision was applied", u.version, p.Column, why)
 		}
 		arg := bindArgs([]any{p.Arg})
+		if p.Default {
+			arg = nil
+		}
 		if p.Cast != "" {
 			if _, err := r.db.Exec(ctx, p.Cast, arg...); err != nil {
 				var pg *pgconn.PgError
@@ -529,6 +535,15 @@ func (r *runner) probe(ctx context.Context, u *unit) error {
 					return refuse(pg.Message)
 				}
 				return stmtErr(ctx, u.version, sqlplan.Statement{SQL: p.Cast}, err)
+			}
+		}
+		if p.Default && p.Valid != "" {
+			var ok bool
+			if err := r.db.QueryRow(ctx, p.Valid).Scan(&ok); err != nil {
+				return stmtErr(ctx, u.version, sqlplan.Statement{SQL: p.Valid}, err)
+			}
+			if !ok {
+				return refuse("it breaks the column's check")
 			}
 		}
 		if p.Rows == "" {

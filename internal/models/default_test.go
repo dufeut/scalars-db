@@ -31,7 +31,9 @@ func TestDefaultFits(t *testing.T) {
 		{`"type":"int64"`, `"9007199254740993"`, ""}, {`"type":"decimal"`, `"0.50"`, ""}, {`"type":"float64"`, `1.5`, ""},
 		{`"type":"string"`, `""`, ""}, {`"type":"string"`, `3`, "text"},
 		{`"type":"date_time"`, `"now"`, ""}, {`"type":"date"`, `"now"`, ""}, {`"type":"string"`, `"now"`, ""},
-		{`"type":"date_time_local"`, `"now"`, ""}, // Postgres knows its form
+		// Postgres would take these words, and keep the time of the deployment.
+		{`"type":"date_time_local"`, `"now"`, "2026-"}, {`"type":"date"`, `"today"`, "2026-"}, {`"type":"time_local"`, `"now"`, "09:00"}, {`"type":"date_time"`, `" now"`, "2026-"},
+		{`"type":"date_time_local"`, `"2026-01-02T03:04:05"`, ""}, {`"type":"date"`, `"2026-01-02"`, ""}, {`"type":"time_local"`, `"09:00:00"`, ""}, {`"type":"date_time"`, `"2026-01-02T03:04:05.5+02:00"`, ""},
 		{`"type":"string"`, `null`, "text"}, {`"type":"string"`, `["a"]`, "text"}, {`"type":"string"`, `{"a":1}`, "text"},
 		{`"type":"m.b"`, `"x"`, ""}, // a copy
 		{`"type":"any"`, `"x"`, "any"}, {`"type":"object"`, `"x"`, "object"}, {`"type":"binary"`, `"aa"`, "binary"},

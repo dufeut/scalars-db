@@ -5,7 +5,7 @@
       "title": "string",
       "spent_on": "date",
       "category": { "type": "enum", "values": ["travel", "food", "equipment", "other"] },
-      "amount_cents": { "type": "int64", "min": 1 },
+      "amount_cents": { "type": "int64" },
       "currency": "currency",
       "comment": { "type": "text", "nullable": true },
       "status": { "type": "enum", "values": ["draft", "submitted", "approved", "rejected"], "nullable": true, "$db": { "set": "later" } }
@@ -13,7 +13,7 @@
     "decision": {
       "expense": { "type": "link", "to": "expense", "$db": { "set": "once", "on_delete": "cascade" } },
       "decision": { "type": "enum", "values": ["approved", "rejected"], "$db": { "set": "once" } },
-      "amount_cents": { "type": "int64", "min": 1, "$db": { "set": "once" } },
+      "amount_cents": { "type": "int64", "$db": { "set": "once" } },
       "comment": { "type": "text", "nullable": true, "$db": { "set": "once" } }
     },
     "payment": {

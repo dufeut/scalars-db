@@ -42,7 +42,8 @@ func (p *planner) defaults() []Statement {
 	for _, t := range p.last.Tables {
 		for _, c := range t.Columns {
 			was := ""
-			if oc := p.firstOf(t, c); oc != nil && !p.dropped[oc] {
+			oc := p.firstOf(t, c)
+			if oc != nil && !p.dropped[oc] {
 				was = oc.First
 			}
 			sql := fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s ", tq(t), physical.Quote(c.Name))
@@ -52,6 +53,10 @@ func (p *planner) defaults() []Statement {
 				out = append(out, Statement{SQL: sql + "SET DEFAULT " + c.First})
 			default:
 				out = append(out, Statement{SQL: sql + "DROP DEFAULT"})
+			}
+			// An enum's type may not exist yet; the models are checked for its values.
+			if c.First != "" && c.Enum == "" && (c.First != was || normCheck(c) != normCheck(oc)) {
+				p.probes = append(p.probes, defaultProbe(t, c))
 			}
 		}
 	}

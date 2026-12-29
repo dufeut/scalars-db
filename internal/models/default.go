@@ -38,6 +38,20 @@ func IsNow(t *catalog.Type, v any) bool {
 	return t != nil && v == any(DefaultNow) && slices.Contains(settings().Field[defaultKey][t.Name], DefaultNow)
 }
 
+// Postgres reads words such as "now" and "today" as a time, and a default
+// would keep the one of its deployment.
+var (
+	startsWithDay  = regexp.MustCompile(`^[0-9]{4,}-[0-9]{2}-[0-9]{2}([T ][0-9:.]+([Zz]|[+-][0-9:]+)?)?$`)
+	startsWithHour = regexp.MustCompile(`^[0-9]{2}:[0-9:.]+([Zz]|[+-][0-9:]+)?$`)
+)
+
+func orNow(t *catalog.Type) string {
+	if IsNow(t, DefaultNow) {
+		return `, or "now"`
+	}
+	return ""
+}
+
 var jsonNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 
 func checkDefault(f *jsonx.Object, d, m, name string, cat *catalog.Catalog) error {
@@ -94,6 +108,14 @@ func whyNoDefault(f *jsonx.Object, d, m, name string, cat *catalog.Catalog) stri
 		_, isNumber := v.(json.Number)
 		if !isNumber && !(isStr && jsonNumber.MatchString(s)) {
 			return "it must be a number, or a text that is one"
+		}
+	case "date", "timestamp", "timestamptz":
+		if !IsNow(r.Type, v) && !(isStr && startsWithDay.MatchString(s)) {
+			return `it must be a text such as "2026-12-31"` + orNow(r.Type)
+		}
+	case "time", "timetz":
+		if !isStr || !startsWithHour.MatchString(s) {
+			return `it must be a text such as "09:00:00"`
 		}
 	default:
 		if !isStr {

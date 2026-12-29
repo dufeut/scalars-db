@@ -3,6 +3,8 @@
 package scalarsdb_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -274,4 +276,119 @@ func TestDefaultMoves(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) { thereAndBack(t, upDown(start, c.up, c.down), c.table, c.col, c.want) })
 	}
+}
+
+// A default its column would refuse is found before anything changes: Postgres
+// takes it, and refuses each new row later.
+func TestWrongDefault(t *testing.T) {
+	def := func(typ, v string) string { return `{` + typ + `,"$db":{"default":` + v + `}}` }
+	const can = `"nullable":true,`
+	for name, c := range map[string]struct{ typ, value string }{
+		"a phone":      {`"type":"phone"`, `"abc"`},
+		"an email":     {`"type":"email"`, `"A@b.co"`},
+		"too long":     {`"type":"string","length":3`, `"long"`},
+		"no whole one": {`"type":"int32"`, `1.5`},
+		"too large":    {`"type":"int16"`, `70000`},
+		"no such day":  {`"type":"date"`, `"2026-02-31"`},
+		"not an uuid":  {`"type":"uuid"`, `"x"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := def(can+c.typ, c.value)
+			start := `{"m":{"a":{"type":"string","nullable":true}}}`
+			plain := `{"type":"string","nullable":true,"$db":{"default":` + c.value + `}}`
+			var typed []byte // a type that makes a default wrong that was right
+			if strings.HasPrefix(c.value, `"`) {
+				typed = upDown(`{"m":{"f":`+plain+`}}`, steps(change("f", plain, bad, "")), steps(change("f", bad, plain, "")))
+			}
+			for way, raw := range map[string][]byte{
+				"first": upDown(`{"m":{"f":`+bad+`}}`, steps(setDef("f", c.value, "")), steps(setDef("f", "", c.value))),
+				"later": upDown(start, steps(field("add", "f", bad, "")), steps(field("remove", "f", bad, ""))),
+				"typed": typed,
+			} {
+				if raw == nil {
+					continue
+				}
+				t.Run(way, func(t *testing.T) {
+					onBoth(t, func(t *testing.T, env string) {
+						pool := testdb.New(t, env)
+						version := 1
+						if way != "first" {
+							mustRun(t, pool, apply(raw, intp(1)))
+							exec(t, pool, `INSERT INTO d_m (id) VALUES (`+v7+`)`)
+							version = 2
+						}
+						_, err := run(t, pool, confirmed(raw, intp(version)))
+						if codeOf(err) != scalarsdb.UnsupportedSetting || !strings.Contains(err.Error(), "default") || !strings.Contains(err.Error(), `"f"`) || !strings.Contains(err.Error(), "nothing of the revision was applied") {
+							t.Fatalf("%v", err)
+						}
+						if got := rows(t, pool); len(got) != version-1 {
+							t.Errorf("history: %+v", got)
+						}
+						if version == 2 {
+							noDrift(t, pool, raw)
+						} else if n := count(t, pool, `SELECT count(*) FROM pg_class WHERE relname = 'd_m'`); n != 0 {
+							t.Error("the table is there")
+						}
+					})
+				})
+			}
+		})
+	}
+}
+
+// Stopped after every statement, a version still ends with its defaults.
+func TestStoppedDefaults(t *testing.T) {
+	num, str := `{"type":"int32","$db":{"default":3}}`, `{"type":"string","$db":{"default":3}}`
+	add := `{"type":"string","$db":{"default":"new"}}`
+	raw := upDown(`{"m":{"f":`+num+`,"g":{"type":"enum","values":["a"],"$db":{"default":"a"}}}}`,
+		steps(change("f", num, `{"type":"string","$db":{"default":3}}`, ""), setDef("f", "3", `"three"`),
+			field("add", "h", add, `,"backfill":"old"`),
+			change("g", `{"type":"enum","values":["a"],"$db":{"default":"a"}}`, `{"type":"enum","values":["a","b"],"$db":{"default":"a"}}`, ""), setDef("g", `"a"`, `"b"`)),
+		steps(setDef("g", `"b"`, `"a"`), change("g", `{"type":"enum","values":["a","b"],"$db":{"default":"a"}}`, `{"type":"enum","values":["a"],"$db":{"default":"a"}}`, ""),
+			field("remove", "h", add, ""), setDef("f", `"three"`, "3"), change("f", str, num, "")))
+	onBoth(t, func(t *testing.T, env string) {
+		pool := testdb.New(t, env)
+		mustRun(t, pool, apply(raw, intp(1)))
+		exec(t, pool, `INSERT INTO d_m (id) VALUES (`+v7+`)`)
+		trace := &stopper{}
+		cfg := pool.Config().Copy()
+		cfg.ConnConfig.Tracer, cfg.MaxConns = trace, 1
+		traced, err := pgxpool.NewWithConfig(t.Context(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer traced.Close()
+		state, stops, moved := position(t, pool), 0, 0
+		for n := 1; ; n++ {
+			ctx, cancel := context.WithCancel(t.Context())
+			trace.left, trace.stop = n, cancel
+			_, err := scalarsdb.Run(ctx, confirmed(raw, nil), traced)
+			trace.stop = nil
+			cancel()
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("stopped after %d statements: %v", n, err)
+			}
+			if stops++; stops > 2000 {
+				t.Fatal("it never ends")
+			}
+			if now := position(t, pool); now != state {
+				state, n = now, 0
+				moved++
+				if moved == 2 { // the app goes on writing, and knows nothing of h
+					exec(t, pool, `INSERT INTO d_m (id, f, g) VALUES (`+v7+`, '7', 'a')`)
+				}
+			}
+		}
+		if moved < 2 {
+			t.Errorf("left partial only %d times", moved)
+		}
+		gives(t, pool, "d_m", "concat_ws('|', f, g, h)", "three|b|new")
+		if got := one(t, pool, `SELECT string_agg(concat_ws('|', f, g, h), ' ' ORDER BY f) FROM d_m WHERE f <> 'three'`); got != "3|a|old 7|a|old" {
+			t.Errorf("old rows: %s", got)
+		}
+		noDrift(t, pool, raw)
+	})
 }

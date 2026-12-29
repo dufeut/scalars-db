@@ -28,6 +28,19 @@ type Probe struct {
 	// Rows is "" for a table the revision itself creates.
 	Rows, Valid string
 	OneRow      bool
+	// Default: it is about a default, which Cast holds and Valid checks, both
+	// without Arg and whatever rows there are.
+	Default bool
+}
+
+// defaultProbe asks whether column c of t takes its own default. Neither is
+// there yet, so it asks its type and check.
+func defaultProbe(t *physical.Table, c *physical.Column) Probe {
+	p := Probe{Column: tq(t) + "." + physical.Quote(c.Name), Default: true, Cast: "SELECT " + c.First + "::" + c.Type}
+	if c.Check != "" {
+		p.Valid = "SELECT (" + c.Check + ") IS NOT FALSE FROM (SELECT " + c.First + "::" + c.Type + " AS " + physical.Quote(c.Name) + ") v"
+	}
+	return p
 }
 
 // origins maps the current table keys to the tables as they were before the
