@@ -175,7 +175,7 @@ The detail names the model, the field, its status and those that are allowed, ne
 - **A request that touches many rows is refused as a whole** if one of them is locked. Rows that a person's roles don't let
   them change are still skipped without a word, as today.
 - Who may add to a row can learn its status, and the value that `matches` compares, by trying, also without the right to read it. Nobody without the right to
-  add or change does (who may change a row learns the status of a parent by linking to it), nor anybody of another workspace.
+  add, change or delete does (who may change or delete a row learns the status of its parent), nor anybody of another workspace.
 
 ## How it works
 

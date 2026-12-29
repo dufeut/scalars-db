@@ -220,8 +220,9 @@ CREATE TRIGGER z_touch_inspection AFTER INSERT OR UPDATE ON app_answer
   FOR EACH ROW EXECUTE FUNCTION answer_touches_inspection();
 ```
 
-They are `SECURITY DEFINER` because nobody may write `answered_at` through the API. Such a function passes all rules, so it must name
-the workspace itself.
+Both need `SECURITY DEFINER`: nobody may write `answered_at` through the API, and the lock finds no row for a person who may not
+change inspections. Such a function passes all rules, so it must name the workspace itself. The example is for a link that is
+`"set": "once"`. If the link can change, lock the old and the new row, in the order of their ids.
 
 - Run it as the login that runs `apply`, after `apply`. `PT409` becomes HTTP 409.
 - **The name decides the order.** Postgres runs a row's `BEFORE` triggers by name, and those of the settings are called
@@ -353,7 +354,7 @@ From requests:
 | `sign_in` | 401 | no user, or the token ended or has no `exp`, or its issuer or audience isn't the one given to `apply` |
 | `choose_workspace` | 400 | send `X-Workspace-Id` with an id |
 | `not_allowed_in_workspace` | 403 | not a member, or there is no such workspace |
-| `not_allowed` | 403 | a member, whose roles don't allow this. Who may not add or change never learns a status |
+| `not_allowed` | 403 | a member, whose roles don't allow this. Who may not add, change or delete never learns a status |
 | `wrong_status` | 409 | `add`, `change` or `delete` doesn't hold now; the details name the field, its status and those that are allowed |
 | `wrong_move` | 409 | `moves` doesn't lead there |
 | `not_ready` | 409 | a row below doesn't have what `needs` asks for |
@@ -401,8 +402,8 @@ From the commands:
   of their workspace has a unique value, or an id. Never of another workspace.
 - When a record goes, rows that link to it with `cascade` go too, whoever added them.
 - `drift` doesn't report triggers you put on the models' own tables, only those it made itself.
-- Who may add to a row, or change the link of one so that it leads there, can find out its status by trying, also without
-  the right to read it. Who may add can find out the value that `matches` compares, too.
+- Who may add, change or delete a row can find out the status of the row that it links to by trying, also without the right
+  to read that one. Who may add can find out the value that `matches` compares, too.
 - A request that is running when somebody is removed still ends normally.
 - One org alone can't be restored from a backup.
 - A filter on a decimal, or for text inside a text, uses no index beside row
