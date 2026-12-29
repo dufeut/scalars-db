@@ -32,6 +32,12 @@
   of 10 s for each request of the signed-in role, unless you set another.
 - Added: in a project with access rules, `check` warns of field names that
   PostgREST can't filter by.
+- Added: rules on a status, in a project with access rules. `add`, `change`, `delete` and `then` in the
+  `$db` of a model, and `moves`, `needs`, `matches` and `since` in that of a field, say when a row can be added, changed or
+  deleted, how its status moves, and what an approval does. Triggers in the new schema `scalars_rules` keep to it, for `owner` too.
+  `since` also works without access rules. See `docs/access.md`.
+- Added: `drift` and `attack` cover these rules. `attack` says in `warnings` which it couldn't try, and `check`
+  warns of a status that nothing leads to. `drift` needs `CREATE` on the database in a project that has them.
 - Fixed: a field that is only `"link"`, without a target, crashed `check`. It is
   refused.
 - Changed: installs scalars 0.13.0. An `email` column refuses capitals.

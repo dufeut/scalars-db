@@ -39,7 +39,7 @@ then say otherwise in its own `$db`:
   | left out | yes | yes |
   | `once` | yes | no |
   | `later` | no | yes |
-  | `never` | no | no: for a trigger or a program of yours |
+  | `never` | no | no: for `since` (below), a trigger or a program of yours |
 
   `later` and `never` need a field that is nullable or has a
   [`default`](../README.md#first-values): `"$db": { "default": "open", "set": "later" }`.
@@ -51,6 +51,132 @@ then say otherwise in its own `$db`:
   rows (`access_needs_empty_table`): nobody could say whose they are. If the app
   writes some while the revision runs, it stops there: empty the table and run
   `apply` again.
+
+## Rules on a status
+
+Roles say *who* may do something. These settings say *when* it can be done, for everybody who comes
+through the API, `owner` too. The login that owns the tables isn't bound, so a program of yours that uses it is free.
+
+An expense that is frozen once it is sent, and approved by a decision of somebody else:
+
+```json
+"expense": {
+  "$db": { "change": { "status": ["draft"] }, "delete": { "status": ["draft", "rejected"] } },
+  "title": "string",
+  "amount_cents": "int64",
+  "status": {
+    "type": "enum", "values": ["draft", "submitted", "approved", "rejected"],
+    "$db": {
+      "default": "draft", "set": "later",
+      "moves": { "draft": ["submitted"], "submitted": ["draft"], "rejected": ["draft", "submitted"] }
+    }
+  },
+  "closed_at": { "type": "date_time", "nullable": true, "$db": { "set": "never", "since": { "status": ["approved", "rejected"] } } }
+},
+"decision": {
+  "$db": {
+    "add": { "expense.status": ["submitted"], "expense.created_by": "others" },
+    "then": { "expense.status": "decision" },
+    "delete": "never"
+  },
+  "expense": { "type": "link", "to": "expense", "$db": { "set": "once", "on_delete": "cascade" } },
+  "decision": { "type": "enum", "values": ["approved", "rejected"], "$db": { "set": "once" } },
+  "amount_cents": { "type": "int64", "$db": { "set": "once", "matches": "expense.amount_cents" } }
+}
+```
+
+An inspection that finishes only when every question is answered, and is then a record, with its answers:
+
+```json
+"template": { "name": "string", "archived": { "type": "boolean", "$db": { "default": false } } },
+"inspection": {
+  "$db": { "add": { "template.archived": [false] }, "change": { "status": ["draft"] }, "delete": { "status": ["draft"] } },
+  "template": { "type": "link", "to": "template", "nullable": true, "$db": { "set": "once" } },
+  "title": "string",
+  "status": {
+    "type": "enum", "values": ["draft", "finished"],
+    "$db": {
+      "default": "draft", "set": "later",
+      "moves": { "draft": ["finished"] },
+      "needs": { "finished": { "answer.result": ["ok", "problem", "not_applicable"] } }
+    }
+  }
+},
+"answer": {
+  "$db": {
+    "add": { "inspection.status": ["draft"] },
+    "change": { "inspection.status": ["draft"] },
+    "delete": { "inspection.status": ["draft"] }
+  },
+  "inspection": { "type": "link", "to": "inspection", "$db": { "set": "once", "on_delete": "cascade" } },
+  "question": "string",
+  "result": { "type": "enum", "values": ["ok", "problem", "not_applicable"], "nullable": true }
+}
+```
+
+| Setting | On | Says |
+| --- | --- | --- |
+| `add` | model | a row can be added only while the linked row is so |
+| `change` | model | its fields and its `many` links can be changed only while this holds |
+| `delete` | model | it can be deleted only while this holds; or `"never"` |
+| `then` | model | after a row is added, the linked row's status becomes the value of this field |
+| `moves` | status field | from each status, those that a person may set. One without a list is final |
+| `needs` | status field | to reach this status, every row below has one of these values. No rows below is fine |
+| `matches` | field | a new row must send the value that this field of the linked row has now |
+| `since` | `date_time` field | since when the status is one of these; empty while it isn't. Also without access rules, and for every login |
+
+- `status` is a field of the row itself, `expense.status` one of the row that its link `expense` leads to, one link
+  away and no further. The fields are required enums and booleans. Several must all hold; there is no "or". An
+  empty link has nothing to check.
+- `"<link>.created_by": "others"`, only in `add`: nobody adds a row to what they added themselves.
+- **`change` looks at the row as it was before the request.** The status itself stays free, as `moves` is for it: a
+  submitted expense goes back to `draft` in one request, and is edited in the next. Sending the
+  value that is there already is no change.
+- **Under a locked parent nothing of a row can be changed by a request on it**, its own status neither. A decision
+  (`then`) is another way: it is bound neither by `moves` nor by the linked row's `change`, only by its own `add`. So an expense whose
+  `change` asks for an open period can still be approved when the period is closed. Who wants that
+  stricter writes a trigger.
+- **A request over many rows is refused as a whole if one of them is locked.** Filter by the status, too. Rows that
+  the person's roles don't reach are skipped, as always.
+- An add-or-change (upsert) of many rows that moves the link of a row to a parent later in the same list is refused
+  (`23503`). List the parent first.
+- A tag of a finished record can still be deleted as a tag, and its links go with it.
+- When two people approve at the same moment, one of them gets `wrong_status`. If the status is part of
+  a `unique`, it can be Postgres's `40P01` (deadlock) instead. There is only ever one decision.
+- A move with `needs` works only in a transaction that is `READ COMMITTED`, Postgres's default. PostgREST uses it too, unless you give a
+  function of yours another one.
+- Rows that are there are neither checked nor changed when a setting is added.
+- `check` refuses a setting that can't work, with the place and the reason, and warns of a status that nothing leads to.
+
+### What doesn't fit
+
+The settings are for what many apps need. The rest is an ordinary trigger of yours. This one asks for
+at least one answer, which `needs` doesn't:
+
+```sql
+CREATE FUNCTION inspection_has_answers() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.status = 'finished' AND OLD.status <> 'finished'
+    AND NOT EXISTS (SELECT FROM public.app_answer WHERE inspection_id = NEW.id) THEN
+    RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'not_ready', DETAIL = 'an inspection needs an answer';
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE TRIGGER z_has_answers BEFORE UPDATE ON app_inspection
+  FOR EACH ROW EXECUTE FUNCTION inspection_has_answers();
+```
+
+- Run it as the login that runs `apply`, after `apply`. `PT409` becomes HTTP 409.
+- **The name decides the order.** Postgres runs a row's `BEFORE` triggers by name, and those of the settings are called
+  `scalars_1_rules` and `scalars_2_since`. A name after them, such as `z_...`, runs when the rules hold and the
+  time is filled in, and what it changes itself isn't checked any more: right for an `updated_at`. What a trigger with a name
+  before them, such as `a_...`, changes is checked as if the person had sent it.
+- It binds every login, a program of yours too. It reads other tables with the rights of the person who asks.
+- The functions of the settings are in the schema `scalars_rules`, which is made again as needed: put nothing of yours there.
+  `apply`, `rollback` and `drift` leave your triggers alone. So when a field is renamed, change your function too.
+- Leave columns out of the `CREATE TRIGGER` line (`UPDATE OF`, `WHEN`): Postgres would then refuse to drop them in a
+  later version.
 
 ## A first project
 
@@ -126,7 +252,8 @@ It fills the database with orgs, people and rows, tries as each of them what
 must fail and what must work, and undoes it all. `0 findings` and exit 0 mean
 nothing was open. It refuses a database with rows in it. If it can't think of a
 value for a field, it says which; give some in a file with `--samples`:
-`{ "crm:customer.tax_id": ["12-345"] }`.
+`{ "crm:customer.tax_id": ["12-345"] }`. A rule on a status that it couldn't try is a line
+`warning: ...` (`"warnings"` with `--json`), and the exit code stays 0: read them.
 
 **5. Look for changes made by hand**, now and then, in production:
 
@@ -134,7 +261,8 @@ value for a field, it says which; give some in a file with `--samples`:
 
 It names a rule, right, function or trigger that is missing, extra or changed,
 and any view, table or function beside the models that `app_user`, or
-`app_user_anon` for people who aren't signed in, reaches.
+`app_user_anon` for people who aren't signed in, reaches. The login needs `CREATE` on the database, in a
+project with access rules or [rules on a status](#rules-on-a-status).
 
 ## Using it from a program
 
@@ -168,8 +296,14 @@ From requests:
 | `sign_in` | 401 | no user, or the token ended or has no `exp`, or its issuer or audience isn't the one given to `apply` |
 | `choose_workspace` | 400 | send `X-Workspace-Id` with an id |
 | `not_allowed_in_workspace` | 403 | not a member, or there is no such workspace |
-| `not_allowed` | 403 | a member, whose roles don't allow this |
-| Postgres's `42501` | 403 | a field was sent that `set` doesn't allow now, or `id`, `workspace_id` or `created_by`; or a link was added to a record that isn't theirs to change |
+| `not_allowed` | 403 | a member, whose roles don't allow this. Who may not add never learns a status |
+| `wrong_status` | 409 | `add`, `change` or `delete` doesn't hold now; the details name the field, its status and those that are allowed |
+| `wrong_move` | 409 | `moves` doesn't lead there |
+| `not_ready` | 409 | a row below doesn't have what `needs` asks for |
+| `changed_meanwhile` | 409 | `matches`: the linked row has another value now. Show it again |
+| `not_your_own` | 403 | the linked row is one's own, and `add` asks for somebody else's |
+| `needs_read_committed` | 500 | a mistake of the program: a move with `needs` in a transaction of another isolation level |
+| Postgres's `42501` | 403 | a field was sent that `set` doesn't allow now, or `id`, `workspace_id` or `created_by`; or a link was added to a record that isn't theirs to change; or `delete` is `"never"` |
 | `unknown_role` | 400 | the role isn't in the roles file; run `roles` |
 | `org_needs_owner` | 409 | make somebody else an owner first |
 
@@ -209,7 +343,8 @@ From the commands:
 - Somebody who reads only their own rows can still find out by trying that another row
   of their workspace has a unique value, or an id. Never of another workspace.
 - When a record goes, rows that link to it with `cascade` go too, whoever added them.
-- `drift` doesn't report triggers you put on the models' own tables.
+- `drift` doesn't report triggers you put on the models' own tables, only those it made itself.
+- Who may add to a row can find out its status, and the value that `matches` compares, by trying, also without the right to read it.
 - A request that is running when somebody is removed still ends normally.
 - One org alone can't be restored from a backup.
 - A filter on a decimal, or for text inside a text, uses no index beside row

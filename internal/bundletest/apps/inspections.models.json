@@ -14,16 +14,29 @@
       "created_at": { "type": "date_time", "$db": { "default": "now", "set": "never" } }
     },
     "inspection": {
+      "$db": { "add": { "template.archived": [false] }, "change": { "status": ["draft"] }, "delete": { "status": ["draft"] } },
       "template": { "type": "link", "to": "template", "nullable": true, "$db": { "set": "once", "on_delete": "restrict" } },
       "title": "string",
       "place": { "type": "string", "nullable": true },
       "inspected_on": { "type": "date", "$db": { "default": "now" } },
       "comment": { "type": "text", "nullable": true },
-      "status": { "type": "enum", "values": ["draft", "finished"], "$db": { "default": "draft", "set": "later" } },
-      "finished_at": { "type": "date_time", "nullable": true, "$db": { "set": "never" } },
+      "status": {
+        "type": "enum", "values": ["draft", "finished"],
+        "$db": {
+          "default": "draft", "set": "later",
+          "moves": { "draft": ["finished"] },
+          "needs": { "finished": { "answer.result": ["ok", "problem", "not_applicable"] } }
+        }
+      },
+      "finished_at": { "type": "date_time", "nullable": true, "$db": { "set": "never", "since": { "status": ["finished"] } } },
       "created_at": { "type": "date_time", "$db": { "default": "now", "set": "never" } }
     },
     "answer": {
+      "$db": {
+        "add": { "inspection.status": ["draft"] },
+        "change": { "inspection.status": ["draft"] },
+        "delete": { "inspection.status": ["draft"] }
+      },
       "inspection": { "type": "link", "to": "inspection", "$db": { "set": "once", "on_delete": "cascade" } },
       "question": "string",
       "position": { "type": "int32", "$db": { "default": 0 } },

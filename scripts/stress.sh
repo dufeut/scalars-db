@@ -2,7 +2,7 @@
 # Reruns every resilience test: this repo, scalars-backend beside it, and
 # Studio's bundle export. See docs/resilience/README.md.
 #
-#   scripts/stress.sh            about a minute; known issues are skipped
+#   scripts/stress.sh            about a quarter of an hour; known issues are skipped
 #   scripts/stress.sh --known    runs only the known issues and says which are fixed
 #   scripts/stress.sh --soak     long versions of the random tests
 #   scripts/stress.sh --race     everything under the race detector, in a Linux container
@@ -42,7 +42,7 @@ pg18=postgres://postgres:postgres@localhost:55318/postgres
 export SCALARS_DB_TEST_URL=$pg16 SCALARS_DB_TEST_URL_18=$pg18
 export SCALARS_BACKEND_TEST_URL=$pg16 SCALARS_BACKEND_TEST_URL_18=$pg18
 export STRESS_MODFILE=go.stress.mod
-tags=integration,stress limit=300s
+tags=integration,stress limit=1800s
 [ "$mode" = --soak ] && export STRESS_SOAK=1 limit=3600s
 have_backend=; [ -f "$backend/go.stress.mod" ] && have_backend=1
 
@@ -52,7 +52,7 @@ if [ "$mode" = --race ]; then
     -v "$root:/w" -v scalars-stress-gomod:/go/pkg/mod -v scalars-stress-gocache:/root/.cache/go-build \
     -e SCALARS_DB_TEST_URL=postgres://postgres:postgres@pg16:5432/postgres -e SCALARS_DB_TEST_URL_18=postgres://postgres:postgres@pg18:5432/postgres \
     -e SCALARS_BACKEND_TEST_URL=postgres://postgres:postgres@pg16:5432/postgres -e SCALARS_BACKEND_TEST_URL_18=postgres://postgres:postgres@pg18:5432/postgres \
-    golang:1.26 sh -c "cd /w/$(basename "$here") && go test -race -tags $tags -count=1 -timeout 600s ./... && { [ -z '$have_backend' ] || { cd /w/$(basename "$backend") && go test -race -modfile=go.stress.mod -tags $tags -count=1 -timeout 600s ./...; }; }"
+    golang:1.26 sh -c "cd /w/$(basename "$here") && go test -race -tags $tags -count=1 -timeout 3600s ./... && { [ -z '$have_backend' ] || { cd /w/$(basename "$backend") && go test -race -modfile=go.stress.mod -tags $tags -count=1 -timeout 3600s ./...; }; }"
   exit
 fi
 

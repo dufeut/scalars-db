@@ -134,7 +134,8 @@ These need no workspace:
     GET  /workspaces                                what a person can choose from
     POST /members             {"workspace_id": "...", "user_id": "...", "roles": ["agent"]}
 
-The errors are those of [access.md](access.md#errors). An answer has at most
+The errors are those of [access.md](access.md#errors): the name is `message`, and what is wrong is in `details`. A `PATCH` or `DELETE` of
+many rows changes none if a [rule on a status](access.md#rules-on-a-status) refuses one. An answer has at most
 1,000 rows; ask for the next with `limit` and `offset`.
 
 A value outside a field's limit is refused with 400, `23514` and the name of the check,
@@ -143,9 +144,10 @@ in the app first.
 
 What doesn't work:
 
-- **Add-or-change in one request** (`Prefer: resolution=merge-duplicates`) is
+- **Add-or-change in one request** (`Prefer: resolution=merge-duplicates`) by `id` is
   refused with `42501`, as nobody may write `id` or `workspace_id` of a row that
-  is there. Send a `POST`, or a `PATCH` for one that exists.
+  is there. Send a `POST`, or a `PATCH` for one that exists. It works by a `unique` field that may be changed, without
+  an `id`: `?on_conflict=workspace_id,code`. A row that is there is then bound as in a `PATCH`.
 - **A field called `limit`, `offset`, `columns` or `on_conflict` as a filter is
   ignored without a word**, also in a `DELETE`. `order`, `select`, `and` and
   `or` give 400. Write `and=(limit.eq.5)`. `scalars-db check` warns of such

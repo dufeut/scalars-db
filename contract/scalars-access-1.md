@@ -59,6 +59,9 @@ under the same rules. The engine MUST have checked the token: the database can't
 gateway or the engine MUST refuse `Prefer: count=planned` and `count=estimated`, and MUST NOT give
 out query plans.
 
+**`READ COMMITTED`.** The transaction MUST have this isolation level, Postgres's default, where a status needs something of the rows below it.
+At another one the database refuses that move.
+
 **The database checks `iss`, `aud` and `exp` again**, against what was set at `apply`. PostgREST checks no
 issuer, and accepts a token without an audience or an end.
 
@@ -67,6 +70,8 @@ issuer, and accepts a token without an audience or an end.
 - Each model's `access`, in the bundle.
 - The rights of each role, in `scalars-roles/1`. The actions are `read`, `add`, `change`, `delete`,
   each for all rows or only for those the person added (`created_by`, their `sub`).
+- When something can be done, in the bundle too: rules on a status. They hold for every role, `owner` too, and are looked at
+  after the rights, so nobody without the right to add learns a status.
 - Closed unless allowed. The wall holds whatever the roles say.
 
 ## Who is in which workspace
@@ -96,6 +101,15 @@ It MUST NOT be asked by the app for each request. So an app works while the serv
 | `not_allowed` | 403 | a member, without the right |
 | `unknown_role` | 400 | a role given to a member that the app does not have |
 | `org_needs_owner` | 409 | the last owner of an org would be gone |
+| `wrong_status` | 409 | the row or the one it links to has a status that doesn't allow this |
+| `wrong_move` | 409 | the status can't become this one |
+| `not_ready` | 409 | a row below lacks what the status needs |
+| `changed_meanwhile` | 409 | the linked row has another value than the one that was sent |
+| `not_your_own` | 403 | the linked row was added by the same person |
+| `needs_read_committed` | 500 | the engine or a function of the app chose another isolation level: a mistake of the program |
+
+The code is the error's message. From `wrong_status` on, its detail names the model and the field. For
+the first three it also names the status there is and those that are allowed. No other value is ever in it.
 
 ## F. How one proves it
 

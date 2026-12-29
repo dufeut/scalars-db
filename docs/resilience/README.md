@@ -5,7 +5,7 @@ issues are in `docs/resilience/` of scalars-backend.
 
 ## Rerun
 
-    scripts/stress.sh            # everything, about a minute; known issues are skipped
+    scripts/stress.sh            # everything, about a quarter of an hour; known issues are skipped
     scripts/stress.sh --known    # the known issues only: PASS means fixed
     scripts/stress.sh --soak     # long versions of the random tests, about 13 minutes
     scripts/stress.sh --race     # race detector, in a Linux container

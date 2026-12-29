@@ -4,6 +4,8 @@ package scalarsdb_test
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 
@@ -13,18 +15,22 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Why a rule of an app can't be written. Every one is in the design, "How we
-// know that it is enough".
+// Why a rule of an app can't be written, or comes out differently. Every one is
+// in the design of the access rules, "How we know that it is enough", or in that
+// of the rules on a status, "Held against the 13 apps".
 const (
-	byStatus  = "depends on a status"
-	byLink    = "depends on the linked row"
-	ownerFree = "the owner isn't bound by own"
+	byLink      = "depends on the linked row"
+	ownerFree   = "the owner isn't bound by own"
+	twoRequests = "an edit and a status that allows it take two requests"
+	atLeastOne  = "needs at least one row below"
+	twoFields   = "compares two fields of a row"
 )
 
 // appCase is one rule of an app as its permission files in backend-template
-// have it, without what its triggers refuse besides, which is in the design: how many rows
-// somebody reaches with a statement, 0 for refused or none. Where it can't be
-// written, but is why and now is what happens instead.
+// and its triggers have it: how many rows somebody reaches with a statement, 0
+// for refused or none. There a request over many rows skips those that are
+// locked, and here it is refused, so these are cases of one row. Where a rule
+// can't be written, but is why and now is what happens instead.
 type appCase struct {
 	from, who, sql string
 	want           int64
@@ -44,6 +50,9 @@ func testApp(t *testing.T, name, rows string, cases []appCase) {
 		if len(res.Findings) > 0 {
 			t.Errorf("attack: %s", show(res.Findings))
 		}
+		if len(res.Warnings) > 0 {
+			t.Errorf("attack: %q", res.Warnings)
+		}
 		if _, err := scalarsdb.ApplyRoles(t.Context(), roles, false, pool); err != nil {
 			t.Fatal(err)
 		}
@@ -59,6 +68,12 @@ func testApp(t *testing.T, name, rows string, cases []appCase) {
 			exec(t, pool, strings.ReplaceAll(sql, "$ws", "'"+ws+"'"))
 		}
 		for _, c := range cases {
+			want := c.want
+			if c.but != "" {
+				if want = c.now; c.now == c.want {
+					t.Errorf("%s: %s: %s: can be written, so not %q", c.from, c.who, c.sql, c.but)
+				}
+			}
 			var n int64
 			err := at.By(c.who, ws).Do(t.Context(), pool, func(tx pgx.Tx) error {
 				tag, err := tx.Exec(t.Context(), c.sql)
@@ -70,16 +85,11 @@ func testApp(t *testing.T, name, rows string, cases []appCase) {
 			})
 			code := at.Code(err)
 			switch {
-			case errors.Is(err, errUndo), code == "42501", code == "PT403 not_allowed", code == "23505" && c.want == 0:
+			case errors.Is(err, errUndo), code == "42501", code == "PT403 not_allowed":
+			case want == 0 && (code == "23505" || code == notYourOwn || strings.HasPrefix(code, "PT409 ")):
 			default:
 				t.Errorf("%s: %s: %s: %v", c.from, c.who, c.sql, err)
 				continue
-			}
-			want := c.want
-			if c.but != "" {
-				if want = c.now; c.now == c.want {
-					t.Errorf("%s: %s: %s: can be written, so not %q", c.from, c.who, c.sql, c.but)
-				}
 			}
 			if n != want {
 				t.Errorf("%s: %s: %s: %d rows, want %d (%v)", c.from, c.who, c.sql, n, want, err)
@@ -109,6 +119,7 @@ func TestAppTickets(t *testing.T) {
 	const f, r = "tickets.yaml", "replies.yaml"
 	testApp(t, "tickets", ids(`
 INSERT INTO tickets_ticket (workspace_id, id, title, priority, created_by) VALUES ($ws, #10, 'x', 'low', 'member'), ($ws, #11, 'x', 'low', 'mate'), ($ws, #12, 'x', 'low', 'admin'), ($ws, #13, 'x', 'low', 'viewer');
+UPDATE tickets_ticket SET status = 'solved', solved_at = '2026-01-01' WHERE id = #11;
 INSERT INTO tickets_reply (workspace_id, id, ticket_id, body, internal, created_by) VALUES ($ws, #20, #13, 'x', false, 'member'), ($ws, #21, #13, 'x', true, 'admin'), ($ws, #22, #10, 'x', false, 'mate')`), withIDs([]appCase{
 		{f, "viewer", `SELECT FROM tickets_ticket`, 1, "", 0},
 		{f, "member", `SELECT FROM tickets_ticket`, 4, "", 0},
@@ -123,6 +134,9 @@ INSERT INTO tickets_reply (workspace_id, id, ticket_id, body, internal, created_
 		{f, "member", `INSERT INTO tickets_ticket (title, priority, assignee) VALUES ('y', 'low', 'mate')`, 0, "", 0},
 		{f, "member", `INSERT INTO tickets_ticket (title, priority, created_by) VALUES ('y', 'low', 'mate')`, 0, "", 0},
 		{f, "owner", `UPDATE tickets_ticket SET solved_at = now()`, 0, "", 0},
+		{f, "member", `WITH n AS (UPDATE tickets_ticket SET status = 'solved' WHERE id <> #11 RETURNING solved_at) SELECT FROM n WHERE solved_at = now()`, 3, "", 0},
+		{f, "member", `WITH n AS (UPDATE tickets_ticket SET status = 'solved', title = 'y' WHERE id = #11 RETURNING solved_at) SELECT FROM n WHERE solved_at = '2026-01-01'`, 1, "", 0},
+		{f, "member", `WITH n AS (UPDATE tickets_ticket SET status = 'open' RETURNING solved_at) SELECT FROM n WHERE solved_at IS NULL`, 4, "", 0},
 		{f, "member", `WITH n AS (INSERT INTO tickets_ticket (title, priority) VALUES ('y', 'low') RETURNING status) SELECT FROM n WHERE status = 'open'`, 1, "", 0},
 		{f, "viewer", `INSERT INTO tickets_ticket (title) VALUES ('y')`, 1, "", 0},
 		{f, "member", `INSERT INTO tickets_ticket (title, created_at) VALUES ('y', now())`, 0, "", 0},
@@ -149,14 +163,19 @@ INSERT INTO tickets_reply (workspace_id, id, ticket_id, body, internal, created_
 func TestAppExpenses(t *testing.T) {
 	const f, d, p = "expenses.yaml", "decisions.yaml", "payments.yaml"
 	const add = `INSERT INTO expenses_expense (title, spent_on, category, amount_cents, currency) VALUES ('y', '2026-01-01', 'food', 5, 'USD')`
-	decide := func(id string) string {
-		return `INSERT INTO expenses_decision (expense_id, decision, amount_cents) VALUES (` + id + `, 'approved', 5)`
+	decide := func(id, decision, amount string) string {
+		return `INSERT INTO expenses_decision (expense_id, decision, amount_cents) VALUES (` + id + `, '` + decision + `', ` + amount + `)`
 	}
+	pay := func(id string) string {
+		return `INSERT INTO expenses_payment (expense_id, paid_on) VALUES (` + id + `, '2026-01-02')`
+	}
+	// The member's: a draft, one that is paid, one submitted, one approved and one
+	// rejected. The admin's: a draft and one submitted.
 	testApp(t, "expenses", ids(`
-INSERT INTO expenses_expense (workspace_id, id, title, spent_on, category, amount_cents, currency, status, created_by) VALUES ($ws, #10, 'x', '2026-01-01', 'food', 5, 'USD', 'draft', 'member'), ($ws, #11, 'x', '2026-01-01', 'food', 5, 'USD', 'approved', 'member'), ($ws, #12, 'x', '2026-01-01', 'food', 5, 'USD', 'draft', 'admin');
+INSERT INTO expenses_expense (workspace_id, id, title, spent_on, category, amount_cents, currency, status, created_by) VALUES ($ws, #10, 'x', '2026-01-01', 'food', 5, 'USD', 'draft', 'member'), ($ws, #11, 'x', '2026-01-01', 'food', 5, 'USD', 'approved', 'member'), ($ws, #12, 'x', '2026-01-01', 'food', 5, 'USD', 'draft', 'admin'), ($ws, #13, 'x', '2026-01-01', 'food', 5, 'USD', 'submitted', 'member'), ($ws, #21, 'x', '2026-01-01', 'food', 5, 'USD', 'submitted', 'admin'), ($ws, #22, 'x', '2026-01-01', 'food', 5, 'USD', 'approved', 'member'), ($ws, #23, 'x', '2026-01-01', 'food', 5, 'USD', 'rejected', 'member');
 INSERT INTO expenses_decision (workspace_id, id, expense_id, decision, amount_cents, created_by) VALUES ($ws, #20, #11, 'approved', 5, 'admin');
 INSERT INTO expenses_payment (workspace_id, id, expense_id, paid_on, created_by) VALUES ($ws, #30, #11, '2026-01-02', 'owner')`), withIDs([]appCase{
-		{f, "viewer", `SELECT FROM expenses_expense`, 3, "", 0},
+		{f, "viewer", `SELECT FROM expenses_expense`, 7, "", 0},
 		{f, "viewer", add, 0, "", 0},
 		{f, "member", add, 1, "", 0},
 		{f, "member", `INSERT INTO expenses_expense (title, spent_on, category, amount_cents, currency, status) VALUES ('y', '2026-01-01', 'food', 5, 'USD', 'approved')`, 0, "", 0},
@@ -164,31 +183,62 @@ INSERT INTO expenses_payment (workspace_id, id, expense_id, paid_on, created_by)
 		{f, "member", `INSERT INTO expenses_expense (title, spent_on, amount_cents, created_at) VALUES ('y', '2026-01-01', 5, now())`, 0, "", 0},
 		{f, "owner", `UPDATE expenses_expense SET created_at = now()`, 0, "", 0},
 		{f, "mate", `UPDATE expenses_expense SET title = 'y'`, 0, "", 0},
-		{f, "admin", `UPDATE expenses_expense SET title = 'y'`, 1, "", 0},
-		{f, "member", `UPDATE expenses_expense SET title = 'y'`, 1, byStatus, 2},
-		{f, "member", `UPDATE expenses_expense SET status = 'approved' WHERE id = #10`, 0, byStatus, 1},
+		{f, "admin", `UPDATE expenses_expense SET title = 'y' WHERE id = #10`, 0, "", 0},
+		{f, "admin", `UPDATE expenses_expense SET title = 'y' WHERE id = #12`, 1, "", 0},
+		{f, "admin", `UPDATE expenses_expense SET title = 'y' WHERE id = #21`, 0, "", 0},
+		{f, "member", `UPDATE expenses_expense SET title = 'y' WHERE id = #10`, 1, "", 0},
+		{f, "member", `UPDATE expenses_expense SET title = 'y' WHERE id = #11`, 0, "", 0},
+		{f, "member", `UPDATE expenses_expense SET title = 'y' WHERE id = #13`, 0, "", 0},
+		{f, "member", `UPDATE expenses_expense SET title = 'y' WHERE id = #22`, 0, "", 0},
+		{f, "member", `UPDATE expenses_expense SET title = 'y' WHERE id = #23`, 0, "", 0},
+		{f, "member", `UPDATE expenses_expense SET title = 'y', status = 'submitted' WHERE id = #10`, 1, "", 0},
+		{f, "member", `UPDATE expenses_expense SET title = 'y', status = 'draft' WHERE id = #13`, 0, "", 0},
+		{f, "member", `UPDATE expenses_expense SET title = 'y', status = 'draft' WHERE id = #23`, 1, twoRequests, 0},
+		{f, "member", `UPDATE expenses_expense SET status = 'approved' WHERE id = #10`, 0, "", 0},
+		{f, "member", `UPDATE expenses_expense SET status = 'approved' WHERE id = #13`, 0, "", 0},
+		{f, "owner", `UPDATE expenses_expense SET status = 'approved' WHERE id = #13`, 0, "", 0},
 		{f, "member", `UPDATE expenses_expense SET status = 'submitted' WHERE id = #10`, 1, "", 0},
-		{f, "owner", `UPDATE expenses_expense SET title = 'y'`, 0, ownerFree, 3},
+		{f, "member", `UPDATE expenses_expense SET status = 'draft' WHERE id = #13`, 1, "", 0},
+		{f, "member", `UPDATE expenses_expense SET status = 'draft' WHERE id = #23`, 1, "", 0},
+		{f, "member", `UPDATE expenses_expense SET status = 'submitted' WHERE id = #23`, 1, "", 0},
+		{f, "member", `UPDATE expenses_expense SET status = 'draft' WHERE id = #22`, 0, "", 0},
+		{f, "member", `UPDATE expenses_expense SET status = 'rejected' WHERE id = #22`, 0, "", 0},
+		{f, "owner", `UPDATE expenses_expense SET title = 'y' WHERE id = #10`, 0, ownerFree, 1},
+		{f, "owner", `UPDATE expenses_expense SET title = 'y' WHERE id = #12`, 0, ownerFree, 1},
+		{f, "owner", `UPDATE expenses_expense SET title = 'y' WHERE id = #13`, 0, "", 0},
 		{f, "mate", `DELETE FROM expenses_expense`, 0, "", 0},
-		{f, "admin", `DELETE FROM expenses_expense`, 1, "", 0},
+		{f, "admin", `DELETE FROM expenses_expense WHERE id = #12`, 1, "", 0},
+		{f, "admin", `DELETE FROM expenses_expense WHERE id = #21`, 0, "", 0},
 		{f, "member", `DELETE FROM expenses_expense WHERE id = #10`, 1, "", 0},
+		{f, "member", `DELETE FROM expenses_expense WHERE id = #13`, 0, "", 0},
+		{f, "member", `DELETE FROM expenses_expense WHERE id = #22`, 0, "", 0},
+		{f, "member", `DELETE FROM expenses_expense WHERE id = #23`, 1, "", 0},
 		{f, "owner", `DELETE FROM expenses_expense WHERE id = #10`, 0, ownerFree, 1},
 
 		{d, "viewer", `SELECT FROM expenses_decision`, 1, "", 0},
-		{d, "admin", decide("#10"), 1, "", 0},
-		{d, "owner", decide("#10"), 1, "", 0},
-		{d, "admin", decide("#12"), 0, byLink, 1},
-		{d, "member", decide("#12"), 0, "", 0},
-		{d, "viewer", decide("#12"), 0, "", 0},
+		{d, "admin", decide("#13", "approved", "5"), 1, "", 0},
+		{d, "admin", decide("#13", "rejected", "5"), 1, "", 0},
+		{d, "admin", decide("#13", "approved", "6"), 0, "", 0},
+		{d, "owner", decide("#13", "approved", "5"), 1, "", 0},
+		{d, "owner", decide("#21", "approved", "5"), 1, "", 0},
+		{d, "admin", decide("#21", "approved", "5"), 0, "", 0},
+		{d, "admin", decide("#10", "approved", "5"), 0, "", 0},
+		{d, "admin", decide("#22", "rejected", "5"), 0, "", 0},
+		{d, "admin", decide("#23", "approved", "5"), 0, "", 0},
+		{d, "member", decide("#21", "approved", "5"), 0, "", 0},
+		{d, "viewer", decide("#21", "approved", "5"), 0, "", 0},
 		{d, "owner", `UPDATE expenses_decision SET decision = 'rejected'`, 0, "", 0},
 		{d, "owner", `UPDATE expenses_decision SET comment = 'y'`, 0, "", 0},
 		{d, "admin", `DELETE FROM expenses_decision`, 0, "", 0},
-		{d, "owner", `DELETE FROM expenses_decision`, 0, ownerFree, 1},
+		{d, "owner", `DELETE FROM expenses_decision`, 0, "", 0},
 
 		{p, "viewer", `SELECT FROM expenses_payment`, 1, "", 0},
-		{p, "admin", `INSERT INTO expenses_payment (expense_id, paid_on) VALUES (#10, '2026-01-02')`, 1, "", 0},
-		{p, "admin", `INSERT INTO expenses_payment (expense_id, paid_on) VALUES (#11, '2026-01-02')`, 0, "", 0},
-		{p, "member", `INSERT INTO expenses_payment (expense_id, paid_on) VALUES (#10, '2026-01-02')`, 0, "", 0},
+		{p, "admin", pay("#22"), 1, "", 0},
+		{p, "admin", pay("#11"), 0, "", 0},
+		{p, "admin", pay("#10"), 0, "", 0},
+		{p, "owner", pay("#13"), 0, "", 0},
+		{p, "admin", pay("#23"), 0, "", 0},
+		{p, "member", pay("#22"), 0, "", 0},
 		{p, "owner", `UPDATE expenses_payment SET paid_on = '2026-01-03'`, 0, "", 0},
 		{p, "member", `DELETE FROM expenses_payment`, 0, "", 0},
 		{p, "admin", `DELETE FROM expenses_payment`, 1, "", 0},
@@ -198,32 +248,53 @@ INSERT INTO expenses_payment (workspace_id, id, expense_id, paid_on, created_by)
 func TestAppInspections(t *testing.T) {
 	const f, a, m, i = "inspections.yaml", "answers.yaml", "templates.yaml", "template_items.yaml"
 	testApp(t, "inspections", ids(`
-INSERT INTO inspections_template (workspace_id, id, name, archived, created_by) VALUES ($ws, #10, 'x', false, 'member'), ($ws, #11, 'x', false, 'admin'), ($ws, #12, 'x', false, 'admin');
+INSERT INTO inspections_template (workspace_id, id, name, archived, created_by) VALUES ($ws, #10, 'x', false, 'member'), ($ws, #11, 'x', false, 'admin'), ($ws, #12, 'x', true, 'admin');
 INSERT INTO inspections_template_item (workspace_id, id, template_id, question, position, created_by) VALUES ($ws, #20, #10, 'x', 1, 'member'), ($ws, #21, #10, 'x', 2, 'admin');
-INSERT INTO inspections_inspection (workspace_id, id, template_id, title, inspected_on, status, created_by) VALUES ($ws, #30, #12, 'x', '2026-01-01', 'draft', 'member'), ($ws, #31, NULL, 'x', '2026-01-01', 'finished', 'member'), ($ws, #13, NULL, 'x', '2026-01-01', 'draft', 'admin');
-INSERT INTO inspections_answer (workspace_id, id, inspection_id, question, position, created_by) VALUES ($ws, #40, #30, 'x', 1, 'member'), ($ws, #41, #31, 'x', 1, 'member'), ($ws, #22, #30, 'x', 2, 'admin')`), withIDs([]appCase{
-		{f, "viewer", `SELECT FROM inspections_inspection`, 3, "", 0},
+INSERT INTO inspections_inspection (workspace_id, id, template_id, title, inspected_on, status, created_by) VALUES ($ws, #30, #12, 'x', '2026-01-01', 'draft', 'member'), ($ws, #31, NULL, 'x', '2026-01-01', 'finished', 'member'), ($ws, #13, NULL, 'x', '2026-01-01', 'draft', 'admin'), ($ws, #21, NULL, 'x', '2026-01-01', 'draft', 'admin');
+INSERT INTO inspections_answer (workspace_id, id, inspection_id, question, position, created_by) VALUES ($ws, #40, #30, 'x', 1, 'member'), ($ws, #41, #31, 'x', 1, 'member'), ($ws, #22, #30, 'x', 2, 'admin');
+INSERT INTO inspections_answer (workspace_id, id, inspection_id, question, position, result, created_by) VALUES ($ws, #23, #21, 'x', 1, 'ok', 'member')`), withIDs([]appCase{
+		{f, "viewer", `SELECT FROM inspections_inspection`, 4, "", 0},
 		{f, "viewer", `INSERT INTO inspections_inspection (title, inspected_on) VALUES ('y', '2026-01-01')`, 0, "", 0},
 		{f, "member", `INSERT INTO inspections_inspection (title, inspected_on) VALUES ('y', '2026-01-01')`, 1, "", 0},
 		{f, "member", `INSERT INTO inspections_inspection (title, inspected_on, status) VALUES ('y', '2026-01-01', 'finished')`, 0, "", 0},
 		{f, "member", `WITH n AS (INSERT INTO inspections_inspection (title) VALUES ('y') RETURNING *) SELECT FROM n WHERE status = 'draft' AND inspected_on = (now() AT TIME ZONE 'UTC')::date`, 1, "", 0},
 		{f, "member", `INSERT INTO inspections_inspection (title, created_at) VALUES ('y', now())`, 0, "", 0},
 		{f, "owner", `UPDATE inspections_inspection SET created_at = now()`, 0, "", 0},
-		{f, "member", `UPDATE inspections_inspection SET title = 'y', status = 'finished'`, 3, "", 0},
+		{f, "member", `INSERT INTO inspections_inspection (title, template_id) VALUES ('y', #10)`, 1, "", 0},
+		{f, "member", `INSERT INTO inspections_inspection (title, template_id) VALUES ('y', #12)`, 0, "", 0},
+		{f, "owner", `INSERT INTO inspections_inspection (title, template_id) VALUES ('y', #12)`, 0, "", 0},
+		{f, "mate", `UPDATE inspections_inspection SET title = 'y' WHERE id = #30`, 1, "", 0},
+		{f, "mate", `UPDATE inspections_inspection SET title = 'y' WHERE id = #13`, 1, "", 0},
+		{f, "mate", `UPDATE inspections_inspection SET title = 'y' WHERE id = #31`, 0, "", 0},
+		{f, "mate", `WITH n AS (UPDATE inspections_inspection SET title = 'y', status = 'finished' WHERE id = #21 RETURNING finished_at) SELECT FROM n WHERE finished_at = now()`, 1, "", 0},
+		{f, "mate", `UPDATE inspections_inspection SET status = 'finished' WHERE id = #30`, 0, "", 0},
+		{f, "mate", `UPDATE inspections_inspection SET status = 'finished' WHERE id = #13`, 0, atLeastOne, 1},
+		{f, "owner", `UPDATE inspections_inspection SET status = 'draft' WHERE id = #31`, 0, "", 0},
 		{f, "viewer", `UPDATE inspections_inspection SET title = 'y'`, 0, "", 0},
 		{f, "owner", `UPDATE inspections_inspection SET template_id = #11`, 0, "", 0},
 		{f, "owner", `UPDATE inspections_inspection SET finished_at = now()`, 0, "", 0},
 		{f, "mate", `DELETE FROM inspections_inspection`, 0, "", 0},
-		{f, "member", `DELETE FROM inspections_inspection`, 1, byStatus, 2},
-		{f, "admin", `DELETE FROM inspections_inspection`, 2, byStatus, 3},
+		{f, "member", `DELETE FROM inspections_inspection WHERE id = #30`, 1, "", 0},
+		{f, "member", `DELETE FROM inspections_inspection WHERE id = #31`, 0, "", 0},
+		{f, "admin", `DELETE FROM inspections_inspection WHERE id = #30`, 1, "", 0},
+		{f, "admin", `DELETE FROM inspections_inspection WHERE id = #13`, 1, "", 0},
+		{f, "admin", `DELETE FROM inspections_inspection WHERE id = #31`, 0, "", 0},
 
-		{a, "viewer", `SELECT FROM inspections_answer`, 3, "", 0},
+		{a, "viewer", `SELECT FROM inspections_answer`, 4, "", 0},
 		{a, "member", `INSERT INTO inspections_answer (inspection_id, question, position) VALUES (#30, 'y', 3)`, 1, "", 0},
 		{a, "viewer", `INSERT INTO inspections_answer (inspection_id, question, position) VALUES (#30, 'y', 3)`, 0, "", 0},
-		{a, "mate", `UPDATE inspections_answer SET result = 'ok'`, 3, "", 0},
+		{a, "member", `INSERT INTO inspections_answer (inspection_id, question, position) VALUES (#31, 'y', 3)`, 0, "", 0},
+		{a, "mate", `UPDATE inspections_answer SET result = 'ok' WHERE id = #40`, 1, "", 0},
+		{a, "mate", `UPDATE inspections_answer SET result = 'ok' WHERE id = #22`, 1, "", 0},
+		{a, "mate", `UPDATE inspections_answer SET result = 'ok' WHERE id = #41`, 0, "", 0},
+		{a, "mate", `UPDATE inspections_answer SET result = 'problem' WHERE id = #40`, 0, twoFields, 1},
 		{a, "owner", `UPDATE inspections_answer SET inspection_id = #13`, 0, "", 0},
-		{a, "member", `DELETE FROM inspections_answer`, 1, byStatus, 2},
-		{a, "admin", `DELETE FROM inspections_answer`, 2, byStatus, 3},
+		{a, "member", `DELETE FROM inspections_answer WHERE id = #40`, 1, "", 0},
+		{a, "member", `DELETE FROM inspections_answer WHERE id = #22`, 0, "", 0},
+		{a, "member", `DELETE FROM inspections_answer WHERE id = #41`, 0, "", 0},
+		{a, "admin", `DELETE FROM inspections_answer WHERE id = #40`, 1, "", 0},
+		{a, "admin", `DELETE FROM inspections_answer WHERE id = #22`, 1, "", 0},
+		{a, "admin", `DELETE FROM inspections_answer WHERE id = #41`, 0, "", 0},
 
 		{m, "viewer", `SELECT FROM inspections_template`, 3, "", 0},
 		{m, "viewer", `INSERT INTO inspections_template (name, archived) VALUES ('y', false)`, 0, "", 0},
@@ -238,4 +309,41 @@ INSERT INTO inspections_answer (workspace_id, id, inspection_id, question, posit
 		{i, "member", `DELETE FROM inspections_template_item`, 1, "", 0},
 		{i, "admin", `DELETE FROM inspections_template_item`, 2, "", 0},
 	}))
+}
+
+// What docs/access.md shows for rules on a status is tried as it stands there.
+func TestStatusPage(t *testing.T) {
+	page, err := os.ReadFile("docs/access.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, part, _ := strings.Cut(strings.ReplaceAll(string(page), "\r\n", "\n"), "\n## Rules on a status\n")
+	part, _, _ = strings.Cut(part, "\n## ")
+	blocks := func(kind string) (all []string) {
+		for _, b := range strings.Split(part, "```"+kind+"\n")[1:] {
+			b, _, _ = strings.Cut(b, "```")
+			all = append(all, b)
+		}
+		return all
+	}
+	samples, trigger := blocks("json"), blocks("sql")
+	if len(samples) != 2 || len(trigger) != 1 {
+		t.Fatalf("%d samples and %d triggers in the page", len(samples), len(trigger))
+	}
+	const access = `{"kind":"set_db","target":{"level":"project"},"key":"access","%s":"workspace"},{"kind":"set_db","target":{"level":"project"},"key":"id_default","%[1]s":"uuidv7"}`
+	const domain = `{"kind":"%s_domain","name":"app","contents":{%s}}`
+	models := strings.Join(samples, ",")
+	raw := bundletest.Make("p", [2]string{"[" + fmt.Sprintf(access, "to") + "," + fmt.Sprintf(domain, "add", models) + "]", "[" + fmt.Sprintf(domain, "remove", models) + "," + fmt.Sprintf(access, "from") + "]"})
+	onBoth(t, func(t *testing.T, env string) {
+		s := newStatusDB(t, env, raw, nil)
+		exec(t, s.pool, trigger[0])
+		s.owner(`INSERT INTO app_inspection (workspace_id, id, title) VALUES ($ws, #10, 'answered'), ($ws, #11, 'without answers'), ($ws, #12, 'not yet');
+			INSERT INTO app_answer (workspace_id, inspection_id, question, result) VALUES ($ws, #10, 'x', 'ok'), ($ws, #12, 'x', NULL)`)
+		finish := `UPDATE app_inspection SET status = 'finished' WHERE id = `
+		s.try("all", 1, finish+"#10")
+		s.try("all", notReady, finish+"#11")
+		s.try("all", notReady, finish+"#12")
+		s.try("all", 1, finish+"#10", `UPDATE app_inspection SET status = 'finished' WHERE id = #10`)
+		noDrift(t, s.pool, raw)
+	})
 }

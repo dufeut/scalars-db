@@ -52,7 +52,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
-      - run: ${{ matrix.url }}="$URL" go test -tags=integration ./...
+      - run: ${{ matrix.url }}="$URL" go test -tags=integration -timeout 30m ./...
         env:
           URL: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres
 

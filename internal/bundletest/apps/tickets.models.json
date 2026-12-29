@@ -7,7 +7,7 @@
       "priority": { "type": "enum", "values": ["low", "normal", "high"], "$db": { "default": "normal" } },
       "status": { "type": "enum", "values": ["open", "waiting", "solved"], "$db": { "default": "open", "set": "later" } },
       "assignee": { "type": "string", "nullable": true, "$db": { "person": "member", "set": "later" } },
-      "solved_at": { "type": "date_time", "nullable": true, "$db": { "set": "never" } },
+      "solved_at": { "type": "date_time", "nullable": true, "$db": { "set": "never", "since": { "status": ["solved"] } } },
       "created_at": { "type": "date_time", "$db": { "default": "now", "set": "never" } }
     },
     "reply": {

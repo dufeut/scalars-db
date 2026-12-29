@@ -1,6 +1,6 @@
 # Rules that depend on a status: design
 
-Date: 2026-12-29. Status: **approved by the owner on 2026-12-29, with `"others"` and `matches`; nothing is built yet.** Also decided that day:
+Date: 2026-12-29. Status: **approved by the owner on 2026-12-29, with `"others"` and `matches`, and built.** Also decided that day:
 an approval is a record that moves the status, the rules are triggers made by `scalars-db`, and the JSON covers the
 common rules only.
 

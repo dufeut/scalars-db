@@ -72,7 +72,7 @@ of the platform `contract/scalars-access-1.md`; why in the design of that day.
   which. Those of a join table look at its record's `created_by`. `set` is only
   column rights.
 - `internal/bundletest/apps` are three real apps, and `scalarsdb_apps_integration_test.go`
-  what their rules are in `backend-template`, with those that can't be written yet.
+  what their rules are in `backend-template`, its triggers too, with those that can't be written or come out differently.
 - `internal/attack` tries everything. `scalarsdb_breaks_integration_test.go` opens
   about 50 holes on purpose, and the attack must notice each: when you add a rule,
   add its hole. The same file stops a run after every statement.
@@ -100,9 +100,38 @@ may not fit, and later would refuse the rows an app adds while a backfill runs. 
   add both by itself, so that nobody has to know.
 - Known: a setting of a field that scalars doesn't have, such as `min`, is ignored without a word.
 
-Next: rules that depend on a status, also the status of a linked row. The design,
-`docs/superpowers/specs/2026-12-29-status-rules-design.md`, is approved; the plan, `docs/superpowers/plans/2026-12-29-status-rules.md`,
-waits for the owner's review. After that: whose the linked row is; Studio's side of access; `api-gateway`.
+**Rules on a status (2026-12-29):** `add`, `change`, `delete`, `then` on a model; `moves`, `needs`, `matches`, `since` on a
+field. For users `docs/access.md`, "Rules on a status"; why in `docs/superpowers/specs/2026-12-29-status-rules-design.md`; the
+plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.
+
+- `internal/models/status.go` reads and checks the settings, and renames what they name. Between two steps one that doesn't fit
+  counts as none; a whole version is checked strictly. `physical.Table.Status` holds them by column key.
+- `internal/sqlplan/status.go` writes the functions, `status_plan.go` says when: at the end of a revision, and before a step
+  that would break one that is there. They are in the schema `scalars_rules`, which exists only when a model asks for one.
+- The triggers' names are their order: `scalars_1_rules` (before a change or delete), `scalars_2_since`, `scalars_3_added`
+  (after adding: before it, Postgres hasn't looked at the right to add yet, and a status would be told). None names a column.
+- `internal/drift/status.go` makes the functions once more and compares their text; `internal/attack/status.go` tries each
+  rule from a status that allows it and one that doesn't. `TestStatusBreaksAreNoticed` has their holes: a new rule needs one.
+- `TestStatusPage` runs the samples and the trigger of `docs/access.md` as they stand there. `TestHTTPStatus` is the same through PostgREST.
+- Decided while building: under a locked parent nothing of a row changes by a request, its own status neither; a `then` is bound neither by `moves` nor by
+  the linked row's `change`; a `then` that could undo what a `needs` asks for is refused.
+- Not said by the settings, seen in the three apps: at least one row below; what compares two fields of a row; editing a
+  rejected expense in the request that makes it a draft; a reply that moves its ticket by who wrote it.
+- Known: `attack` can't try `needs_read_committed`, as it is one transaction, and sees only that the function changed. It tries one
+  allowed and one forbidden value for each condition, and warns of what it can't try.
+- Known: two approvers at the same instant can get `40P01` when the status is part of a `unique`.
+
+**Known, not fixed, both older than the rules on a status:**
+
+- Changing the project's `domains` fails with access rules and a `many` link (`0A000`).
+- `attack` stops with `23503` on two models that link to each other in a circle.
+
+**Next:**
+
+1. Studio learns the settings of a status. Until then its own rename doesn't follow the names inside them, so a bundle in which
+   Studio renamed such a field won't match its snapshot, and is refused.
+2. Whose the linked row is, beyond `"others"`: who asked sees the public replies to their own ticket.
+3. Studio's side of access; `api-gateway`. More ideas: `docs/research/2026-12-29-ideas-to-take.md`.
 
 ## Running the tests
 
@@ -113,8 +142,8 @@ Integration tests need Postgres 16 and 18 (start Docker Desktop first):
     docker compose -f docker-compose.test.yml up -d
     export SCALARS_DB_TEST_URL=postgres://postgres:postgres@localhost:54316/postgres
     export SCALARS_DB_TEST_URL_18=postgres://postgres:postgres@localhost:54318/postgres
-    go test -tags=integration ./...
-    go test -tags=http -run '^TestHTTP' .    # the API over HTTP; half a minute
+    go test -tags=integration -timeout 30m ./...   # about ten minutes, go's own limit
+    go test -tags=http -run '^TestHTTP' .    # the API over HTTP; a minute
 
 A test whose URL is unset is skipped. Each test makes its own database and
 drops it. CI runs the same against `postgres:16` and `postgres:18`.

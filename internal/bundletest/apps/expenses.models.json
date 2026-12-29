@@ -2,23 +2,36 @@
   "$db": { "access": "workspace", "id_default": "uuidv7" },
   "expenses": {
     "expense": {
+      "$db": { "change": { "status": ["draft"] }, "delete": { "status": ["draft", "rejected"] } },
       "title": { "type": "string", "min": 1, "max": 200 },
       "spent_on": "date",
       "category": { "type": "enum", "values": ["travel", "food", "equipment", "other"], "$db": { "default": "other" } },
       "amount_cents": { "type": "int64", "gt": 0 },
       "currency": { "type": "currency", "$db": { "default": "USD" } },
       "comment": { "type": "text", "nullable": true },
-      "status": { "type": "enum", "values": ["draft", "submitted", "approved", "rejected"], "$db": { "default": "draft", "set": "later" } },
+      "status": {
+        "type": "enum", "values": ["draft", "submitted", "approved", "rejected"],
+        "$db": {
+          "default": "draft", "set": "later",
+          "moves": { "draft": ["submitted"], "submitted": ["draft"], "rejected": ["draft", "submitted"] }
+        }
+      },
       "created_at": { "type": "date_time", "$db": { "default": "now", "set": "never" } }
     },
     "decision": {
+      "$db": {
+        "add": { "expense.status": ["submitted"], "expense.created_by": "others" },
+        "then": { "expense.status": "decision" },
+        "delete": "never"
+      },
       "expense": { "type": "link", "to": "expense", "$db": { "set": "once", "on_delete": "cascade" } },
       "decision": { "type": "enum", "values": ["approved", "rejected"], "$db": { "set": "once" } },
-      "amount_cents": { "type": "int64", "$db": { "set": "once" } },
+      "amount_cents": { "type": "int64", "$db": { "set": "once", "matches": "expense.amount_cents" } },
       "comment": { "type": "text", "nullable": true, "$db": { "set": "once" } },
       "created_at": { "type": "date_time", "$db": { "default": "now", "set": "never" } }
     },
     "payment": {
+      "$db": { "add": { "expense.status": ["approved"] } },
       "expense": { "type": "link", "to": "expense", "one": true, "$db": { "set": "once" } },
       "paid_on": { "type": "date", "$db": { "set": "once" } },
       "created_at": { "type": "date_time", "$db": { "default": "now", "set": "never" } }

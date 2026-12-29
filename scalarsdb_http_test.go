@@ -20,6 +20,7 @@ import (
 	"github.com/dufeut/scalars-db/internal/apitest"
 	"github.com/dufeut/scalars-db/internal/bundletest"
 	"github.com/dufeut/scalars-db/internal/front"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -469,45 +470,208 @@ func TestHTTPOddKeys(t *testing.T) {
 	})
 }
 
-// The first values of a real app, seen through its API.
-func TestHTTPDefaults(t *testing.T) {
-	raw, roles := bundletest.App("tickets")
+// onApp is a real app behind PostgREST and Caddy, with ann as the owner of a
+// workspace; prepare may add to its database before PostgREST starts.
+func onApp(t *testing.T, raw, roles []byte, prepare func(t *testing.T, pool *pgxpool.Pool), f func(t *testing.T, a *app)) {
 	for name, server := range map[string]string{"pg16": "SCALARS_DB_TEST_URL", "pg18": "SCALARS_DB_TEST_URL_18"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			a := apitest.New(t, server, nil, func(pool *pgxpool.Pool) {
+			a := &app{t: t, Bench: apitest.New(t, server, nil, func(pool *pgxpool.Pool) {
 				job := httpJob(1)
-				job.Bundle = raw
+				job.Bundle, job.To = raw, nil
 				if _, err := scalarsdb.Run(context.Background(), job, pool); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := scalarsdb.ApplyRoles(context.Background(), roles, false, pool); err != nil {
 					t.Fatal(err)
 				}
-			})
-			ann := a.Token(nil)
+				if prepare != nil {
+					prepare(t, pool)
+				}
+			})}
+			a.ann = a.Token(nil)
 			var made []struct {
+				Org       string `json:"org_id"`
 				Workspace string `json:"workspace_id"`
 			}
-			r := a.Do("POST", a.Front+"/rpc/create_org", ann, `{"name":"Acme"}`, "Content-Profile", accessSchema)
+			r := a.Do("POST", a.Front+"/rpc/create_org", a.ann, `{"name":"Acme"}`, "Content-Profile", accessSchema)
 			if err := json.Unmarshal([]byte(r.Body), &made); err != nil || len(made) != 1 {
 				t.Fatal("create_org: ", r)
 			}
-			columns := ""
-			post := func(what, body string, status int, part string, headers ...string) {
-				t.Helper()
-				wantAnswer(t, what, a.Do("POST", a.Front+"/tickets_ticket?select=title,priority,status"+columns, ann, body, append(headers, "X-Workspace-Id", made[0].Workspace)...), status, part)
-			}
-			const give, fill = "return=representation", "return=representation, missing=default"
-			post("left out", `{"title":"a"}`, 201, `[{"title":"a","priority":"normal","status":"open"}]`, "Prefer", give)
-			post("given", `{"title":"a","priority":"low"}`, 201, `"priority":"low"`, "Prefer", give)
-			post("given too early", `{"title":"a","status":"solved"}`, 403, "42501", "Prefer", give)
-			post("never given", `{"title":"a","created_at":"2020-01-01T00:00:00Z"}`, 403, "42501", "Prefer", give)
-			const two = `[{"title":"a","priority":"low"},{"title":"b"}]`
-			post("two at once, without naming the columns", two, 400, "All object keys must match", "Prefer", fill)
-			columns = "&columns=title,priority"
-			post("two at once", two, 201, `{"title":"b","priority":"normal","status":"open"}`, "Prefer", fill)
-			post("two at once, without asking for defaults", two, 400, "23502", "Prefer", give)
+			a.org, a.ws = made[0].Org, made[0].Workspace
+			f(t, a)
 		})
 	}
+}
+
+type app struct {
+	*apitest.Bench
+	t            *testing.T
+	org, ws, ann string // ann is a token
+}
+
+// want sends a request in the workspace, whose answer must have this status and
+// hold each part.
+func (a *app) want(what, token, method, path, body string, status int, parts []string, headers ...string) apitest.Answer {
+	a.t.Helper()
+	r := a.Do(method, a.Front+path, token, body, append(headers, "X-Workspace-Id", a.ws)...)
+	if len(parts) == 0 {
+		parts = []string{""}
+	}
+	for _, part := range parts {
+		wantAnswer(a.t, what, r, status, part)
+	}
+	return r
+}
+
+// add makes a row and returns its id.
+func (a *app) add(token, table, body string) string {
+	a.t.Helper()
+	r := a.want("add to "+table, token, "POST", "/"+table+"?select=id", body, 201, nil, "Prefer", "return=representation")
+	parts := strings.Split(r.Body, `"`)
+	if len(parts) != 5 {
+		a.t.Fatal(r)
+	}
+	return parts[3]
+}
+
+// refused is an error of a rule on a status, as people get it.
+func refused(message, details string) []string {
+	return []string{`"message":"` + message + `"`, `"details":"` + strings.ReplaceAll(details, `"`, `\"`)}
+}
+
+func TestHTTPStatus(t *testing.T) {
+	t.Run("expenses", func(t *testing.T) {
+		raw, roles := bundletest.App("expenses")
+		onApp(t, raw, roles, nil, func(t *testing.T, a *app) {
+			for _, p := range [][2]string{{"org_members", `{"org_id":"` + a.org + `","user_id":"sam","role":"member"}`}, {"members", `{"workspace_id":"` + a.ws + `","user_id":"sam","roles":["member"]}`}} {
+				wantAnswer(t, p[0], a.Do("POST", a.Front+"/"+p[0], a.ann, p[1], "Content-Profile", accessSchema), 201, "")
+			}
+			sam := a.Token(map[string]any{"sub": "sam"})
+			const spent = `{"title":"%s","spent_on":"2026-01-01","amount_cents":700}`
+			sent, draft := a.add(sam, "expenses_expense", fmt.Sprintf(spent, "sent")), a.add(sam, "expenses_expense", fmt.Sprintf(spent, "draft"))
+			anns := a.add(a.ann, "expenses_expense", fmt.Sprintf(spent, "ann's"))
+			at := func(id string) string { return "/expenses_expense?id=eq." + id }
+			decide := func(id string, amount int) string {
+				return fmt.Sprintf(`{"expense_id":"%s","decision":"approved","amount_cents":%d}`, id, amount)
+			}
+			const submit = `{"status":"submitted"}`
+
+			a.want("submit", sam, "PATCH", at(sent), submit, 204, nil)
+			a.want("a change of what is submitted", sam, "PATCH", at(sent), `{"title":"x"}`, 409, refused("wrong_status", `expenses:expense: "status" is "submitted"`))
+			a.want("approving by hand", sam, "PATCH", at(sent), `{"status":"approved"}`, 409, refused("wrong_move", `expenses:expense: "status" is "submitted"`))
+			none := a.want("a decision without the right", sam, "POST", "/expenses_decision", decide(sent, 700), 403, []string{`"message":"not_allowed"`})
+			if strings.Contains(none.Body, "submitted") {
+				t.Error("tells the status: ", none)
+			}
+			a.want("a decision on a draft", a.ann, "POST", "/expenses_decision", decide(draft, 700), 409, refused("wrong_status", `expenses:expense: "status" is "draft"`))
+			other := a.want("another amount", a.ann, "POST", "/expenses_decision", decide(sent, 600), 409, refused("changed_meanwhile", ""))
+			if !strings.Contains(other.Body, "amount_cents") || strings.Contains(other.Body, "700") {
+				t.Error("must name the field and not its value: ", other)
+			}
+			a.want("submit ann's", a.ann, "PATCH", at(anns), submit, 204, nil)
+			a.want("one's own", a.ann, "POST", "/expenses_decision", decide(anns, 700), 403, refused("not_your_own", "expenses:expense"))
+			a.want("a payment before the decision", a.ann, "POST", "/expenses_payment", `{"expense_id":"`+sent+`","paid_on":"2026-01-02"}`, 409, refused("wrong_status", `expenses:expense: "status" is "submitted"`))
+
+			a.want("the decision", a.ann, "POST", "/expenses_decision", decide(sent, 700), 201, nil)
+			a.want("the expense follows", sam, "GET", at(sent)+"&select=status", "", 200, []string{`[{"status":"approved"}]`})
+			a.want("a second decision", a.ann, "POST", "/expenses_decision", decide(sent, 700), 409, refused("wrong_status", `expenses:expense: "status" is "approved"`))
+			a.want("deleting a decision", a.ann, "DELETE", "/expenses_decision?expense_id=eq."+sent, "", 403, []string{"42501"})
+			a.want("the payment", a.ann, "POST", "/expenses_payment", `{"expense_id":"`+sent+`","paid_on":"2026-01-02"}`, 201, nil)
+
+			// Two of sam's, one of them locked.
+			a.want("many", sam, "PATCH", "/expenses_expense?title=neq.x", `{"comment":"x"}`, 409, refused("wrong_status", `expenses:expense: "status" is "approved"`))
+			a.want("none changed", sam, "GET", "/expenses_expense?comment=not.is.null", "", 200, []string{"[]"})
+			a.want("the draft alone", sam, "PATCH", at(draft), `{"comment":"x"}`, 204, nil)
+
+			rows, err := a.Pool.Query(t.Context(), `SELECT DISTINCT proname::text FROM pg_proc WHERE pronamespace = 'scalars_rules'::regnamespace`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil || len(names) == 0 {
+				t.Fatalf("functions of the rules: %q, %v", names, err)
+			}
+			for _, n := range names {
+				a.want("the function "+n, a.ann, "POST", "/rpc/"+n, "{}", 404, nil)
+				a.want("by its schema", a.ann, "POST", "/rpc/"+n, "{}", 406, nil, "Content-Profile", "scalars_rules")
+			}
+		})
+	})
+
+	t.Run("inspections", func(t *testing.T) {
+		plain, roles := bundletest.App("inspections")
+		// A unique title besides, as an upsert needs something to find a row by
+		// that the API may write.
+		var b struct {
+			Revisions []struct{ Up, Down json.RawMessage }
+		}
+		if err := json.Unmarshal(plain, &b); err != nil {
+			t.Fatal(err)
+		}
+		const unique = `[{"kind":"set_db","target":{"level":"model","domain":"inspections","model":"inspection"},"key":"unique","%s":["title"]}]`
+		raw := bundletest.Make("inspections", [2]string{string(b.Revisions[0].Up), string(b.Revisions[0].Down)}, [2]string{fmt.Sprintf(unique, "to"), fmt.Sprintf(unique, "from")})
+		prepare := func(t *testing.T, pool *pgxpool.Pool) {
+			// PostgREST asks for READ COMMITTED itself, whatever the database's
+			// default is; only a function can say otherwise.
+			for _, sql := range []string{
+				`CREATE FUNCTION public.finish_strictly(inspection uuid) RETURNS void LANGUAGE sql SET default_transaction_isolation = 'serializable'
+					AS $$ UPDATE public.inspections_inspection SET status = 'finished' WHERE id = inspection $$`,
+				`GRANT EXECUTE ON FUNCTION public.finish_strictly TO ` + at.User,
+				`DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET default_transaction_isolation = ''serializable''', current_database()); END $$`,
+			} {
+				if _, err := pool.Exec(context.Background(), sql); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		onApp(t, raw, roles, prepare, func(t *testing.T, a *app) {
+			const finish = `{"status":"finished"}`
+			old := a.add(a.ann, "inspections_template", `{"name":"old","archived":true}`)
+			a.want("an archived template", a.ann, "POST", "/inspections_inspection", `{"title":"x","template_id":"`+old+`"}`, 409, refused("wrong_status", `inspections:template: "archived" is "true"`))
+			id := a.add(a.ann, "inspections_inspection", `{"title":"one"}`)
+			this, answer := "/inspections_inspection?id=eq."+id, `{"inspection_id":"`+id+`","question":"ok?"}`
+			a.add(a.ann, "inspections_answer", answer)
+			a.want("too early", a.ann, "PATCH", this, finish, 409, refused("not_ready", `inspections:inspection: "status" is "draft"`))
+			a.want("the answer", a.ann, "PATCH", "/inspections_answer?inspection_id=eq."+id, `{"result":"ok"}`, 204, nil)
+			a.want("at another level", a.ann, "POST", "/rpc/finish_strictly", `{"inspection":"`+id+`"}`, 500, refused("needs_read_committed", `inspections:inspection: "status"`))
+			a.want("finish", a.ann, "PATCH", this, finish, 204, nil)
+			a.want("since when", a.ann, "GET", this+"&finished_at=not.is.null&select=status", "", 200, []string{`[{"status":"finished"}]`})
+			locked := refused("wrong_status", `inspections:inspection: "status" is "finished"`)
+			a.want("a change", a.ann, "PATCH", this, `{"place":"x"}`, 409, locked)
+			a.want("one more answer", a.ann, "POST", "/inspections_answer", answer, 409, locked)
+			a.want("another answer", a.ann, "PATCH", "/inspections_answer?inspection_id=eq."+id, `{"result":"problem"}`, 409, locked)
+
+			a.add(a.ann, "inspections_inspection", `{"title":"two"}`)
+			upsert := func(what, title string, status int, parts []string) {
+				t.Helper()
+				a.want(what, a.ann, "POST", "/inspections_inspection?on_conflict=workspace_id,title", `{"title":"`+title+`","place":"there"}`, status, parts, "Prefer", "resolution=merge-duplicates")
+			}
+			upsert("an upsert into a draft", "two", 200, nil)
+			upsert("an upsert into a finished one", "one", 409, locked)
+			a.want("which changed", a.ann, "GET", "/inspections_inspection?place=eq.there&select=title", "", 200, []string{`[{"title":"two"}]`})
+		})
+	})
+}
+
+// The first values of a real app, seen through its API.
+func TestHTTPDefaults(t *testing.T) {
+	raw, roles := bundletest.App("tickets")
+	onApp(t, raw, roles, nil, func(t *testing.T, a *app) {
+		columns := ""
+		post := func(what, body string, status int, part string, headers ...string) {
+			t.Helper()
+			a.want(what, a.ann, "POST", "/tickets_ticket?select=title,priority,status"+columns, body, status, []string{part}, headers...)
+		}
+		const give, fill = "return=representation", "return=representation, missing=default"
+		post("left out", `{"title":"a"}`, 201, `[{"title":"a","priority":"normal","status":"open"}]`, "Prefer", give)
+		post("given", `{"title":"a","priority":"low"}`, 201, `"priority":"low"`, "Prefer", give)
+		post("given too early", `{"title":"a","status":"solved"}`, 403, "42501", "Prefer", give)
+		post("never given", `{"title":"a","created_at":"2020-01-01T00:00:00Z"}`, 403, "42501", "Prefer", give)
+		const two = `[{"title":"a","priority":"low"},{"title":"b"}]`
+		post("two at once, without naming the columns", two, 400, "All object keys must match", "Prefer", fill)
+		columns = "&columns=title,priority"
+		post("two at once", two, 201, `{"title":"b","priority":"normal","status":"open"}`, "Prefer", fill)
+		post("two at once, without asking for defaults", two, 400, "23502", "Prefer", give)
+	})
 }

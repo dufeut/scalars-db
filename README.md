@@ -65,11 +65,12 @@ and exits 1 when something is missing, extra or changed:
 It covers the columns, constraints, indexes and enums of the models' own
 tables. In a project with access rules it also covers row rules, rights, the
 schemas `scalars_api` and `scalars_access`, the signed-in role, and what that
-role reaches beside the models. It does not look at other tables, column
-order, triggers of the models' tables or the `scalars` schema; without access
+role reaches beside the models. In one with rules on a status it covers their triggers and the
+schema `scalars_rules`. It does not look at other tables, column
+order, triggers of your own or the `scalars` schema; without access
 rules, not at policies and grants either. It changes nothing, but makes
 temporary tables to compare with, so the role needs the `TEMPORARY` privilege
-(every role has it by default), with access rules also `CREATE` on the
+(every role has it by default), with access rules or rules on a status also `CREATE` on the
 database, and the server cannot be a read replica.
 
 Flags:
@@ -94,7 +95,8 @@ needs `--confirm-destroy`, and `revisions` is `[]`, never `null`, when empty.
 `rewrites`, only in plans that rewrite a table there is already, has the same
 form, for a table of any size.
 `drift` adds `"differences": [{"state", "kind", "table", "name", "want",
-"have"}]`, also `[]` when empty; `attack` adds `"findings"` in the same way.
+"have"}]`, also `[]` when empty; `attack` adds `"findings"` in the same way, and `"warnings"` for the rules
+on a status that it couldn't try.
 
 A backfill fills a required column in batches, then, with the
 table locked, fills rows written since and sets the column NOT NULL. A
@@ -194,6 +196,13 @@ type to use:
 A default never changes rows that are there: a new required field still needs a backfill. Links, people, lists,
 objects, embedded models and binary fields have none, nor does a field that is unique by itself (but for `now`). A
 value that the field would refuse is refused before the revision starts (`unsupported_setting`).
+
+## Rules on a status
+
+An expense that nobody edits once it is sent, a decision that approves it, a `closed_at` that fills itself: settings
+in the `$db` of a model and its fields say so (`add`, `change`, `delete`, `then`, `moves`, `needs`, `matches`,
+`since`), and triggers in the database keep to it. All but `since` need access rules. See
+[docs/access.md](docs/access.md#rules-on-a-status), also for what stays a trigger of your own.
 
 ## Errors
 
