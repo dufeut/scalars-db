@@ -379,3 +379,16 @@ func TestOldNamesStartClosed(t *testing.T) {
 		})
 	})
 }
+
+// What is the same in every app is brought up to date also when the bundle
+// has nothing new.
+func TestApplyBringsAccessUpToDate(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		pool, _ := at.New(t, env)
+		job := deskJob(intp(1))
+		mustRun(t, pool, job)
+		exec(t, pool, `CREATE OR REPLACE FUNCTION scalars_api.signed_in() RETURNS text LANGUAGE sql AS 'SELECT ''old''::text'; UPDATE scalars_api.settings SET version = 1`)
+		mustRun(t, pool, job)
+		noDrift(t, pool, bundletest.Desk())
+	})
+}

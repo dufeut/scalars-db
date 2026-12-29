@@ -98,11 +98,15 @@ func want(t *testing.T, what string, err error, code string) {
 
 func TestSub(t *testing.T) {
 	servers(t, func(t *testing.T, pool *pgxpool.Pool) {
-		c := func(iss, aud, sub string) string { return `{"iss":` + iss + `,"aud":` + aud + `,"sub":` + sub + `}` }
+		c := func(iss, aud, sub string) string {
+			return `{"iss":` + iss + `,"aud":` + aud + `,"sub":` + sub + ends(time.Hour)
+		}
 		iss, aud := `"`+at.Iss+`"`, `"`+at.Aud+`"`
+		good := `{"iss":` + iss + `,"aud":` + aud + `,"sub":"ann"`
 		for name, claims := range map[string]string{
-			"text":        c(iss, aud, `"ann"`),
-			"list":        c(iss, `["other",`+aud+`]`, `"ann"`),
+			"text": c(iss, aud, `"ann"`),
+			"list": c(iss, `["other",`+aud+`]`, `"ann"`),
+			"ended just now, by a clock that is behind": good + ends(-30*time.Second),
 			"more claims": `{"role":"postgres",` + c(iss, aud, `"ann"`)[1:],
 		} {
 			got, err := at.Request{Claims: claims}.One(pool, `SELECT scalars_api.sub()`)
@@ -112,16 +116,20 @@ func TestSub(t *testing.T) {
 		}
 		for name, claims := range map[string]string{
 			"none": "", "not JSON": "{", "a list": "[]", "null": "null",
-			"no sub":          `{"iss":` + iss + `,"aud":` + aud + `}`,
+			"no sub":          `{"iss":` + iss + `,"aud":` + aud + ends(time.Hour),
 			"empty sub":       c(iss, aud, `""`),
 			"a number as sub": c(iss, aud, `7`),
 			"long sub":        c(iss, aud, `"`+strings.Repeat("a", 256)+`"`),
-			"no issuer":       `{"aud":` + aud + `,"sub":"ann"}`,
+			"no issuer":       `{"aud":` + aud + `,"sub":"ann"` + ends(time.Hour),
 			"other issuer":    c(`"https://evil.test"`, aud, `"ann"`),
 			"issuer as list":  c(`[`+iss+`]`, aud, `"ann"`),
-			"no audience":     `{"iss":` + iss + `,"sub":"ann"}`,
+			"no audience":     `{"iss":` + iss + `,"sub":"ann"` + ends(time.Hour),
 			"other audience":  c(iss, `"other"`, `"ann"`),
 			"other audiences": c(iss, `["other"]`, `"ann"`),
+			"no end":          good + `}`,
+			"end as text":     good + `,"exp":"9999999999"}`,
+			"end as null":     good + `,"exp":null}`,
+			"ended":           good + ends(-61*time.Second),
 			"empty audiences": c(iss, `[]`, `"ann"`),
 			"audience as key": c(iss, `{`+aud+`:1}`, `"ann"`),
 		} {
@@ -486,7 +494,7 @@ func TestInstallAgain(t *testing.T) {
 		}
 		_, err := at.By("ann", "").One(pool, `SELECT scalars_api.sub()`)
 		want(t, "the old issuer", err, noSignIn)
-		got, err := at.Request{Claims: `{"iss":"https://next.test","aud":"` + at.Aud + `","sub":"ann"}`}.One(pool, `SELECT id FROM scalars_access.orgs`)
+		got, err := at.Request{Claims: `{"iss":"https://next.test","aud":"` + at.Aud + `","sub":"ann"` + ends(time.Hour)}.One(pool, `SELECT id FROM scalars_access.orgs`)
 		if err != nil || got != o {
 			t.Errorf("the next issuer: %q, %v", got, err)
 		}
@@ -498,3 +506,6 @@ func sortedLines(s string) []string {
 	slices.Sort(l)
 	return l
 }
+
+// ends is the rest of claims that end so much from now.
+func ends(in time.Duration) string { return fmt.Sprintf(`,"exp":%d}`, time.Now().Add(in).Unix()) }

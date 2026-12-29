@@ -18,7 +18,7 @@ var accessSQL string
 
 // Version is that of access.sql. A change of the file needs a higher one, or
 // databases that have it already never get the change.
-const Version = 1
+const Version = 2
 
 // Settings is what a database knows about who may come in: the signed-in role,
 // whose tokens it trusts and for which app they must be.

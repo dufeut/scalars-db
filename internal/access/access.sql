@@ -98,8 +98,9 @@ CREATE INDEX IF NOT EXISTS members_user_id_idx ON scalars_access.members (user_i
 -- Who is asking --------------------------------------------------------------
 
 -- The user of this request, or NULL. The API engine has checked the token's
--- signature; issuer and audience are compared here, as PostgREST checks no
--- issuer and accepts a token without an audience.
+-- signature; issuer, audience and end are looked at here, as PostgREST checks no
+-- issuer and accepts a token without an audience or an end. A minute more is for
+-- clocks that differ.
 CREATE OR REPLACE FUNCTION scalars_api.signed_in() RETURNS text
 LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
@@ -113,6 +114,8 @@ BEGIN
   IF pg_catalog.jsonb_typeof(claims -> 'sub') = 'string'
     AND pg_catalog.length(claims ->> 'sub') BETWEEN 1 AND 255
     AND pg_catalog.jsonb_typeof(claims -> 'aud') IN ('string', 'array')
+    AND (CASE WHEN pg_catalog.jsonb_typeof(claims -> 'exp') = 'number'
+      THEN (claims ->> 'exp')::numeric > pg_catalog.date_part('epoch', pg_catalog.now())::numeric - 60 ELSE false END)
     AND EXISTS (SELECT FROM scalars_api.settings s
       WHERE claims -> 'iss' = pg_catalog.to_jsonb(s.issuer) AND claims -> 'aud' ? s.audience)
   THEN

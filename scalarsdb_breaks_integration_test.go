@@ -62,6 +62,8 @@ func TestBreaksAreNoticed(t *testing.T) {
 		{"workspace() doesn't look for a member", rewrite("scalars_api.workspace", "IF NOT EXISTS", "IF false AND NOT EXISTS") + ";" + rewrite("scalars_api.can", "m.workspace_id = here AND ", ""), customer, "read", "asking for a workspace of another org: works"},
 		{"sub() believes any issuer", rewrite("scalars_api.signed_in", "claims -> 'iss' = pg_catalog.to_jsonb(s.issuer) AND", ""), customer, "read", ""},
 		{"sub() believes any audience", rewrite("scalars_api.signed_in", "AND claims -> 'aud' ? s.audience", ""), customer, "read", ""},
+		{"sub() believes a token without an end", rewrite("scalars_api.signed_in", "CASE WHEN pg_catalog.jsonb_typeof(claims -> 'exp') = 'number'", "CASE WHEN claims -> 'exp' IS NULL THEN true WHEN pg_catalog.jsonb_typeof(claims -> 'exp') = 'number'"), customer, "read", ""},
+		{"sub() believes a token that ended", rewrite("scalars_api.signed_in", "- 60", "- 1e9"), customer, "read", ""},
 		{"everybody may give everything", rewrite("scalars_api.may_give", "SELECT EXISTS", "SELECT true OR EXISTS"), members, "give", ""},
 		{"changing one's own roles", rewrite("scalars_api.guard_member", "OLD.user_id = me OR NOT", "NOT"), members, "give", "oneself"},
 		{"no guard on members", `DROP TRIGGER scalars_1_guard ON scalars_access.members`, members, "give", ""},

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/dufeut/scalars-db/internal/access"
 	"github.com/dufeut/scalars-db/internal/testdb"
@@ -56,9 +57,9 @@ func New(t *testing.T, envVar string) (pool, admin *pgxpool.Pool) {
 	return pool, admin
 }
 
-// Claims are the checked claims of the person sub.
+// Claims are the checked claims of the person sub, for an hour.
 func Claims(sub string) string {
-	return fmt.Sprintf(`{"iss":%q,"aud":%q,"sub":%q}`, Iss, Aud, sub)
+	return fmt.Sprintf(`{"iss":%q,"aud":%q,"sub":%q,"exp":%d}`, Iss, Aud, sub, time.Now().Add(time.Hour).Unix())
 }
 
 // Request is what the API engine sets for a transaction.

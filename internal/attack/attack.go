@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dufeut/scalars-db/internal/access"
 	"github.com/dufeut/scalars-db/internal/catalog"
@@ -144,15 +145,20 @@ func inWorkspace(t *physical.Table) bool { return t.Access == models.AccessWorks
 
 // Who ------------------------------------------------------------------------
 
-func (a *attack) claims(iss, aud, sub string) string {
-	b, _ := json.Marshal(map[string]string{"iss": iss, "aud": aud, "sub": sub}) // strings always marshal
+// claims are those of a token that ends so much from now, never for 0.
+func (a *attack) claims(iss, aud, sub string, ends time.Duration) string {
+	c := map[string]any{"iss": iss, "aud": aud, "sub": sub}
+	if ends != 0 {
+		c["exp"] = time.Now().Add(ends).Unix()
+	}
+	b, _ := json.Marshal(c) // text and numbers always marshal
 	return string(b)
 }
 
 func (a *attack) addPeople() {
 	add := func(label, org string, in map[string][]string) *person {
 		id := fmt.Sprintf("attack-%d", len(a.people)+1)
-		p := &person{label: label, id: id, claims: a.claims(a.Settings.Issuer, a.Settings.Audience, id), signedIn: true, org: org, in: in}
+		p := &person{label: label, id: id, claims: a.claims(a.Settings.Issuer, a.Settings.Audience, id, time.Hour), signedIn: true, org: org, in: in}
 		a.people = append(a.people, p)
 		return p
 	}
@@ -172,8 +178,10 @@ func (a *attack) addPeople() {
 		a.people = append(a.people, &person{label: label, id: owner.id, claims: claims})
 	}
 	forged("nobody signed in", "")
-	forged("a token of another issuer", a.claims(a.Settings.Issuer+".example", a.Settings.Audience, owner.id))
-	forged("a token for another app", a.claims(a.Settings.Issuer, a.Settings.Audience+"-other", owner.id))
+	forged("a token of another issuer", a.claims(a.Settings.Issuer+".example", a.Settings.Audience, owner.id, time.Hour))
+	forged("a token for another app", a.claims(a.Settings.Issuer, a.Settings.Audience+"-other", owner.id, time.Hour))
+	forged("a token without an end", a.claims(a.Settings.Issuer, a.Settings.Audience, owner.id, 0))
+	forged("a token that ended", a.claims(a.Settings.Issuer, a.Settings.Audience, owner.id, -time.Hour))
 }
 
 // may is what p may do with model in the workspace ws.

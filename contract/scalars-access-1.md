@@ -59,8 +59,8 @@ under the same rules. The engine MUST have checked the token: the database can't
 gateway or the engine MUST refuse `Prefer: count=planned` and `count=estimated`, and MUST NOT give
 out query plans.
 
-**The database checks `iss` and `aud` again**, against what was set at `apply`. PostgREST checks no
-issuer, and accepts a token without an audience.
+**The database checks `iss`, `aud` and `exp` again**, against what was set at `apply`. PostgREST checks no
+issuer, and accepts a token without an audience or an end.
 
 ## D. What they may do
 

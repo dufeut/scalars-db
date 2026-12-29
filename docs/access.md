@@ -116,7 +116,7 @@ things in each transaction, after it has checked the token's signature:
 
 ```sql
 BEGIN;
-SELECT set_config('request.jwt.claims', '{"iss":"https://login.example.com","aud":"my-app","sub":"user-1"}', true),
+SELECT set_config('request.jwt.claims', '{"iss":"https://login.example.com","aud":"my-app","sub":"user-1","exp":1893456000}', true),
        set_config('request.headers', '{"x-workspace-id":"0198..."}', true);
 SET LOCAL ROLE app_user;
 -- queries
@@ -138,7 +138,7 @@ From requests:
 
 | Error | HTTP | What to do |
 | --- | --- | --- |
-| `sign_in` | 401 | no user, or the token's issuer or audience isn't the one given to `apply` |
+| `sign_in` | 401 | no user, or the token ended or has no `exp`, or its issuer or audience isn't the one given to `apply` |
 | `choose_workspace` | 400 | send `X-Workspace-Id` with an id |
 | `not_allowed_in_workspace` | 403 | not a member, or there is no such workspace |
 | `not_allowed` | 403 | a member, whose roles don't allow this |

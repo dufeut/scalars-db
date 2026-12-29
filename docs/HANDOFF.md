@@ -44,7 +44,7 @@ hand, remove the link first.
 of the platform `contract/scalars-access-1.md`; why in the design of that day.
 
 - `internal/access/access.sql` is the part that is the same in every app. A change
-  of it needs a higher `access.Version`. Nothing older than 1 is out there.
+  of it needs a higher `access.Version`; `apply` then brings databases up to date.
 - `internal/sqlplan/rules.go` writes each table's rules, once, at the end of a
   revision: until then a new table is closed and an old one keeps its rules.
 - `internal/attack` tries everything. `scalarsdb_breaks_integration_test.go` opens
