@@ -150,33 +150,45 @@ func (tb *tableBuilder) list(place string, def any, r models.Resolved, key, name
 	if r.Items.Kind == models.Virtual {
 		return invalid(place, "a virtual model cannot be stored")
 	}
+	var checks []string
+	if array, ok := tb.cat.Lookup("array"); ok {
+		var err error
+		if checks, err = array.Checks(models.SettingsOf(r), Quote(name)); err != nil {
+			return invalid(place, "%v", err)
+		}
+	}
 	store := fieldSetting(def, "store", "jsonb")
 	switch store {
 	case "jsonb":
-		tb.add(&Column{Key: key, Name: name, Type: "jsonb", NotNull: !null})
+		c := &Column{Key: key, Name: name, Type: "jsonb", NotNull: !null}
+		if len(checks) > 0 { // what isn't a list has no length, and Postgres would fail to ask; NULL breaks no check
+			c.Check = "CASE WHEN jsonb_typeof(" + Quote(name) + ") <> 'array' THEN false ELSE " + and(checks) + " END"
+		}
+		tb.add(c)
 		return nil
 	case "array":
 		it := r.Items
 		if it.Kind != models.Plain || it.Type.Name == "enum" {
 			return unsupportedSetting(place, "store", store)
 		}
-		settings, _ := it.Def.(*jsonx.Object)
-		if settings != nil {
-			for _, k := range settings.Keys() {
-				_, isCheck := it.Type.PG.Checks[k]
-				if isCheck || slices.Contains(it.Type.PG.Typmods, k) {
-					return unsupportedSetting(place, "store", store)
-				}
+		settings := models.SettingsOf(*it)
+		for k := range settings {
+			if _, isCheck := it.Type.PG.Checks[k]; isCheck || slices.Contains(it.Type.PG.Typmods, k) {
+				return unsupportedSetting(place, "store", store)
 			}
 		}
-		typ, checks, err := tb.cat.Column(it.Type, settings, Quote(name), tb.domains)
+		typ, each, err := tb.cat.Column(it.Type, settings, Quote(name), tb.domains)
 		if err != nil {
 			return invalid(place, "%v", err)
 		}
-		if len(checks) > 0 {
+		if len(each) > 0 {
 			return unsupportedSetting(place, "store", store)
 		}
-		tb.add(&Column{Key: key, Name: name, Type: typ + "[]", NotNull: !null})
+		// scalars' checks count what is in jsonb; the column's own name is quoted.
+		for i, c := range checks {
+			checks[i] = "cardinality" + strings.TrimPrefix(c, "jsonb_array_length")
+		}
+		tb.add(&Column{Key: key, Name: name, Type: typ + "[]", Check: and(checks), NotNull: !null})
 		return nil
 	}
 	return unsupportedSetting(place, "store", store)
@@ -186,8 +198,7 @@ func (tb *tableBuilder) plain(place string, r models.Resolved, key, name string,
 	if r.Type.Name == "enum" {
 		return tb.enum(place, r, key, name, null)
 	}
-	settings, _ := r.Def.(*jsonx.Object)
-	typ, checks, err := tb.cat.Column(r.Type, settings, Quote(name), tb.domains)
+	typ, checks, err := tb.cat.Column(r.Type, models.SettingsOf(r), Quote(name), tb.domains)
 	if err != nil {
 		return invalid(place, "%v", err)
 	}

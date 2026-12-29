@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
-
-	"github.com/dufeut/scalars-db/internal/jsonx"
 )
 
 //go:embed scalars.json
@@ -113,40 +113,52 @@ func withColumn(expr, column string) string {
 	return valueWord.ReplaceAllLiteralString(expr, column)
 }
 
-var plainInt = regexp.MustCompile(`^[0-9]+$`)
+var number = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 
-// format returns a setting value as SQL text. Only plain non-negative
-// integers are accepted, since the result is pasted into DDL.
-func format(v any) (string, error) {
-	n, ok := v.(json.Number)
-	if !ok || !plainInt.MatchString(n.String()) {
-		return "", fmt.Errorf("catalog: setting value %v must be a non-negative integer", v)
+// limits are the settings that hold a value of the field's type; the others
+// are whole numbers.
+var limits = []string{"gt", "gte", "lt", "lte"}
+
+// format returns the value of setting k as SQL text. Only a number is
+// accepted, since the result is pasted into DDL.
+func format(k string, v any) (string, error) {
+	limit := slices.Contains(limits, k)
+	switch x := v.(type) {
+	case int:
+		return strconv.Itoa(x), nil
+	case int64:
+		return strconv.FormatInt(x, 10), nil
+	case float64:
+		if s := strconv.FormatFloat(x, 'g', -1, 64); limit && number.MatchString(s) {
+			return s, nil
+		}
+	case string:
+		if limit && number.MatchString(x) {
+			return x, nil
+		}
 	}
-	return n.String(), nil
+	if limit {
+		return "", fmt.Errorf("catalog: %s: %v must be a number", k, v)
+	}
+	return "", fmt.Errorf("catalog: %s: %v must be a whole number", k, v)
 }
 
 // Column returns the SQL type and column CHECKs for a field of type t with the
-// given settings. column is already quoted. With domains, a field with no
+// given settings, by exact name as models.SettingsOf gives them. column is already quoted. With domains, a field with no
 // typmods is typed by its domain; otherwise by the native type plus the
 // domain's rule as a CHECK. Setting CHECKs follow in sorted key order. enum is
 // not handled here.
-func (c *Catalog) Column(t *Type, settings *jsonx.Object, column string, domains bool) (string, []string, error) {
+func (c *Catalog) Column(t *Type, settings map[string]any, column string, domains bool) (string, []string, error) {
 	if t.Name == "enum" {
 		return "", nil, errors.New("catalog: enum has no domain; it is handled by the physical layer")
 	}
-	has := func(k string) (any, bool) {
-		if settings == nil {
-			return nil, false
-		}
-		return settings.Get(k)
-	}
 	var mods []string
 	for _, m := range t.PG.Typmods {
-		v, ok := has(m)
+		v, ok := settings[m]
 		if !ok {
 			break
 		}
-		s, err := format(v)
+		s, err := format(m, v)
 		if err != nil {
 			return "", nil, err
 		}
@@ -168,24 +180,34 @@ func (c *Catalog) Column(t *Type, settings *jsonx.Object, column string, domains
 			checks = append(checks, withColumn(t.PG.DomainCheck, column))
 		}
 	}
+	own, err := t.Checks(settings, column)
+	if err != nil {
+		return "", nil, err
+	}
+	return sqlType, append(checks, own...), nil
+}
+
+// Checks are the column CHECKs of the settings alone, in sorted key order.
+func (t *Type) Checks(settings map[string]any, column string) ([]string, error) {
+	var checks []string
 	keys := make([]string, 0, len(t.PG.Checks))
 	for k := range t.PG.Checks {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		v, ok := has(k)
+		v, ok := settings[k]
 		if !ok {
 			continue
 		}
-		s, err := format(v)
+		s, err := format(k, v)
 		if err != nil {
-			return "", nil, err
+			return nil, err
 		}
 		// The setting goes in before the column, so a column named like a
 		// placeholder ("{length}") is left alone.
 		expr := strings.ReplaceAll(t.PG.Checks[k], "{"+k+"}", s)
 		checks = append(checks, withColumn(expr, column))
 	}
-	return sqlType, checks, nil
+	return checks, nil
 }

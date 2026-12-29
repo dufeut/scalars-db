@@ -40,7 +40,7 @@ type Statement struct {
 	// rows then, the transaction must not go on. "" for most statements.
 	MustBeEmpty string
 
-	first *first // a default that may go here, until the plan is whole
+	first *first // set until the plan is whole: the default or check that this is for, which may be over by then
 }
 
 // Rewrite is a column that is added, or changes type, by rewriting its whole
@@ -74,7 +74,8 @@ type RevisionPlan struct {
 	NeedsServer              int
 	Destructive              bool
 	Probes                   []Probe      // to check before the first segment
-	Duplicates               []Duplicates // to check after Probes, also before a rollback
+	Outside                  []Outside    // to check after Probes, also before a rollback
+	Duplicates               []Duplicates // the same
 	Losses                   []Loss
 	// MustBeEmpty are the tables whose access changes, by their names from
 	// before the revision; to check before Probes, also before a rollback.
@@ -112,11 +113,13 @@ type planner struct {
 	origins     origins // nil until the first diff
 	holding     holding // nil until the first diff
 	probes      []Probe
+	outside     []Outside
 	duplicates  []Duplicates
 	losses      []Loss
 	empty       []string                  // tables that must have no rows
 	dropped     map[*physical.Column]bool // columns from before without their default for now
 	firsts      map[colKey]*first         // the last place of each default
+	checks      map[colKey]*first         // the last place of each check that isn't in its ADD COLUMN
 	last        *physical.Schema          // after the last diff
 	built       *physical.Schema          // of the models file builtOf: the next step starts from it
 	builtOf     *jsonx.Object
@@ -319,6 +322,12 @@ func (p *planner) result(rp *RevisionPlan) *RevisionPlan {
 	}
 	rp.Destructive = p.destructive
 	rp.Probes, rp.Duplicates, rp.MustBeEmpty = p.probes, p.duplicates, p.empty
+	for _, o := range p.outside {
+		if o.check == nil || !o.check.over {
+			o.check = nil
+			rp.Outside = append(rp.Outside, o)
+		}
+	}
 	// A table that goes takes its columns with it, also those dropped first.
 	for _, l := range p.losses {
 		if l.Column == "" || !slices.Contains(p.losses, Loss{Table: l.Table}) {

@@ -55,7 +55,7 @@ func contentsOf(t *testing.T) any {
 		"place": {"$kind": "embedded", "street": "string", "zip": {"type": "string", "nullable": true}},
 		"team": {"name": "string", "lead": {"type": "link", "to": "person", "one": true, "nullable": true}},
 		"person": {
-			"email": "email", "age": {"type": "int", "min": 0, "max": 150}, "nick": {"type": "string", "max_length": 20, "nullable": true},
+			"email": "email", "age": {"type": "int32", "gte": 0, "lte": 150}, "nick": {"type": "string", "max": 20, "nullable": true},
 			"role": {"type": "enum", "values": ["admin", "it's", "user"]},
 			"home": "place", "work": {"type": "place", "$db": {"store": "columns"}},
 			"tags": {"type": "array", "items": "string"},
@@ -103,7 +103,7 @@ func TestDriftFindsHandChanges(t *testing.T) {
 		sql  string
 		want []string
 	}{
-		"dropped column":         {`ALTER TABLE app.person DROP COLUMN nick`, []string{`missing column "app"."person" nick`}},
+		"dropped column":         {`ALTER TABLE app.person DROP COLUMN nick`, []string{`missing column "app"."person" nick`, `missing constraint "app"."person" person_nick_check`}},
 		"added column":           {`ALTER TABLE app.person ADD COLUMN extra int`, []string{`extra column "app"."person" extra`}},
 		"renamed column":         {`ALTER TABLE app.person RENAME COLUMN email TO mail`, []string{`missing column "app"."person" email`, `extra column "app"."person" mail`}},
 		"changed type":           {`ALTER TABLE app.person ALTER COLUMN email TYPE text`, []string{`changed column "app"."person" email`}},
@@ -260,8 +260,8 @@ func TestDriftSeesRulesAndRights(t *testing.T) {
 				{`GRANT SELECT ON crm_customer TO PUBLIC`, []string{`extra right "crm_customer" PUBLIC`}},
 				{`GRANT UPDATE (workspace_id) ON crm_customer TO ` + user, []string{`extra right "crm_customer" ` + user + ` (workspace_id)`}},
 				{`REVOKE UPDATE (name) ON crm_customer FROM ` + user, []string{`changed right "crm_customer" ` + user + ` (name)`}},
-				{`GRANT SELECT ON ops_secret TO ` + user, []string{`extra right "ops_secret" ` + user}},
-				{`ALTER TABLE ops_secret DISABLE ROW LEVEL SECURITY`, []string{`changed row_rules "ops_secret" "ops_secret"`}},
+				{`GRANT SELECT ON ops_vault TO ` + user, []string{`extra right "ops_vault" ` + user}},
+				{`ALTER TABLE ops_vault DISABLE ROW LEVEL SECURITY`, []string{`changed row_rules "ops_vault" "ops_vault"`}},
 				{`CREATE OR REPLACE FUNCTION scalars_api.workspace() RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER AS 'SELECT NULL::uuid'`, []string{`changed function  scalars_api.workspace()`}},
 				{`ALTER FUNCTION scalars_api.sub() SECURITY INVOKER`, []string{`changed function  scalars_api.sub()`}},
 				{`CREATE FUNCTION scalars_api.more() RETURNS int LANGUAGE sql AS 'SELECT 1'`, []string{`extra function  scalars_api.more()`}},

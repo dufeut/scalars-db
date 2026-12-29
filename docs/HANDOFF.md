@@ -16,7 +16,7 @@ The private product backend (`dufeut/scalars-backend`) imports this core;
 it needs a tagged release to depend on.
 
 **Kinds of models (2026-12-28):** `$kind` is `table` (also when left out),
-`embedded` or `virtual`, as in scalars 0.12.0 (`internal/models/kinds.go`). A
+`embedded` or `virtual`, as in scalars since 0.12.0 (`internal/models/kinds.go`). A
 virtual model builds nothing and takes no `$db`. `CheckKinds` refuses any other
 `$` key on a model, or an old `$value` model would become a table. A written
 `"$kind": "table"` is dropped when a bundle is read, after its checksum.
@@ -26,6 +26,27 @@ Known limit: steps are planned one by one, so the models must fit after each.
 A version that makes `user` virtual and only then removes the link to it passes
 `check` and is refused by `plan`. Studio's imports order their steps for this; by
 hand, remove the link first.
+
+**Limits (2026-12-29):** README, "Limits"; design in `scalars`, `2026-12-29-limits-design.md`.
+
+- `internal/scalars/scalars.go` is `dist/go/scalars.go` of `scalars`, unchanged. It, `scalars.json` and
+  `scalars.sql` in `internal/catalog` are always of one release; copy all three together.
+- `models.CheckScalars` gives whole versions to it. Between two steps the models may not fit:
+  `models.SettingsOf` then says "no limits", and the next step brings them back.
+- `Resolve` puts a copy's own settings over those it copies (`withOwn`). Nothing reads settings from the models in
+  another way: ask `SettingsOf`, whose names are the exact ones (`max_length`).
+- Rows are counted before a revision (`internal/sqlplan/outside.go`), beside the duplicates.
+- A revision is judged at its end: of a column's checks only the last one is written, at the step that brings it, and
+  only that one is counted (`first` in `internal/sqlplan/defaults.go`, as for defaults).
+- What moves between `jsonb` and columns is followed (`movedInto`, `changedInside`), so it is counted too.
+- `TestResolveAgreesWithScalars` compares `Resolve` with scalars' own answer for each field of all the samples.
+- Known, deferred: a failed change of type shows the row's value in Postgres's message (as before limits); the advice
+  "change that row" also when the value is the revision's own backfill; enum values removed through a copy's own list
+  give `sql_failed`, not `enum_value_removed`. Nothing is lost in any of them.
+- Known, deferred: changing how a list that exists is stored, from `jsonb` to `array`, fails in Postgres
+  (`0A000`, a subquery in `USING`). It always did.
+- Next: Studio and `scalars-backend` move to scalars 0.13.0 together. Until then Studio writes `length`, which this
+  refuses; the backend has an older commit of this repo. Copy Studio's examples to `contract/examples` then.
 
 **Unique fields (2026-12-28):** `"$db": {"unique": [...]}` on a model
 (`internal/models/unique.go`; README, "Unique fields").

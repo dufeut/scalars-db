@@ -133,9 +133,9 @@ func TestStressPlanManySteps(t *testing.T) {
 // written: a number that rounding changes would pass with another's checksum.
 func TestStressChecksumCoversNumbers(t *testing.T) {
 	raw := string(oneRevision(t,
-		`{"kind":"add_domain","name":"app","contents":{"e":{}}},{"kind":"add_field","domain":"app","model":"e","name":"n","definition":"int","index":0,"backfill":9007199254740992}`,
-		`{"kind":"remove_field","domain":"app","model":"e","name":"n","definition":"int","index":0},{"kind":"remove_domain","name":"app","contents":{"e":{}}}`,
-		`{"app":{"e":{"n":"int"}}}`))
+		`{"kind":"add_domain","name":"app","contents":{"e":{}}},{"kind":"add_field","domain":"app","model":"e","name":"n","definition":"int32","index":0,"backfill":9007199254740992}`,
+		`{"kind":"remove_field","domain":"app","model":"e","name":"n","definition":"int32","index":0},{"kind":"remove_domain","name":"app","contents":{"e":{}}}`,
+		`{"app":{"e":{"n":"int32"}}}`))
 	if err := checkBundle([]byte(raw)); err != nil {
 		t.Fatal(err)
 	}

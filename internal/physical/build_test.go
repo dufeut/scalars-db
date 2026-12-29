@@ -297,7 +297,7 @@ func TestDomainsFalse(t *testing.T) {
 	sc := build(t, `{"$db": {"domains": "false"}, "auth": {"user": {
 		"email": "email",
 		"boss": {"type": "link", "to": "user"},
-		"name": {"type": "string", "length": 10}
+		"name": {"type": "string", "max": 10}
 	}}}`)
 	u := sc.Tables[0]
 	email := column(t, u, "email")
@@ -313,11 +313,10 @@ func TestSeveralChecksAreANDed(t *testing.T) {
 	for k, v := range catalog.Default().Types {
 		cat.Types[k] = v
 	}
-	cat.Types["two"] = &catalog.Type{Name: "two", PG: catalog.Postgres{
-		Domain: "scalars.two", Type: "text", DomainCheck: "VALUE <> ''",
-		Checks: map[string]string{"length": "char_length(VALUE) <= {length}"},
-	}}
-	sc, err := physical.Build(file(t, `{"$db": {"domains": "false"}, "a": {"m": {"s": {"type": "two", "length": 5}}}}`), cat)
+	two := *cat.Types["string"]
+	two.PG.DomainCheck = "VALUE <> ''"
+	cat.Types["string"] = &two
+	sc, err := physical.Build(file(t, `{"$db": {"domains": "false"}, "a": {"m": {"s": {"type": "string", "max": 5}}}}`), cat)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,12 +364,40 @@ func TestLists(t *testing.T) {
 	eq(t, "codes", column(t, m, "codes").Type, "scalars.string[]")
 	eq(t, "points", column(t, m, "points").Type, "jsonb")
 
-	buildErr(t, `{"a": {"m": {"codes": {"type": "array", "items": {"type": "string", "length": 3}, "$db": {"store": "array"}}}}}`,
+	buildErr(t, `{"a": {"m": {"codes": {"type": "array", "items": {"type": "string", "max": 3}, "$db": {"store": "array"}}}}}`,
 		errs.UnsupportedSetting, "a:m.codes")
 	buildErr(t, `{"$db": {"domains": "false"}, "a": {"m": {"e": {"type": "array", "items": "email", "$db": {"store": "array"}}}}}`,
 		errs.UnsupportedSetting, "a:m.e")
 	buildErr(t, `{"a": {"m": {"e": {"type": "array", "items": {"type": "enum", "values": ["x"]}, "$db": {"store": "array"}}}}}`,
 		errs.UnsupportedSetting, "a:m.e")
+}
+
+func TestLimits(t *testing.T) {
+	sc := build(t, `{"a": {
+		"v": {"$kind": "embedded", "n": {"type": "int64", "gte": "1"}},
+		"m": {
+			"price": {"type": "decimal", "precision": 12, "scale": 2, "gt": 0}, "text": {"type": "string", "min": 2, "max": 10},
+			"tags": {"type": "array", "items": "string", "max": 10}, "codes": {"type": "array", "items": "string", "min": 1, "max": 9, "$db": {"store": "array"}},
+			"extra": {"type": "object", "max": 3}, "v": {"type": "v", "$db": {"store": "columns"}}, "nested": "v",
+			"cheap": {"type": "m.price", "precision": 6, "lte": "9.99"}, "short": {"type": "m.text", "max": 5}
+		}
+	}}`)
+	m := table(t, sc, "a:m")
+	for key, want := range map[string][2]string{
+		"price":  {"numeric(12, 2)", `("price" NOT IN ('NaN', 'Infinity', '-Infinity')) AND ("price" > '0'::numeric)`},
+		"text":   {"scalars.string", `(char_length("text") <= 10) AND (char_length("text") >= 2)`},
+		"tags":   {"jsonb", `CASE WHEN jsonb_typeof("tags") <> 'array' THEN false ELSE jsonb_array_length("tags") <= 10 END`},
+		"codes":  {"scalars.string[]", `(cardinality("codes") <= 9) AND (cardinality("codes") >= 1)`},
+		"extra":  {"scalars.object", `scalars.count_keys("extra") <= 3`},
+		"v.n":    {"scalars.int64", `"v_n" >= '1'::bigint`},
+		"nested": {"jsonb", `jsonb_typeof("nested") = 'object'`},
+		"cheap":  {"numeric(6, 2)", `("cheap" NOT IN ('NaN', 'Infinity', '-Infinity')) AND ("cheap" > '0'::numeric) AND ("cheap" <= '9.99'::numeric)`},
+		"short":  {"scalars.string", `(char_length("short") <= 5) AND (char_length("short") >= 2)`},
+	} {
+		if c := column(t, m, key); c.Type != want[0] || c.Check != want[1] {
+			t.Errorf("%s: %s, %s; want %s", key, c.Type, c.Check, want)
+		}
+	}
 }
 
 func TestRefusals(t *testing.T) {
@@ -379,7 +406,6 @@ func TestRefusals(t *testing.T) {
 	buildErr(t, `{"a": {"m": {"x": {"type": "link", "to": "ghost"}}}}`, errs.InvalidBundle, "a:m.x")
 	buildErr(t, `{"a": {"v": {"$kind": "embedded"}, "m": {"x": {"type": "link", "to": "v"}}}}`, errs.InvalidBundle, "a:m.x")
 	buildErr(t, `{"a": {"m": {"x": {"type": "enum"}}}}`, errs.InvalidBundle, "a:m.x")
-	buildErr(t, `{"a": {"m": {"x": {"type": "decimal", "precision": "big"}}}}`, errs.InvalidBundle, "a:m.x")
 	buildErr(t, `{"a": {"v": {"$kind": "embedded", "ms": {"type": "link", "to": "m", "many": true}}, "m": {}}}`, errs.UnsupportedChange, "a:v.ms")
 	buildErr(t, `{"a": {"v": {"$kind": "embedded", "self": {"type": "v", "$db": {"store": "columns"}}}, "m": {"x": {"type": "v", "$db": {"store": "columns"}}}}}`,
 		errs.InvalidBundle, "a:v.self")

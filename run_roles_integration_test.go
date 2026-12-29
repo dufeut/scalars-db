@@ -90,8 +90,8 @@ func TestApplyRoles(t *testing.T) {
 		}
 		refuse("a model there isn't", `{"sales":{"crm:custommer":"read"}}`, scalarsdb.InvalidRoles, "crm:custommer")
 		refuse("a domain there isn't", `{"sales":{"shop:*":"read"}}`, scalarsdb.InvalidRoles, "shop:*")
-		refuse("a private model", `{"sales":{"ops:secret":"read"}}`, scalarsdb.InvalidRoles, "private")
-		refuse("a shared model", `{"sales":{"ref:country":"read"}}`, scalarsdb.InvalidRoles, "shared")
+		refuse("a private model", `{"sales":{"ops:vault":"read"}}`, scalarsdb.InvalidRoles, "private")
+		refuse("a shared model", `{"sales":{"ref:nation":"read"}}`, scalarsdb.InvalidRoles, "shared")
 		refuse("a bad file", `{"owner":{}}`, scalarsdb.InvalidRoles, "owner")
 
 		var ws string

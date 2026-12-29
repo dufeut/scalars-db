@@ -48,7 +48,7 @@ func onAPI(t *testing.T, env map[string]string, f func(t *testing.T, a *api)) {
 				if _, err := scalarsdb.ApplyRoles(ctx, []byte(roles), false, pool); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := pool.Exec(ctx, `INSERT INTO ref_country (code, name) VALUES ('US', 'x')`); err != nil {
+				if _, err := pool.Exec(ctx, `INSERT INTO ref_nation (code, name) VALUES ('US', 'x')`); err != nil {
 					t.Fatal(err)
 				}
 			})}
@@ -71,7 +71,7 @@ func (a *api) org(t *testing.T, token string) string {
 		t.Fatal("create_org: ", r)
 	}
 	ws := made[0].Workspace
-	country := a.Get(a.Front+"/ref_country?select=id", token, "X-Workspace-Id", ws)
+	country := a.Get(a.Front+"/ref_nation?select=id", token, "X-Workspace-Id", ws)
 	id := strings.TrimSuffix(strings.TrimPrefix(country.Body, `[{"id":"`), `"}]`)
 	if r := a.Do("POST", a.Front+"/crm_customer", token, `{"name":"of `+ws+`","email":"a@b.co","credit":12345678.90,"country_id":"`+id+`"}`, "X-Workspace-Id", ws); r.Status != 201 {
 		t.Fatal("add a customer: ", r)
@@ -99,15 +99,21 @@ func TestHTTPWork(t *testing.T) {
 		do("change", "PATCH", "/desk_ticket?number=eq.1", a.ann, `{"title":"two"}`, 200, `"title":"two"`, "Prefer", "return=representation")
 		do("filter", "GET", "/desk_ticket?status=eq.open&select=title", a.ann, "", 200, `[{"title":"two"}]`)
 		do("delete", "DELETE", "/desk_ticket?number=eq.1", a.ann, "", 204, "")
-		do("a record with what it links to", "GET", "/crm_customer?select=name,country:ref_country!country_id(code)", a.ann, "", 200, `"country":{"code": "US"}`)
+		do("a record with what it links to", "GET", "/crm_customer?select=name,country:ref_nation!country_id(code)", a.ann, "", 200, `"country":{"code": "US"}`)
 		do("a number as text", "GET", "/crm_customer?select=credit::text", a.ann, "", 200, `"credit":"12345678.90"`)
+
+		const limit = `"crm_customer_credit_check"`
+		do("under a limit", "PATCH", "/crm_customer?name=neq.x", a.ann, `{"credit":-0.01}`, 400, "23514")
+		do("which limit", "PATCH", "/crm_customer?name=neq.x", a.ann, `{"credit":-0.01}`, 400, strings.ReplaceAll(limit, `"`, `\"`))
+		do("at the limit", "PATCH", "/crm_customer?name=neq.x", a.ann, `{"credit":0}`, 204, "")
+		do("back", "PATCH", "/crm_customer?name=neq.x", a.ann, `{"credit":12345678.90}`, 204, "")
 
 		id := strings.Split(a.Get(a.Front+"/crm_customer?select=id", a.ann, here...).Body, `"`)[3]
 		do("a link back", "POST", "/crm_contact", a.ann, `{"name":"x","customer_id":"`+id+`"}`, 201, "")
 		do("many of one", "GET", "/crm_customer?select=contacts:crm_contact(name)", a.ann, "", 200, `"contacts":[{"name": "x"}]`)
 		do("add or change", "POST", "/crm_contact", a.ann, `{"id":"`+a.mine+`","name":"x","customer_id":"`+id+`"}`, 403, "42501", "Prefer", "resolution=merge-duplicates")
 		do("a workspace of one's choice", "POST", "/crm_contact", a.ann, `{"workspace_id":"`+a.other+`","name":"x","customer_id":"`+id+`"}`, 403, "42501")
-		do("a private model", "GET", "/ops_secret", a.ann, "", 403, "42501")
+		do("a private model", "GET", "/ops_vault", a.ann, "", 403, "42501")
 
 		// People, by the header that names the other schema.
 		org := strings.Split(a.Get(a.Front+"/orgs?select=id", a.ann, "Accept-Profile", accessSchema).Body, `"`)[3]

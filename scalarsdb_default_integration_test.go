@@ -286,7 +286,7 @@ func TestWrongDefault(t *testing.T) {
 	for name, c := range map[string]struct{ typ, value string }{
 		"a phone":      {`"type":"phone"`, `"abc"`},
 		"an email":     {`"type":"email"`, `"A@b.co"`},
-		"too long":     {`"type":"string","length":3`, `"long"`},
+		"too long":     {`"type":"string","max":3`, `"long"`},
 		"no whole one": {`"type":"int32"`, `1.5`},
 		"too large":    {`"type":"int16"`, `70000`},
 		"no such day":  {`"type":"date"`, `"2026-02-31"`},

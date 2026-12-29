@@ -55,7 +55,7 @@ CREATE POLICY scalars_change ON "help_note" FOR UPDATE TO "app_user" USING ("wor
 CREATE POLICY scalars_delete ON "help_note" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('help:note', 'delete')) AND ((SELECT scalars_api.all_rows('help:note', 'delete')) OR "created_by" = (SELECT scalars_api.sub())));
 GRANT SELECT, DELETE, INSERT ("id", "text", "case_id"), UPDATE ("text", "case_id") ON "help_note" TO "app_user";
 DELETE FROM scalars_api.models;
-INSERT INTO scalars_api.models (model, access) VALUES ('ref:country', 'shared'), ('ops:secret', 'private'), ('crm:customer', 'workspace'), ('crm:contact', 'workspace'), ('help:case', 'workspace'), ('help:note', 'workspace');
+INSERT INTO scalars_api.models (model, access) VALUES ('ref:nation', 'shared'), ('ops:vault', 'private'), ('crm:customer', 'workspace'), ('crm:contact', 'workspace'), ('help:case', 'workspace'), ('help:note', 'workspace');
 UPDATE scalars_api.rights SET actions = '{}', own = '{}' WHERE model IN ('desk:tag');
 DELETE FROM scalars_api.rights WHERE model IN ('help:*', 'help:case');
 UPDATE scalars_api.rights r SET model = '>' || m.new FROM (VALUES ('desk:*', 'help:*'), ('desk:case', 'help:case')) m(old, new) WHERE r.model = m.old;

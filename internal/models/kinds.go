@@ -85,24 +85,15 @@ func misused(f *jsonx.Object, domain string, def any, cat *catalog.Catalog, stor
 			}
 		}
 	}
+	if d, name, ok := target(def, domain); ok { // of a link, or of a copy of one
+		if m := getModel(f, d, name); m != nil {
+			if kind, err := KindOf(m); err == nil && kind != KindTable {
+				return "links to " + d + ":" + name + ", which has no table"
+			}
+		}
+	}
 	typ := fieldType(def)
 	if typ == "link" {
-		var s string
-		if o, ok := def.(*jsonx.Object); ok { // a bare "link" has no target
-			to, _ := o.Get("to")
-			s, _ = to.(string)
-		}
-		r, ok := parseRef(s)
-		if !ok || r.field != "" {
-			return ""
-		}
-		target := getModel(f, r.in(domain), r.model)
-		if target == nil {
-			return ""
-		}
-		if kind, err := KindOf(target); err == nil && kind != KindTable {
-			return "links to " + r.in(domain) + ":" + r.model + ", which has no table"
-		}
 		return ""
 	}
 	if _, ok := cat.Lookup(typ); ok || !stored {

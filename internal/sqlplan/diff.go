@@ -46,6 +46,7 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 	d := &differ{p: p, b: h.remap(before), a: after, h: h, from: p.origins, droppedFK: map[string]bool{}, touched: map[string]bool{}}
 	p.origins = p.origins.follow(h, after)
 	p.last = after
+	p.firsts, p.checks = d.follow(p.firsts), d.follow(p.checks)
 	d.accessChanges()
 	d.schemas()
 	if err := d.enums(); err != nil {
@@ -67,6 +68,7 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 	if err := d.backfills(); err != nil {
 		return nil, err
 	}
+	d.outside()
 	d.duplicates()
 	d.firsts()
 	// A new enum value cannot be used in the transaction that adds it, so
@@ -354,7 +356,10 @@ func (d *differ) changeColumns() {
 func (d *differ) changeColumn(bt, at *physical.Table, bc, ac *physical.Column) {
 	t, c := tq(at), physical.Quote(ac.Name)
 	checkChanged := normCheck(bc) != normCheck(ac)
-	if checkChanged && bc.Check != "" {
+	if f := d.p.checks[colKey{at.Key, ac.Key}]; checkChanged && f != nil {
+		f.over = true // an earlier step's, which is not written then
+		delete(d.p.checks, colKey{at.Key, ac.Key})
+	} else if checkChanged && bc.Check != "" {
 		name := physical.CheckName(bt.Name, bc.Name)
 		if ac.Check != "" { // renamed with the table and column
 			name = physical.CheckName(at.Name, ac.Name)
@@ -388,7 +393,7 @@ func (d *differ) changeColumn(bt, at *physical.Table, bc, ac *physical.Column) {
 		}
 	}
 	if checkChanged && ac.Check != "" {
-		d.add("ALTER TABLE %s ADD CONSTRAINT %s CHECK (%s)", t, physical.Quote(physical.CheckName(at.Name, ac.Name)), ac.Check)
+		d.addCheck(at, ac)
 	}
 }
 

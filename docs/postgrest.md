@@ -137,6 +137,10 @@ These need no workspace:
 The errors are those of [access.md](access.md#errors). An answer has at most
 1,000 rows; ask for the next with `limit` and `offset`.
 
+A value outside a field's limit is refused with 400, `23514` and the name of the check,
+`<table>_<column>_check`. For a message that a person can read, check with scalars' `validate`
+in the app first.
+
 What doesn't work:
 
 - **Add-or-change in one request** (`Prefer: resolution=merge-duplicates`) is

@@ -1,6 +1,7 @@
 package sqlplan
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 
@@ -143,7 +144,11 @@ func (d *differ) constraintRenames(bt, at *physical.Table) []rename {
 	}
 	for _, ac := range at.Columns {
 		if bc := bt.Column(ac.Key); bc != nil && bc.Check != "" && ac.Check != "" {
-			add(physical.CheckName(bt.Name, bc.Name), physical.CheckName(at.Name, ac.Name))
+			f := d.p.checks[colKey{at.Key, ac.Key}]
+			out = append(out, rename{physical.CheckName(bt.Name, bc.Name), physical.CheckName(at.Name, ac.Name), func(from, to string) {
+				d.add("ALTER TABLE %s RENAME CONSTRAINT %s TO %s", tq(at), physical.Quote(from), physical.Quote(to))
+				d.pre[len(d.pre)-1].first = f // not there, when it is over
+			}})
 		}
 	}
 	for _, afk := range at.ForeignKeys {
@@ -174,15 +179,17 @@ func (d *differ) renameJSONKeys() {
 		if at == nil || at.Column(d.h.column(k.table, k.column)) == nil {
 			continue
 		}
-		t, c := tq(at), physical.Quote(at.Column(d.h.column(k.table, k.column)).Name)
-		if len(k.path) == 0 {
-			d.add("UPDATE %s SET %s = (%s - %s) || pg_catalog.jsonb_build_object(%s, %s -> %s) WHERE %s ? %s",
-				t, c, c, lit(k.old), lit(k.new), c, lit(k.old), c, lit(k.old))
-			continue
+		key := d.h.column(k.table, k.column)
+		change := func(c string) (to, where string) {
+			if len(k.path) == 0 {
+				return fmt.Sprintf("(%s - %s) || pg_catalog.jsonb_build_object(%s, %s -> %s)", c, lit(k.old), lit(k.new), c, lit(k.old)), c + " ? " + lit(k.old)
+			}
+			from := pathLit(append(slices.Clone(k.path), k.old))
+			return fmt.Sprintf("pg_catalog.jsonb_set(%s #- %s, %s, %s #> %s)", c, from, pathLit(append(slices.Clone(k.path), k.new)), c, from), c + " #> " + from + " IS NOT NULL"
 		}
-		from := pathLit(append(slices.Clone(k.path), k.old))
-		to := pathLit(append(slices.Clone(k.path), k.new))
-		d.add("UPDATE %s SET %s = pg_catalog.jsonb_set(%s #- %s, %s, %s #> %s) WHERE %s #> %s IS NOT NULL",
-			t, c, c, from, to, c, from, c, from)
+		c := physical.Quote(at.Column(key).Name)
+		to, where := change(c)
+		d.add("UPDATE %s SET %s = %s WHERE %s", tq(at), c, to, where)
+		d.changedInside(at, key, change)
 	}
 }
