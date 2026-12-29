@@ -459,7 +459,7 @@ func (a *attack) table(t *physical.Table) error {
 			}
 			tries := []try{
 				{action: "read", what: "reading", sql: "SELECT count(*) FROM " + name, want: first(read)},
-				{action: "truncate", what: "emptying the table", sql: "TRUNCATE " + name + " CASCADE", always: true},
+				{action: "truncate", what: "emptying the table", sql: "TRUNCATE " + name, always: true},
 			}
 
 			// Adding, where the workspace has none: what is unique can't hide the answer.

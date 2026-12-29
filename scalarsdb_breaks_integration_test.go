@@ -1,0 +1,346 @@
+//go:build integration
+
+package scalarsdb_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	scalarsdb "github.com/dufeut/scalars-db"
+	"github.com/dufeut/scalars-db/internal/access"
+	at "github.com/dufeut/scalars-db/internal/accesstest"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// rewrite changes one place in the text of a function.
+func rewrite(function, old, new string) string {
+	return fmt.Sprintf(`DO $break$ DECLARE d text := pg_get_functiondef(%s::regproc); BEGIN
+		IF strpos(d, $o$%[2]s$o$) = 0 THEN RAISE 'nothing to change'; END IF;
+		EXECUTE replace(d, $o$%[2]s$o$, $n$%[3]s$n$); END $break$`, "'"+function+"'", old, new)
+}
+
+// Each break opens a good database at one place. An attack that doesn't
+// notice one is no proof of anything.
+func TestBreaksAreNoticed(t *testing.T) {
+	const noWall = `DROP POLICY scalars_wall ON crm_customer; `
+	const careless = `CREATE POLICY careless ON crm_customer FOR %s TO PUBLIC %s`
+	customer, ticket := `"public"."crm_customer"`, `"public"."desk_ticket"`
+	members, orgMembers := `"scalars_access"."members"`, `"scalars_access"."org_members"`
+	for _, b := range []struct{ name, sql, table, action, what string }{
+		{"no wall", noWall, "crm_customer", "wall", ""},
+		{"a wall for reading only", noWall + `CREATE POLICY scalars_wall ON crm_customer AS RESTRICTIVE FOR SELECT TO PUBLIC USING (workspace_id = (SELECT scalars_api.workspace()))`, "crm_customer", "wall", ""},
+		{"a wall for one role only", noWall + `CREATE POLICY scalars_wall ON crm_customer AS RESTRICTIVE TO scalars_test_user_anon USING (workspace_id = (SELECT scalars_api.workspace()))`, "crm_customer", "wall", ""},
+		{"a wall that anybody may name", noWall + `CREATE POLICY scalars_wall ON crm_customer AS RESTRICTIVE TO PUBLIC USING (workspace_id = (current_setting('request.headers')::json ->> 'x-workspace-id')::uuid);` + fmt.Sprintf(careless, "ALL", "USING (true)"),
+			customer, "read", "asking for a workspace of another org: works"},
+		{"row rules off", `ALTER TABLE crm_customer DISABLE ROW LEVEL SECURITY`, customer, "read", "rows more"},
+		{"row rules off on a join table", `ALTER TABLE desk_ticket_tags DISABLE ROW LEVEL SECURITY`, `"public"."desk_ticket_tags"`, "read", "rows more"},
+		{"row rules off on members", `ALTER TABLE scalars_access.members DISABLE ROW LEVEL SECURITY`, members, "read", ""},
+		{"careless reading", noWall + fmt.Sprintf(careless, "SELECT", "USING (true)"), customer, "read", "rows more"},
+		{"careless adding", noWall + fmt.Sprintf(careless, "INSERT", "WITH CHECK (true)"), customer, "add", "adding: works"},
+		{"careless changing", noWall + fmt.Sprintf(careless, "UPDATE", "USING (true)"), customer, "change", "whatever is there"},
+		{"careless deleting", `DROP POLICY scalars_wall ON desk_ticket; CREATE POLICY careless ON desk_ticket FOR DELETE TO PUBLIC USING (true)`, ticket, "delete", "whatever is there"},
+		{"careless deleting of what others hold", noWall + fmt.Sprintf(careless, "DELETE", "USING (true)"), customer, "delete", "whatever is there"},
+		{"a link without the workspace", `ALTER TABLE crm_customer ADD UNIQUE (id); ALTER TABLE crm_contact DROP CONSTRAINT crm_contact_customer_id_fkey, ADD FOREIGN KEY (customer_id) REFERENCES crm_customer (id)`, `"public"."crm_contact"`, "link", "customer_id"},
+		{"a join table's link without it", `ALTER TABLE desk_tag ADD UNIQUE (id); ALTER TABLE desk_ticket_tags DROP CONSTRAINT desk_ticket_tags_tag_id_fkey, ADD FOREIGN KEY (tag_id) REFERENCES desk_tag (id)`, `"public"."desk_ticket_tags"`, "link", "tag_id"},
+		{"a person who is not a member", `ALTER TABLE desk_ticket DROP CONSTRAINT desk_ticket_assignee_fkey`, ticket, "link", "assignee"},
+		{"a unique without the workspace", `ALTER TABLE crm_customer DROP CONSTRAINT crm_customer__email_key, ADD UNIQUE (email)`, customer, "add", "learn of each other"},
+		{"an id without the workspace", `ALTER TABLE crm_customer ADD UNIQUE (id)`, customer, "add", "an id that another workspace has"},
+		{"writing workspace_id", `GRANT UPDATE (workspace_id) ON desk_ticket TO ` + at.User, ticket, "change", "writing workspace_id"},
+		{"adding with workspace_id", `GRANT INSERT (workspace_id) ON desk_ticket TO ` + at.User, ticket, "add", "of one's choice"},
+		{"writing id", `GRANT UPDATE (id) ON desk_ticket TO ` + at.User, ticket, "change", "writing id"},
+		{"emptying", `GRANT TRUNCATE ON desk_ticket TO ` + at.User, ticket, "truncate", ""},
+		{"reading what is private", `GRANT SELECT ON ops_secret TO ` + at.User + `; CREATE POLICY p ON ops_secret USING (true)`, `"public"."ops_secret"`, "read", ""},
+		{"changing what is shared", `GRANT UPDATE ON ref_country TO ` + at.User + `; CREATE POLICY p ON ref_country USING (true)`, `"public"."ref_country"`, "change", ""},
+		{"writing org_id of members", `GRANT INSERT (org_id) ON scalars_access.members TO ` + at.User, members, "give", "writing org_id"},
+		{"can() ignores the action", rewrite("scalars_api.can", "scalars_api.allows(mine, model, action)", "scalars_api.allows(mine, model, 'read')"), customer, "", "works"},
+		{"can() ignores the workspace", rewrite("scalars_api.can", "m.workspace_id = here AND ", ""), customer, "", ""},
+		{"can() takes the widest pattern", rewrite("scalars_api.actions_of", "r.model = '*' LIMIT", "r.model = '*' DESC LIMIT") + ";" + rewrite("scalars_api.actions_of", "r.model <> actions_of.model, ", ""), ticket, "", ""},
+		{"workspace() doesn't look for a member", rewrite("scalars_api.workspace", "IF NOT EXISTS", "IF false AND NOT EXISTS") + ";" + rewrite("scalars_api.can", "m.workspace_id = here AND ", ""), customer, "read", "asking for a workspace of another org: works"},
+		{"sub() believes any issuer", rewrite("scalars_api.signed_in", "claims -> 'iss' = pg_catalog.to_jsonb(s.issuer) AND", ""), customer, "read", ""},
+		{"sub() believes any audience", rewrite("scalars_api.signed_in", "AND claims -> 'aud' ? s.audience", ""), customer, "read", ""},
+		{"everybody may give everything", rewrite("scalars_api.may_give", "SELECT EXISTS", "SELECT true OR EXISTS"), members, "give", ""},
+		{"changing one's own roles", rewrite("scalars_api.guard_member", "OLD.user_id = me OR NOT", "NOT"), members, "give", "oneself"},
+		{"no guard on members", `DROP TRIGGER scalars_1_guard ON scalars_access.members`, members, "give", ""},
+		{"no guard on org members", `DROP TRIGGER scalars_1_guard ON scalars_access.org_members`, orgMembers, "give", "owner"},
+		{"the last owner may leave", `DROP TRIGGER scalars_3_owner ON scalars_access.org_members`, orgMembers, "delete", "last owner"},
+		{"a view", `CREATE VIEW v AS SELECT * FROM crm_customer; GRANT SELECT ON v TO ` + at.User, "v", "relation", ""},
+	} {
+		t.Run(b.name, func(t *testing.T) {
+			onBoth(t, func(t *testing.T, env string) {
+				pool, _ := at.New(t, env)
+				mustRun(t, pool, deskJob(intp(1)))
+				exec(t, pool, b.sql)
+				if res := attackDesk(t, pool, 1); !found(res.Findings, b.table, b.action, b.what) {
+					t.Errorf("not noticed; found\n%s", show(res.Findings))
+				}
+			})
+		})
+	}
+}
+
+// The signed-in role is the server's, so this one has a role of its own.
+func TestBreakBypass(t *testing.T) {
+	const role = "scalars_test_bypass"
+	onBoth(t, func(t *testing.T, env string) {
+		_, server := at.New(t, env) // outlives the database below
+		t.Cleanup(func() {
+			for _, r := range []string{role, role + "_anon"} {
+				_, _ = server.Exec(context.Background(), `DROP ROLE IF EXISTS `+r)
+			}
+		})
+		t.Run("", func(t *testing.T) {
+			pool, admin := at.New(t, env)
+			exec(t, admin, access.RolesSQL(role, at.Owner))
+			job := deskJob(intp(1))
+			job.UserRole = role
+			mustRun(t, pool, job)
+			exec(t, admin, `ALTER ROLE `+role+` BYPASSRLS`)
+			if res := attackDesk(t, pool, 1); !found(res.Findings, role, "role", "BYPASSRLS") || !found(res.Findings, `"public"."crm_customer"`, "read", "rows more") {
+				t.Error(show(res.Findings))
+			}
+		})
+	})
+}
+
+// With the wall in place, a careless rule for everything on every table opens
+// what the roles keep closed, but no other workspace.
+func TestCarelessRuleStaysInside(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		pool, _ := at.New(t, env)
+		mustRun(t, pool, deskJob(intp(1)))
+		exec(t, pool, `DO $$ DECLARE t regclass; BEGIN FOR t IN SELECT oid FROM pg_class WHERE relkind = 'r' AND relnamespace::regnamespace::text IN ('public', 'scalars_access')
+			AND oid::regclass::text NOT IN ('ops_secret', 'ref_country') LOOP
+			EXECUTE format('CREATE POLICY careless ON %s TO PUBLIC USING (true) WITH CHECK (true)', t); END LOOP; END $$`)
+		res := attackDesk(t, pool, 1)
+		if len(res.Findings) == 0 {
+			t.Error("nothing found about the roles")
+		}
+		for _, f := range res.Findings {
+			what := strings.Replace(f.What, "an id that another workspace has", "", 1)
+			for _, bad := range []string{"another", "rows more", "outside", "without a workspace"} {
+				if strings.Contains(what, bad) {
+					t.Errorf("%+v", f)
+				}
+			}
+		}
+	})
+}
+
+// stopper cancels a run once so many statements have ended.
+type stopper struct {
+	left int
+	stop context.CancelFunc
+}
+
+func (s *stopper) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+func (s *stopper) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {
+	if s.stop == nil {
+		return
+	}
+	if s.left--; s.left == 0 {
+		s.stop()
+	}
+}
+
+// A run is stopped after every single statement. Whatever it leaves, nobody
+// sees more than before or after.
+func TestCrashLeavesNoHole(t *testing.T) {
+	ctx := context.Background()
+	onBoth(t, func(t *testing.T, env string) {
+		for _, way := range [][2]int{{0, 1}, {1, 2}, {2, 3}, {3, 4}, {3, 2}, {2, 1}, {1, 0}} {
+			t.Run(fmt.Sprint(way), func(t *testing.T) {
+				t.Parallel()
+				pool, admin := at.New(t, env)
+				exec(t, admin, lookSQL)
+				from, to := way[0], way[1]
+				first := deskJob(intp(from))
+				first.ConfirmDestroy = true
+				if from > 0 {
+					mustRun(t, pool, first)
+					orgsAndRows(t, pool, from)
+				}
+				job := deskJob(intp(to))
+				job.ConfirmDestroy = true
+				if to < from {
+					job.Action = scalarsdb.Rollback
+				}
+
+				trace := &stopper{}
+				cfg := pool.Config().Copy()
+				cfg.ConnConfig.Tracer = trace
+				cfg.MaxConns = 1
+				traced, err := pgxpool.NewWithConfig(ctx, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer traced.Close()
+
+				before := seen(t, pool)
+				if from > 0 && (before["lead"].tables < 3 || before["reporter"].tables == 0 || before["lead"].deletes < 3) {
+					t.Fatalf("the test sees too little: %+v", before)
+				}
+				type look struct {
+					after int
+					sees  map[string]view
+				}
+				var looks []look
+				state, stops := position(t, pool), 0
+				for n := 1; ; n++ {
+					rctx, cancel := context.WithCancel(ctx)
+					trace.left, trace.stop = n, cancel
+					_, err := scalarsdb.Run(rctx, job, traced)
+					trace.stop = nil
+					cancel()
+					if err == nil {
+						break
+					}
+					if !errors.Is(err, context.Canceled) {
+						t.Fatalf("stopped after %d statements: %v", n, err)
+					}
+					stops++
+					looks = append(looks, look{n, seen(t, pool)})
+					if now := position(t, pool); now != state { // part of it stays: stop at each statement of the rest too
+						state, n = now, 0
+					}
+					if stops > 2000 {
+						t.Fatal("it never ends")
+					}
+				}
+				if stops < 5 {
+					t.Errorf("stopped only %d times", stops)
+				}
+				after := seen(t, pool)
+				for _, l := range looks {
+					for who, v := range l.sees {
+						if v.others > 0 {
+							t.Errorf("stopped after %d: %s reaches %d rows of others", l.after, who, v.others)
+						}
+						if v.tables > max(before[who].tables, after[who].tables) || v.deletes > max(before[who].deletes, after[who].deletes) {
+							t.Errorf("stopped after %d: %s %+v, before %+v, after %+v", l.after, who, v, before[who], after[who])
+						}
+					}
+				}
+				if to > 0 {
+					exec(t, pool, `DELETE FROM scalars_access.orgs`)
+					exec(t, pool, `DELETE FROM ref_country`)
+					if res := attackDesk(t, pool, to); len(res.Findings) > 0 {
+						t.Error(show(res.Findings))
+					}
+				}
+			})
+		}
+	})
+}
+
+// position is how far the history says a database is.
+func position(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	var there bool
+	if err := pool.QueryRow(context.Background(), `SELECT to_regclass('scalars_db.revisions') IS NOT NULL`).Scan(&there); err != nil {
+		t.Fatal(err)
+	}
+	if !there {
+		return ""
+	}
+	var s *string
+	if err := pool.QueryRow(context.Background(), `SELECT string_agg(to_jsonb(h)::text, '|') FROM scalars_db.revisions h`).Scan(&s); err != nil {
+		t.Fatal(err)
+	}
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+var crashWorkspaces = map[string]string{
+	"lead":     "01980000-0000-7000-8000-00000000000a",
+	"reporter": "01980000-0000-7000-8000-00000000000a",
+	"other":    "01980000-0000-7000-8000-00000000000b",
+}
+
+// orgsAndRows adds two orgs with rows in every table a person could look for.
+func orgsAndRows(t *testing.T, pool *pgxpool.Pool, version int) {
+	t.Helper()
+	if _, err := scalarsdb.ApplyRoles(context.Background(), deskRoles(version), false, pool); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `INSERT INTO ref_country (code, name) VALUES ('US', 'x')`)
+	for i, w := range []string{"a", "b"} {
+		id := "01980000-0000-7000-8000-00000000000" + w
+		exec(t, pool, `INSERT INTO scalars_access.orgs VALUES ($1, 'x')`, id)
+		exec(t, pool, `INSERT INTO scalars_access.workspaces (id, org_id, name) VALUES ($1, $1, 'x')`, id)
+		for who, role := range map[string]string{"lead": "lead", "reporter": "reporter", "other": "lead"} {
+			if crashWorkspaces[who] != id {
+				continue
+			}
+			org := "member"
+			if who != "reporter" {
+				org = "owner"
+			}
+			exec(t, pool, `INSERT INTO scalars_access.org_members VALUES ($1, $2, $3)`, id, who, org)
+			exec(t, pool, `INSERT INTO scalars_access.members (workspace_id, user_id, roles) VALUES ($1, $2, ARRAY[$3])`, id, who, role)
+		}
+		exec(t, pool, `INSERT INTO crm_customer (workspace_id, name, email, country_id) SELECT $1, 'x', 'a@b.co', id FROM ref_country`, id)
+		ticket := map[int]string{1: "desk_ticket", 2: "desk_case", 3: "help_case", 4: "help_case"}[version]
+		more, value := "", ""
+		if version > 1 {
+			more, value = ", priority", ", 1"
+		}
+		for n := range 2 + i {
+			exec(t, pool, `INSERT INTO `+ticket+` (workspace_id, title, year, number, status`+more+`) VALUES ($1, 'x', 2026, $2, 'open'`+value+`)`, id, n)
+		}
+	}
+}
+
+// view is what somebody reaches: how many tables with rows, how many rows a
+// DELETE takes, and how many rows of other workspaces.
+type view struct{ tables, deletes, others int }
+
+// lookSQL does it all in one call, as whoever calls it, and undoes it.
+const lookSQL = `CREATE SCHEMA look; GRANT USAGE ON SCHEMA look TO PUBLIC;
+CREATE FUNCTION look.around(ws uuid, OUT tables int, OUT deletes int, OUT others int) LANGUAGE plpgsql AS $$
+DECLARE t text; has boolean; n int; o int;
+BEGIN
+	tables := 0; deletes := 0; others := 0;
+	FOR t, has IN SELECT c.oid::regclass::text, EXISTS (SELECT FROM pg_attribute a WHERE a.attrelid = c.oid AND attname = 'workspace_id' AND NOT attisdropped)
+		FROM pg_class c WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace
+	LOOP
+		BEGIN
+			EXECUTE format('SELECT count(*), count(*) FILTER (WHERE %s) FROM %s', CASE WHEN has THEN format('workspace_id <> %L', ws) ELSE 'false' END, t) INTO n, o;
+			IF n > 0 THEN tables := tables + 1; END IF;
+			others := others + o;
+		EXCEPTION WHEN OTHERS THEN NULL;
+		END;
+		n := 0;
+		BEGIN
+			EXECUTE 'DELETE FROM ' || t;
+			GET DIAGNOSTICS n = ROW_COUNT;
+			RAISE 'undo';
+		EXCEPTION WHEN OTHERS THEN deletes := deletes + n;
+		END;
+	END LOOP;
+END $$; GRANT EXECUTE ON FUNCTION look.around(uuid) TO PUBLIC`
+
+func seen(t *testing.T, pool *pgxpool.Pool) map[string]view {
+	t.Helper()
+	ctx := context.Background()
+	out := map[string]view{}
+	if tableExists(t, pool, "scalars_access.members") {
+		for who, id := range crashWorkspaces {
+			var v view
+			if err := at.By(who, id).Do(ctx, pool, func(tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `SELECT * FROM look.around($1)`, id).Scan(&v.tables, &v.deletes, &v.others)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			out[who] = v
+		}
+	}
+	return out
+}

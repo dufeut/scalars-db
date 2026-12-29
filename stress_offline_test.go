@@ -246,7 +246,7 @@ func TestStressMutatedBundles(t *testing.T) {
 	if chaos.Soak() {
 		n = 400000
 	}
-	samples := [][]byte{sample(t, "shop-v0-v4"), sample(t, "shop-v2-v4"), sample(t, "shop-checkpoint-v2-v4")}
+	samples := [][]byte{sample(t, "shop-v0-v4"), sample(t, "shop-v2-v4"), sample(t, "shop-checkpoint-v2-v4"), bundletest.Desk()}
 	base := seed(t)
 	const parts = 8
 	for p := range parts {

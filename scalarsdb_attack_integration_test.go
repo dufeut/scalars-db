@@ -41,7 +41,7 @@ func attackDesk(t *testing.T, pool *pgxpool.Pool, version int) *scalarsdb.Result
 	if err != nil {
 		t.Fatalf("attack: %v", err)
 	}
-	if res.Tried < 1000 {
+	if res.Tried < 1000 && !found(res.Findings, "", "add", "the rest was not tried") {
 		t.Errorf("only %d tries", res.Tried)
 	}
 	return res

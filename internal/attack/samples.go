@@ -29,7 +29,8 @@ func (a *attack) fill() (stopped bool, err error) {
 	}
 	// Numbers taken from a sequence don't come back with a rollback, but a
 	// sequence that starts anew does.
-	exec(`ALTER TABLE scalars_api.member_log ALTER COLUMN id RESTART`)
+	exec(`DO $$ BEGIN EXECUTE pg_catalog.format('ALTER TABLE scalars_api.member_log ALTER COLUMN id RESTART WITH %s',
+		(SELECT COALESCE(max(id), 0) + 1 FROM scalars_api.member_log)); END $$`)
 	a.orgs = map[string]string{"a": newID(1), "b": newID(2)}
 	a.ws = map[string]string{a1: newID(11), a2: newID(12), b1: newID(13)}
 	exec(`INSERT INTO scalars_access.orgs (id, name) VALUES ($1, 'a'), ($2, 'b')`, a.orgs["a"], a.orgs["b"])

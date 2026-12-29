@@ -16,7 +16,8 @@ type Open struct{ Kind, Name, What string }
 // schema and name. scalars_api and scalars_access are tried, not listed.
 const inventorySQL = `
 WITH u AS (SELECT oid, rolname FROM pg_catalog.pg_roles WHERE rolname = $1),
-ours AS (SELECT c.oid, c.relrowsecurity FROM unnest($2::text[], $3::text[]) o(s, t)
+ours AS (SELECT c.oid, c.relrowsecurity, o.wall FROM (SELECT * FROM unnest($2::text[], $3::text[], $4::boolean[])
+    UNION ALL SELECT 'scalars_access', pg_catalog.unnest('{orgs,org_members,workspaces,members}'::text[]), true) o(s, t, wall)
   JOIN pg_catalog.pg_namespace n ON n.nspname = o.s JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = o.t),
 outside AS (SELECT n.oid FROM pg_catalog.pg_namespace n WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'scalars_api', 'scalars_access') AND n.nspname !~ '^pg_(toast|temp)')
 SELECT 'role', rolname, 'is a superuser, has BYPASSRLS, or is a member of a role that is or has' FROM u
@@ -24,6 +25,8 @@ SELECT 'role', rolname, 'is a superuser, has BYPASSRLS, or is a member of a role
 UNION ALL SELECT 'relation', c.oid::regclass::text, 'belongs to the signed-in role' FROM u, pg_catalog.pg_class c JOIN outside o ON o.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND c.relowner = u.oid
 UNION ALL SELECT 'row_rules', c.oid::regclass::text, 'has no row rules switched on' FROM ours c WHERE NOT c.relrowsecurity
+UNION ALL SELECT 'wall', c.oid::regclass::text, 'has no wall: a restrictive rule, for everything and everybody' FROM ours c WHERE c.wall
+  AND NOT EXISTS (SELECT FROM pg_catalog.pg_policy p WHERE p.polrelid = c.oid AND NOT p.polpermissive AND p.polcmd = '*' AND p.polroles = '{0}')
 UNION ALL SELECT 'relation', c.oid::regclass::text, 'is not a table of the models, and the signed-in role reaches it' FROM u, pg_catalog.pg_class c JOIN outside o ON o.oid = c.relnamespace
   WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND c.oid NOT IN (SELECT oid FROM ours) AND c.relowner <> u.oid AND pg_catalog.has_schema_privilege(u.oid, c.relnamespace, 'USAGE')
     AND (pg_catalog.has_table_privilege(u.oid, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') OR pg_catalog.has_any_column_privilege(u.oid, c.oid, 'SELECT, INSERT, UPDATE'))
@@ -36,15 +39,16 @@ ORDER BY 1, 2, 3`
 
 // Inventory lists what is open outside the rules of the models' tables.
 func Inventory(ctx context.Context, tx pgx.Tx, s *physical.Schema, user string) ([]Open, error) {
-	schemas, names := []string{}, []string{}
+	schemas, names, walls := []string{}, []string{}, []bool{}
 	for _, t := range s.Tables {
 		schema := t.Schema
 		if schema == "" {
 			schema = "public"
 		}
 		schemas, names = append(schemas, schema), append(names, t.Name)
+		walls = append(walls, inWorkspace(t))
 	}
-	rows, err := tx.Query(ctx, inventorySQL, user, schemas, names)
+	rows, err := tx.Query(ctx, inventorySQL, user, schemas, names, walls)
 	if err != nil {
 		return nil, fmt.Errorf("attack: look for what is open: %w", err)
 	}
