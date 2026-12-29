@@ -149,6 +149,33 @@ can be unique; lists, embedded models and what is stored as `jsonb` cannot.
 - Postgres can't index a very long text (about 2,700 bytes and up): it then
   refuses the row.
 
+## Limits
+
+A field's limits become a check on its column, so the database refuses what the app lets through:
+
+| In the models | The check |
+| --- | --- |
+| `"total": { "type": "decimal", "gt": "0", "lte": "9999.99" }`, also `gte` and `lt`, on numbers | the value |
+| `"title": { "type": "string", "min": 1, "max": 80 }`, also on `text` | characters |
+| `"tags": { "type": "array", "items": "string", "max": 10 }` | items, stored as `jsonb` or as an array |
+| `"extra": { "type": "object", "max": 20 }` | keys |
+
+What each one means is in [scalars' README](https://github.com/dufeut/scalars#limits). A field that copies another
+takes over its settings and can change each.
+
+- `apply` and `rollback` look for rows outside a new limit before a revision changes anything, by the values that
+  its own backfill or change of type would leave. They stop with `outside_limits`: the field and how many rows, never
+  the values. An empty value is never outside.
+- A row outside the limit that is written while the revision runs stops it too. Change the row and run it again.
+- A new limit locks the table while Postgres reads its rows.
+- Inside `jsonb` the database checks nothing: the limits of a list's items, and those of an embedded model that isn't
+  stored as columns, are for the app's `validate`.
+- A decimal is rounded to its `scale` first: with `"scale": 2, "lte": "0.99"` the database keeps 0.994 as 0.99, which
+  `validate` refuses.
+
+A setting that the field's type doesn't take, or a misspelled one, is refused (`invalid_bundle`), as is all else that
+scalars refuses.
+
 ## First values
 
 `"$db": { "default": "open" }` on a field gives a new row that value when it doesn't give one
@@ -177,7 +204,7 @@ second line when the error belongs to a revision. Codes: `invalid_bundle`,
 `scalars_too_old`, `scalars_missing`, `project_mismatch`, `behind_bundle`,
 `ahead_of_bundle`, `ahead_of_target`, `rollback_beyond_bundle`,
 `partial_revision`, `destructive_not_confirmed`, `backfill_required`,
-`duplicate_values`, `enum_value_removed`, `unsupported_server`, `lock_timeout`,
+`duplicate_values`, `outside_limits`, `enum_value_removed`, `unsupported_server`, `lock_timeout`,
 `table_locked`, `sql_failed`; with access rules also `api_role_missing`,
 `api_identity_missing`, `api_not_prepared`, `server_too_old`, `invalid_roles`,
 `role_in_use`, `attack_needs_empty`, `attack_needs_sample`,

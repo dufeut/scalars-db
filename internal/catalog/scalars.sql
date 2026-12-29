@@ -1,4 +1,4 @@
--- scalars.sql, catalogue version 0.12.0.
+-- scalars.sql, catalogue version 0.13.0.
 -- Generated from dist/scalars.json by dev/codegen/postgres.mjs. Do not edit: run `npm run build` in dev/.
 -- Postgres 16+, plain SQL and PL/pgSQL, no extensions. Install or upgrade: psql -v ON_ERROR_STOP=1 -1 -f scalars.sql
 
@@ -11,6 +11,13 @@
 -- scalars.<type>_reason pins it to pg_catalog, so through a reason function, is_ function or domain no schema
 -- placed before pg_catalog can swap char_length, ~ or + under them.
 CREATE SCHEMA IF NOT EXISTS scalars;
+
+-- How many keys an object has, for min_keys and max_keys: a CHECK takes no query. 0 for anything else.
+CREATE OR REPLACE FUNCTION scalars.count_keys(o jsonb) RETURNS integer
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+    SELECT CASE WHEN pg_catalog.jsonb_typeof(o) OPERATOR(pg_catalog.=) 'object'
+        THEN (SELECT pg_catalog.count(*)::integer FROM pg_catalog.jsonb_object_keys(o)) ELSE 0 END
+$$;
 
 -- GS1 mod 10: from the right, digits weigh 1, 3, 1, 3, ...; the total is a multiple of 10.
 CREATE OR REPLACE FUNCTION scalars.check_gs1_mod10(s text) RETURNS boolean

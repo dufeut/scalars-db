@@ -48,7 +48,7 @@ CREATE POLICY scalars_add ON "desk_case_tags" FOR INSERT TO "app_user" WITH CHEC
 CREATE POLICY scalars_delete ON "desk_case_tags" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:case', 'change')) AND ((SELECT scalars_api.all_rows('desk:case', 'change')) OR EXISTS (SELECT FROM "desk_case" p WHERE p."workspace_id" = "desk_case_tags"."workspace_id" AND p."id" = "desk_case_tags"."case_id" AND p."created_by" = (SELECT scalars_api.sub()))));
 GRANT SELECT, DELETE, INSERT ("case_id", "tag_id") ON "desk_case_tags" TO "app_user";
 DELETE FROM scalars_api.models;
-INSERT INTO scalars_api.models (model, access) VALUES ('ref:country', 'shared'), ('ops:secret', 'private'), ('crm:customer', 'workspace'), ('crm:contact', 'workspace'), ('desk:case', 'workspace'), ('desk:tag', 'workspace');
+INSERT INTO scalars_api.models (model, access) VALUES ('ref:nation', 'shared'), ('ops:vault', 'private'), ('crm:customer', 'workspace'), ('crm:contact', 'workspace'), ('desk:case', 'workspace'), ('desk:tag', 'workspace');
 DELETE FROM scalars_api.rights WHERE model IN ('desk:case');
 UPDATE scalars_api.rights r SET model = '>' || m.new FROM (VALUES ('desk:ticket', 'desk:case')) m(old, new) WHERE r.model = m.old;
 UPDATE scalars_api.rights SET model = pg_catalog.substr(model, 2) WHERE pg_catalog.starts_with(model, '>');

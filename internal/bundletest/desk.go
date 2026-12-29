@@ -34,7 +34,7 @@ func Make(project string, versions ...[2]string) []byte {
 		must(err)
 		marks := func(n int) string { return "[" + strings.TrimSuffix(strings.Repeat("[],", n), ",") + "]" }
 		revs = append(revs, fmt.Sprintf(`{"revision":"%03d","version":%d,"name":"v%d","message":"v%d","createdAt":"2026-01-01T00:00:00.000Z",
-			"scalarsVersion":"0.12.0","hasProblems":false,"up":%s,"down":%s,"risk":{"up":%s,"down":%s},"snapshot":%s,"checksum":""}`,
+			"scalarsVersion":"0.13.0","hasProblems":false,"up":%s,"down":%s,"risk":{"up":%s,"down":%s},"snapshot":%s,"checksum":""}`,
 			i+1, i+1, i+1, i+1, v[0], v[1], marks(len(list.([]any))), marks(len(down.([]any))), snapshot))
 	}
 	out, err := Rechain([]byte(fmt.Sprintf(`{"format":"scalars-migrations/1","project":{"id":%q,"name":%q},"from":null,"to":{"version":%d,"checksum":""},"base":{},"revisions":[%s]}`,
@@ -46,12 +46,12 @@ func Make(project string, versions ...[2]string) []byte {
 const (
 	deskProject = `{"kind":"set_db","target":{"level":"project"},"key":"access","%[1]s":"workspace"},
 		{"kind":"set_db","target":{"level":"project"},"key":"id_default","%[1]s":"uuidv7"}`
-	deskRef = `{"country":{"$db":{"access":"shared","unique":["code"]},"code":"country","name":"string"}}`
-	deskOps = `{"secret":{"$db":{"access":"private"},"text":"string","about":{"type":"link","to":"ref:country"}}}`
+	deskRef = `{"nation":{"$db":{"access":"shared","unique":["code"]},"code":"country","name":"string"}}`
+	deskOps = `{"vault":{"$db":{"access":"private"},"text":"string","about":{"type":"link","to":"ref:nation"}}}`
 	deskCRM = `{
 		"customer":{"$db":{"unique":["email"]},"name":"string","email":"email",
-			"credit":{"type":"decimal","precision":12,"scale":2,"nullable":true},
-			"country":{"type":"link","to":"ref:country"},"sells_in":{"type":"link","to":"ref:country","many":true}},
+			"credit":{"type":"decimal","precision":12,"scale":2,"gte":"0","nullable":true},
+			"country":{"type":"link","to":"ref:nation"},"sells_in":{"type":"link","to":"ref:nation","many":true}},
 		"contact":{"name":"string","customer":{"type":"link","to":"customer","$db":{"on_delete":"cascade"}}}}`
 	deskDesk = `{
 		"ticket":{"$db":{"unique":[["year","number"]]},"title":"string","year":"int32","number":"int32",

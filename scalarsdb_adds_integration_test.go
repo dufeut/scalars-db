@@ -23,8 +23,8 @@ func addSteps(r *rand.Rand, n int) string {
 	count := map[string]int{"m0": 1, "v0": 1}
 	pick := func(l []string) string { return l[r.Intn(len(l))] }
 	field := func(entity bool) string {
-		defs := []string{`"string"`, `"int"`, `{"type":"email","nullable":true}`, `{"type":"enum","values":["a","b"]}`,
-			`{"type":"string","unique":true}`, `{"type":"string","list":true}`}
+		defs := []string{`"string"`, `"int32"`, `{"type":"email","nullable":true}`, `{"type":"enum","values":["a","b"]}`,
+			`{"type":"string","max":9}`, `{"type":"array","items":"string","max":9}`}
 		if entity {
 			defs = append(defs,
 				fmt.Sprintf(`{"type":"link","to":%q}`, pick(entities)),

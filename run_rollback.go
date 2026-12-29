@@ -149,6 +149,9 @@ func (r *runner) rollbackUnit(ctx context.Context, u *unit) (RevisionResult, err
 	if err := r.mustBeEmpty(ctx, u); err != nil {
 		return RevisionResult{}, err
 	}
+	if err := r.outside(ctx, u); err != nil {
+		return RevisionResult{}, err
+	}
 	if err := r.duplicates(ctx, u); err != nil {
 		return RevisionResult{}, err
 	}

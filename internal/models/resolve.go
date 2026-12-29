@@ -28,8 +28,8 @@ type Resolved struct {
 	Model  string // Embedded, Virtual: the model; Link: the target
 	Items  *Resolved
 	Type   *catalog.Type
-	Def    any    // the definition the settings come from, after following copies
-	Source string // "domain:model.field" of the last copy followed (the field Def comes from), else ""
+	Def    any    // the definition, after following copies, with the settings that these have of their own
+	Source string // "domain:model.field" of the last copy followed, else ""; also "" for an enum with values of its own
 }
 
 var refPattern = regexp.MustCompile(`^(?:([a-z][a-z0-9_]*):)?([a-z][a-z0-9_]*)(?:\.([a-z][a-z0-9_]*))?$`)
@@ -145,7 +145,7 @@ func resolve(f *jsonx.Object, domain string, def any, cat *catalog.Catalog, seen
 		return Resolved{}
 	}
 	seen[key] = true
-	return resolve(f, d, src, cat, seen, key)
+	return withOwn(resolve(f, d, src, cat, seen, key), def)
 }
 
 // IsNullable reports the field's own `nullable` when set, otherwise that of

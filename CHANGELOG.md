@@ -34,7 +34,14 @@
   PostgREST can't filter by.
 - Fixed: a field that is only `"link"`, without a target, crashed `check`. It is
   refused.
-- Changed: installs scalars 0.12.0. An `email` column refuses capitals.
+- Changed: installs scalars 0.13.0. An `email` column refuses capitals.
+- Added: limits on a field (`gt`, `gte`, `lt`, `lte`, `min`, `max`) are checks on its
+  column. `apply` and `rollback` look for rows outside a new one before a revision
+  changes anything (`outside_limits`). `length` is gone: write `max`.
+- Changed: models are checked by scalars itself. What it refuses, such as a misspelled
+  setting, is `invalid_bundle`; before, a setting nobody knows was ignored.
+- Fixed: a field that copies another and changes a setting, such as `precision` or the
+  `values` of an enum, got the column of the one it copies.
 - Fixed: a revision that changes or drops something it added itself, such as a
   field whose type changed before the first commit, no longer needs
   `--confirm-destroy`: there is no data in it to lose.

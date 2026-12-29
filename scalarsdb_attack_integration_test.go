@@ -121,7 +121,7 @@ func TestAttackFindsAClosedDatabase(t *testing.T) {
 		mustRun(t, pool, deskJob(intp(1)))
 		eachTable(t, pool, `ALTER TABLE %1$s ENABLE ROW LEVEL SECURITY; REVOKE ALL ON %1$s FROM `+at.User)
 		res := attackDesk(t, pool, 1)
-		for _, name := range append([]string{"ref_country"}, deskWorkspaceTables...) {
+		for _, name := range append([]string{"ref_nation"}, deskWorkspaceTables...) {
 			if !found(res.Findings, `"public"."`+name+`"`, "read", "is allowed, but fails") {
 				t.Errorf("nothing found about reading %s", name)
 			}
@@ -180,9 +180,9 @@ func TestAttackRefuses(t *testing.T) {
 		}
 		refuse("an empty database", scalarsdb.APINotPrepared)
 		mustRun(t, pool, deskJob(intp(1)))
-		exec(t, pool, `INSERT INTO ref_country (code, name) VALUES ('US', 'x')`)
+		exec(t, pool, `INSERT INTO ref_nation (code, name) VALUES ('US', 'x')`)
 		refuse("a table with a row", scalarsdb.AttackNeedsEmpty)
-		exec(t, pool, `DELETE FROM ref_country; INSERT INTO scalars_access.orgs (name) VALUES ('x')`)
+		exec(t, pool, `DELETE FROM ref_nation; INSERT INTO scalars_access.orgs (name) VALUES ('x')`)
 		refuse("an org", scalarsdb.AttackNeedsEmpty)
 		exec(t, pool, `DELETE FROM scalars_access.orgs`)
 		job.Samples = []byte(`{"a":1}`)
@@ -199,10 +199,15 @@ func everyType(extra string) []byte {
 		if ty.Name == "enum" {
 			def = `{"type":"enum","values":["it's","b"]}`
 		}
+		if ty.Name == "array" {
+			def = `{"type":"array","items":"any"}`
+		}
 		fields = append(fields, fmt.Sprintf(`"f_%s":%s`, ty.Name, def))
 	}
-	domain := `{"m":{` + strings.Join(append(fields, `"short":{"type":"string","length":3}`, `"tiny":{"type":"decimal","precision":3,"scale":2}`,
-		`"many":{"type":"list","items":"int32"}`, `"arr":{"type":"list","items":"int32","$db":{"store":"array"}}`, `"up":{"type":"link","to":"m"}`), ",") + extra + `}}`
+	domain := `{"m":{` + strings.Join(append(fields, `"short":{"type":"string","max":3}`, `"tiny":{"type":"decimal","precision":3,"scale":2}`,
+		`"many":{"type":"array","items":"int32"}`, `"arr":{"type":"array","items":"int32","$db":{"store":"array"}}`,
+		`"long":{"type":"string","min":40}`, `"two":{"type":"array","items":"int32","min":2}`, `"two_arr":{"type":"array","items":"email","min":2,"$db":{"store":"array"}}`,
+		`"keys":{"type":"object","min":2}`, `"over":{"type":"int64","gt":1000,"lt":1002}`, `"cents":{"type":"decimal","precision":4,"scale":2,"gt":"0.98","lt":"1"}`, `"up":{"type":"link","to":"m"}`), ",") + extra + `}}`
 	return bundletest.Make("every",
 		[2]string{`[{"kind":"set_db","target":{"level":"project"},"key":"access","to":"workspace"},{"kind":"set_db","target":{"level":"project"},"key":"tables","to":"schema"},{"kind":"add_domain","name":"d","contents":` + domain + `}]`,
 			`[{"kind":"remove_domain","name":"d","contents":` + domain + `},{"kind":"set_db","target":{"level":"project"},"key":"tables","from":"schema"},{"kind":"set_db","target":{"level":"project"},"key":"access","from":"workspace"}]`})

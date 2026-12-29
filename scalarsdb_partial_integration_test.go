@@ -69,7 +69,7 @@ func TestBadBackfillLeavesNothing(t *testing.T) {
 	for _, c := range []struct{ name, def, bad, good string }{
 		{"domain", `"email"`, `"nope"`, `"a@b.com"`},
 		{"number", `"int32"`, `"x"`, `7`},
-		{"setting", `{"type":"string","length":3}`, `"toolong"`, `"ok"`},
+		{"setting", `{"type":"string","max":3}`, `"toolong"`, `"ok"`},
 		{"enum", `{"type":"enum","values":["a","b"]}`, `"c"`, `"b"`},
 		{"link", `{"type":"link","to":"team"}`, quoted(strings.Replace(teamID, "8057", "8058", 1)), quoted(teamID)},
 	} {
@@ -113,12 +113,12 @@ func TestBackfillOneLink(t *testing.T) {
 // must still build a new database, and one with no NULLs left.
 func TestBadBackfillUnused(t *testing.T) {
 	pool := testdb.New(t, url16)
-	if res := mustRun(t, pool, apply(addTwo(t, `{"type":"string","length":3}`, `"toolong"`), nil)); res.Current != 2 {
+	if res := mustRun(t, pool, apply(addTwo(t, `{"type":"string","max":3}`, `"toolong"`), nil)); res.Current != 2 {
 		t.Fatalf("empty table: want at 2, got %+v", res)
 	}
 
 	const at = `"domain":"app","model":"person"`
-	const old, nw = `{"type":"string","nullable":true}`, `{"type":"string","length":3}`
+	const old, nw = `{"type":"string","nullable":true}`, `{"type":"string","max":3}`
 	raw := filled(t,
 		`[{"kind":"rename_field",`+at+`,"from":"alias","to":"aka","rewrites":[]},
 		  {"kind":"change_field",`+at+`,"name":"aka","from":`+old+`,"to":`+nw+`,"backfill":"toolong"}]`,

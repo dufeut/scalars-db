@@ -51,9 +51,14 @@ func addPeople(t *testing.T, pool *pgxpool.Pool, people ...[2]any) {
 	}
 }
 
-// wantDuplicates checks that raw is refused with nothing changed, and that no
-// value is in the error, the events or the log.
 func wantDuplicates(t *testing.T, pool *pgxpool.Pool, job scalarsdb.Job, message string, secrets ...string) {
+	t.Helper()
+	wantRefused(t, pool, job, scalarsdb.DuplicateValues, message, secrets...)
+}
+
+// wantRefused checks that a job is refused with nothing changed, and that no
+// value is in the error, the events or the log.
+func wantRefused(t *testing.T, pool *pgxpool.Pool, job scalarsdb.Job, code scalarsdb.Code, message string, secrets ...string) {
 	t.Helper()
 	const all = `SELECT coalesce(md5(string_agg(p::text, '|' ORDER BY id)), '') || count(*) FROM "app_person" p`
 	read := func() (s string) {
@@ -67,8 +72,8 @@ func wantDuplicates(t *testing.T, pool *pgxpool.Pool, job scalarsdb.Job, message
 	job.Logger = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	job.OnEvent = func(e scalarsdb.Event) { fmt.Fprintf(&log, "%+v\n", e) }
 	_, err := run(t, pool, job)
-	if codeOf(err) != scalarsdb.DuplicateValues || !strings.Contains(err.Error(), message) {
-		t.Fatalf("want duplicate_values with %q, got %v", message, err)
+	if codeOf(err) != code || !strings.Contains(err.Error(), message) {
+		t.Fatalf("want %s with %q, got %v", code, message, err)
 	}
 	if shape(t, pool) != schema || read() != data || fmt.Sprint(versions(rows(t, pool))) != history {
 		t.Errorf("something changed:\n%s\n%s", schema, shape(t, pool))

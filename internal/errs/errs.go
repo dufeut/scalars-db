@@ -25,6 +25,7 @@ const (
 	DestructiveNotConfirmed Code = "destructive_not_confirmed"
 	BackfillRequired        Code = "backfill_required"
 	DuplicateValues         Code = "duplicate_values"
+	OutsideLimits           Code = "outside_limits"
 	APIRoleMissing          Code = "api_role_missing"
 	APIIdentityMissing      Code = "api_identity_missing"
 	APINotPrepared          Code = "api_not_prepared"

@@ -7,7 +7,7 @@
   "from": null,
   "to": {
     "version": 4,
-    "checksum": "3b412a7bc23ebbff420e0feed62125d0c6bc60f7b43feb32142500d62369b329"
+    "checksum": "1996dab68ce8bc9d11d358b5c36ccb18585b9e0de3c6b27cc262ce90563aef6f"
   },
   "base": {},
   "revisions": [
@@ -17,7 +17,7 @@
       "name": "create_shop",
       "message": "Create shop",
       "createdAt": "2026-01-01T00:00:19.000Z",
-      "scalarsVersion": "0.12.0",
+      "scalarsVersion": "0.13.0",
       "hasProblems": false,
       "up": [
         {
@@ -413,7 +413,7 @@
           "tables": "schema"
         }
       },
-      "checksum": "8c5c93613e0a1ed53edf15cd6fe37ce089178f4efcac27f77eacefd82d48424f"
+      "checksum": "e22561da04b7beba743d4cae6897ec493d099259fbef5a49f8fe706da3740592"
     },
     {
       "revision": "002",
@@ -421,7 +421,7 @@
       "name": "rename_user_to_account_add_total",
       "message": "Rename user to account, add total",
       "createdAt": "2026-01-01T00:00:23.000Z",
-      "scalarsVersion": "0.12.0",
+      "scalarsVersion": "0.13.0",
       "hasProblems": false,
       "up": [
         {
@@ -593,7 +593,7 @@
           "tables": "schema"
         }
       },
-      "checksum": "d5eb764dcd0e0e11d6e60761a620204a61acd8df7639f4d90b8c1b8b521c65e7"
+      "checksum": "cb4371c3f89bce38ab9417e95e18bea6f1b80e26013abd2c789580d0edb539f2"
     },
     {
       "revision": "003",
@@ -601,7 +601,7 @@
       "name": "drop_status_add_note",
       "message": "Drop status, add note",
       "createdAt": "2026-01-01T00:00:28.000Z",
-      "scalarsVersion": "0.12.0",
+      "scalarsVersion": "0.13.0",
       "hasProblems": false,
       "up": [
         {
@@ -637,7 +637,7 @@
           "from": "string",
           "to": {
             "type": "string",
-            "length": 100
+            "max": 100
           }
         },
         {
@@ -683,7 +683,7 @@
           "name": "city",
           "from": {
             "type": "string",
-            "length": 100
+            "max": 100
           },
           "to": "string"
         },
@@ -749,7 +749,7 @@
             "street": "string",
             "city": {
               "type": "string",
-              "length": 100
+              "max": 100
             }
           },
           "order": {
@@ -786,7 +786,7 @@
           "tables": "schema"
         }
       },
-      "checksum": "c448b9c71d5e32fe193a292fe5e52b51617b5dd46f2e02bc1b74355026c653c9"
+      "checksum": "772471ea747d524aa3eafc2781f3486dac007394480aa5048add21235f08c3a6"
     },
     {
       "revision": "004",
@@ -794,7 +794,7 @@
       "name": "restore_v2",
       "message": "Restore v2",
       "createdAt": "2026-01-01T00:00:30.000Z",
-      "scalarsVersion": "0.12.0",
+      "scalarsVersion": "0.13.0",
       "hasProblems": false,
       "up": [
         {
@@ -821,7 +821,7 @@
           "name": "city",
           "from": {
             "type": "string",
-            "length": 100
+            "max": 100
           },
           "to": "string"
         },
@@ -885,7 +885,7 @@
           "from": "string",
           "to": {
             "type": "string",
-            "length": 100
+            "max": 100
           }
         },
         {
@@ -979,7 +979,7 @@
           "tables": "schema"
         }
       },
-      "checksum": "3b412a7bc23ebbff420e0feed62125d0c6bc60f7b43feb32142500d62369b329"
+      "checksum": "1996dab68ce8bc9d11d358b5c36ccb18585b9e0de3c6b27cc262ce90563aef6f"
     }
   ]
 }

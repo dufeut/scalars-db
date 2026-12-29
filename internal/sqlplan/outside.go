@@ -1,0 +1,47 @@
+package sqlplan
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/dufeut/scalars-db/internal/physical"
+)
+
+// Outside counts the rows whose value would break a check that a revision
+// brings, such as a limit. Like Duplicates it is asked before the revision
+// changes anything.
+type Outside struct {
+	Model string // "domain:model"
+	Field string // "shipping.city" inside an embedded model kept as columns
+	// SQL gives one number. It only reads, and names tables and columns as
+	// they are before the revision.
+	SQL  string
+	Args []any
+}
+
+// outside adds the counts for the checks of a step that are new or changed, or
+// whose column gets another type. The value of a new column is probed.
+func (d *differ) outside() {
+	for _, at := range d.a.Tables {
+		bt, o := d.b.Table(at.Key), d.p.origins[at.Key]
+		if bt == nil || o == nil {
+			continue
+		}
+		for _, ac := range at.Columns {
+			bc := bt.Column(ac.Key)
+			if bc == nil || ac.Check == "" || normCheck(bc) == normCheck(ac) && bc.Type == ac.Type {
+				continue
+			}
+			v, _ := d.valueOf(at, ac.Key)
+			if v.never {
+				continue // an empty value breaks no check
+			}
+			sql := v.sql
+			for i := range v.args {
+				sql = strings.Replace(sql, argMark, fmt.Sprintf("$%d", i+1), 1)
+			}
+			d.p.outside = append(d.p.outside, Outside{Model: at.Key, Field: ac.Key, Args: v.args,
+				SQL: fmt.Sprintf("SELECT count(*) FROM (SELECT %s AS %s FROM %s) v WHERE (%s) IS FALSE", sql, physical.Quote(ac.Name), o.name, ac.Check)})
+		}
+	}
+}

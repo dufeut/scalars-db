@@ -595,6 +595,27 @@ func hasRows(ctx context.Context, q querier, u *unit, table string) (rows bool, 
 	return rows, nil
 }
 
+// outside refuses a revision, in either direction, that limits a field to
+// values that some rows don't have, before it changes anything. The message
+// never holds the values.
+func (r *runner) outside(ctx context.Context, u *unit) error {
+	for _, o := range u.plan.Outside {
+		var n int64
+		if err := r.db.QueryRow(ctx, o.SQL, bindArgs(o.Args)...).Scan(&n); err != nil {
+			return stmtErr(ctx, u.version, sqlplan.Statement{SQL: o.SQL}, err)
+		}
+		if n == 0 {
+			continue
+		}
+		rows, them := fmt.Sprintf("%d rows have", n), "those rows"
+		if n == 1 {
+			rows, them = "1 row has", "that row"
+		}
+		return coded(errs.OutsideLimits, u.version, "revision %d limits %s in %s, but %s a value outside that; change %s first; nothing of the revision was applied", u.version, o.Field, o.Model, rows, them)
+	}
+	return nil
+}
+
 // duplicates refuses a revision, in either direction, that makes fields unique
 // which more than one row shares, before it changes anything. The message never
 // holds the values.
@@ -667,6 +688,10 @@ func stmtErr(ctx context.Context, version int, st sqlplan.Statement, err error) 
 		// the constraint's name; the value is in its detail, which is left out.
 		return &errs.Error{Code: errs.DuplicateValues, Version: version, Err: err,
 			Message: fmt.Sprintf("revision %d: two rows got the same value while it ran; change one and run again: %s", version, st.SQL)}
+	}
+	if errors.As(err, &pg) && pg.Code == "23514" && strings.Contains(st.SQL, " ADD CONSTRAINT ") {
+		return &errs.Error{Code: errs.OutsideLimits, Version: version, Err: err,
+			Message: fmt.Sprintf("revision %d: a row got a value outside a new limit while it ran; change it and run again: %s", version, st.SQL)}
 	}
 	if failCode(err) == errs.TableLocked {
 		return &errs.Error{Code: errs.TableLocked, Version: version, Err: err,

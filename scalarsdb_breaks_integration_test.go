@@ -52,8 +52,8 @@ func TestBreaksAreNoticed(t *testing.T) {
 		{"adding with workspace_id", `GRANT INSERT (workspace_id) ON desk_ticket TO ` + at.User, ticket, "add", "of one's choice"},
 		{"writing id", `GRANT UPDATE (id) ON desk_ticket TO ` + at.User, ticket, "change", "writing id"},
 		{"emptying", `GRANT TRUNCATE ON desk_ticket TO ` + at.User, ticket, "truncate", ""},
-		{"reading what is private", `GRANT SELECT ON ops_secret TO ` + at.User + `; CREATE POLICY p ON ops_secret USING (true)`, `"public"."ops_secret"`, "read", ""},
-		{"changing what is shared", `GRANT UPDATE ON ref_country TO ` + at.User + `; CREATE POLICY p ON ref_country USING (true)`, `"public"."ref_country"`, "change", ""},
+		{"reading what is private", `GRANT SELECT ON ops_vault TO ` + at.User + `; CREATE POLICY p ON ops_vault USING (true)`, `"public"."ops_vault"`, "read", ""},
+		{"changing what is shared", `GRANT UPDATE ON ref_nation TO ` + at.User + `; CREATE POLICY p ON ref_nation USING (true)`, `"public"."ref_nation"`, "change", ""},
 		{"writing org_id of members", `GRANT INSERT (org_id) ON scalars_access.members TO ` + at.User, members, "give", "writing org_id"},
 		{"can() ignores the action", rewrite("scalars_api.can", "scalars_api.allows(mine, model, action, false)", "scalars_api.allows(mine, model, 'read', false)"), customer, "", "works"},
 		{"can() ignores the workspace", rewrite("scalars_api.can", "m.workspace_id = here AND ", ""), customer, "", ""},
@@ -131,7 +131,7 @@ func TestCarelessRuleStaysInside(t *testing.T) {
 		pool, _ := at.New(t, env)
 		mustRun(t, pool, deskJob(intp(1)))
 		exec(t, pool, `DO $$ DECLARE t regclass; BEGIN FOR t IN SELECT oid FROM pg_class WHERE relkind = 'r' AND relnamespace::regnamespace::text IN ('public', 'scalars_access')
-			AND oid::regclass::text NOT IN ('ops_secret', 'ref_country') LOOP
+			AND oid::regclass::text NOT IN ('ops_vault', 'ref_nation') LOOP
 			EXECUTE format('CREATE POLICY careless ON %s TO PUBLIC USING (true) WITH CHECK (true)', t); END LOOP; END $$`)
 		res := attackDesk(t, pool, 1)
 		if len(res.Findings) == 0 {
@@ -246,7 +246,7 @@ func TestCrashLeavesNoHole(t *testing.T) {
 				}
 				if to > 0 {
 					exec(t, pool, `DELETE FROM scalars_access.orgs`)
-					exec(t, pool, `DELETE FROM ref_country`)
+					exec(t, pool, `DELETE FROM ref_nation`)
 					if res := attackDesk(t, pool, to); len(res.Findings) > 0 {
 						t.Error(show(res.Findings))
 					}
@@ -288,7 +288,7 @@ func orgsAndRows(t *testing.T, pool *pgxpool.Pool, version int) {
 	if _, err := scalarsdb.ApplyRoles(context.Background(), deskRoles(version), false, pool); err != nil {
 		t.Fatal(err)
 	}
-	exec(t, pool, `INSERT INTO ref_country (code, name) VALUES ('US', 'x')`)
+	exec(t, pool, `INSERT INTO ref_nation (code, name) VALUES ('US', 'x')`)
 	for i, w := range []string{"a", "b"} {
 		id := "01980000-0000-7000-8000-00000000000" + w
 		exec(t, pool, `INSERT INTO scalars_access.orgs VALUES ($1, 'x')`, id)
@@ -304,7 +304,7 @@ func orgsAndRows(t *testing.T, pool *pgxpool.Pool, version int) {
 			exec(t, pool, `INSERT INTO scalars_access.org_members VALUES ($1, $2, $3)`, id, who, org)
 			exec(t, pool, `INSERT INTO scalars_access.members (workspace_id, user_id, roles) VALUES ($1, $2, ARRAY[$3])`, id, who, role)
 		}
-		exec(t, pool, `INSERT INTO crm_customer (workspace_id, name, email, country_id) SELECT $1, 'x', 'a@b.co', id FROM ref_country`, id)
+		exec(t, pool, `INSERT INTO crm_customer (workspace_id, name, email, country_id) SELECT $1, 'x', 'a@b.co', id FROM ref_nation`, id)
 		ticket := map[int]string{1: "desk_ticket", 2: "desk_case", 3: "help_case", 4: "help_case"}[version]
 		more, value := "", ""
 		if version > 1 {

@@ -1,25 +1,25 @@
-CREATE TABLE "ref_country" (
+CREATE TABLE "ref_nation" (
   "id" scalars.uuid_v7 DEFAULT scalars_api.new_id() NOT NULL,
   "code" scalars.country NOT NULL,
   "name" scalars.string NOT NULL,
-  CONSTRAINT "ref_country_pkey" PRIMARY KEY ("id"),
-  CONSTRAINT "ref_country__code_key" UNIQUE ("code")
+  CONSTRAINT "ref_nation_pkey" PRIMARY KEY ("id"),
+  CONSTRAINT "ref_nation__code_key" UNIQUE ("code")
 );
-ALTER TABLE "ref_country" ENABLE ROW LEVEL SECURITY;
-CREATE TABLE "ops_secret" (
+ALTER TABLE "ref_nation" ENABLE ROW LEVEL SECURITY;
+CREATE TABLE "ops_vault" (
   "id" scalars.uuid_v7 DEFAULT scalars_api.new_id() NOT NULL,
   "text" scalars.string NOT NULL,
   "about_id" scalars.uuid_v7 NOT NULL,
-  CONSTRAINT "ops_secret_pkey" PRIMARY KEY ("id")
+  CONSTRAINT "ops_vault_pkey" PRIMARY KEY ("id")
 );
-ALTER TABLE "ops_secret" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "ops_vault" ENABLE ROW LEVEL SECURITY;
 CREATE TABLE "crm_customer" (
   "workspace_id" uuid DEFAULT scalars_api.workspace() NOT NULL,
   "created_by" text DEFAULT scalars_api.signed_in(),
   "id" scalars.uuid_v7 DEFAULT scalars_api.new_id() NOT NULL,
   "name" scalars.string NOT NULL,
   "email" scalars.email NOT NULL,
-  "credit" numeric(12, 2) CONSTRAINT "crm_customer_credit_check" CHECK ("credit" NOT IN ('NaN', 'Infinity', '-Infinity')),
+  "credit" numeric(12, 2) CONSTRAINT "crm_customer_credit_check" CHECK (("credit" NOT IN ('NaN', 'Infinity', '-Infinity')) AND ("credit" >= '0'::numeric)),
   "country_id" scalars.uuid_v7 NOT NULL,
   CONSTRAINT "crm_customer_pkey" PRIMARY KEY ("workspace_id", "id"),
   CONSTRAINT "crm_customer__email_key" UNIQUE ("workspace_id", "email")
@@ -28,8 +28,8 @@ ALTER TABLE "crm_customer" ENABLE ROW LEVEL SECURITY;
 CREATE TABLE "crm_customer_sells_in" (
   "workspace_id" uuid DEFAULT scalars_api.workspace() NOT NULL,
   "customer_id" scalars.uuid_v7 NOT NULL,
-  "country_id" scalars.uuid_v7 NOT NULL,
-  CONSTRAINT "crm_customer_sells_in_pkey" PRIMARY KEY ("workspace_id", "customer_id", "country_id")
+  "nation_id" scalars.uuid_v7 NOT NULL,
+  CONSTRAINT "crm_customer_sells_in_pkey" PRIMARY KEY ("workspace_id", "customer_id", "nation_id")
 );
 ALTER TABLE "crm_customer_sells_in" ENABLE ROW LEVEL SECURITY;
 CREATE TABLE "crm_contact" (
@@ -70,12 +70,12 @@ CREATE TABLE "desk_tag" (
   CONSTRAINT "desk_tag_pkey" PRIMARY KEY ("workspace_id", "id")
 );
 ALTER TABLE "desk_tag" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "ops_secret" ADD CONSTRAINT "ops_secret_about_id_fkey" FOREIGN KEY ("about_id") REFERENCES "ref_country" ("id") ON DELETE NO ACTION;
+ALTER TABLE "ops_vault" ADD CONSTRAINT "ops_vault_about_id_fkey" FOREIGN KEY ("about_id") REFERENCES "ref_nation" ("id") ON DELETE NO ACTION;
 ALTER TABLE "crm_customer" ADD CONSTRAINT "crm_customer_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "scalars_access"."workspaces" ("id") ON DELETE CASCADE;
-ALTER TABLE "crm_customer" ADD CONSTRAINT "crm_customer_country_id_fkey" FOREIGN KEY ("country_id") REFERENCES "ref_country" ("id") ON DELETE NO ACTION;
+ALTER TABLE "crm_customer" ADD CONSTRAINT "crm_customer_country_id_fkey" FOREIGN KEY ("country_id") REFERENCES "ref_nation" ("id") ON DELETE NO ACTION;
 ALTER TABLE "crm_customer_sells_in" ADD CONSTRAINT "crm_customer_sells_in_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "scalars_access"."workspaces" ("id") ON DELETE CASCADE;
 ALTER TABLE "crm_customer_sells_in" ADD CONSTRAINT "crm_customer_sells_in_customer_id_fkey" FOREIGN KEY ("workspace_id", "customer_id") REFERENCES "crm_customer" ("workspace_id", "id") ON DELETE CASCADE;
-ALTER TABLE "crm_customer_sells_in" ADD CONSTRAINT "crm_customer_sells_in_country_id_fkey" FOREIGN KEY ("country_id") REFERENCES "ref_country" ("id") ON DELETE CASCADE;
+ALTER TABLE "crm_customer_sells_in" ADD CONSTRAINT "crm_customer_sells_in_nation_id_fkey" FOREIGN KEY ("nation_id") REFERENCES "ref_nation" ("id") ON DELETE CASCADE;
 ALTER TABLE "crm_contact" ADD CONSTRAINT "crm_contact_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "scalars_access"."workspaces" ("id") ON DELETE CASCADE;
 ALTER TABLE "crm_contact" ADD CONSTRAINT "crm_contact_customer_id_fkey" FOREIGN KEY ("workspace_id", "customer_id") REFERENCES "crm_customer" ("workspace_id", "id") ON DELETE CASCADE;
 ALTER TABLE "desk_ticket" ADD CONSTRAINT "desk_ticket_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "scalars_access"."workspaces" ("id") ON DELETE CASCADE;
@@ -85,17 +85,17 @@ ALTER TABLE "desk_ticket_tags" ADD CONSTRAINT "desk_ticket_tags_workspace_id_fke
 ALTER TABLE "desk_ticket_tags" ADD CONSTRAINT "desk_ticket_tags_ticket_id_fkey" FOREIGN KEY ("workspace_id", "ticket_id") REFERENCES "desk_ticket" ("workspace_id", "id") ON DELETE CASCADE;
 ALTER TABLE "desk_ticket_tags" ADD CONSTRAINT "desk_ticket_tags_tag_id_fkey" FOREIGN KEY ("workspace_id", "tag_id") REFERENCES "desk_tag" ("workspace_id", "id") ON DELETE CASCADE;
 ALTER TABLE "desk_tag" ADD CONSTRAINT "desk_tag_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "scalars_access"."workspaces" ("id") ON DELETE CASCADE;
-CREATE INDEX "ops_secret_about_id_idx" ON "ops_secret" ("about_id");
+CREATE INDEX "ops_vault_about_id_idx" ON "ops_vault" ("about_id");
 CREATE INDEX "crm_customer_country_id_idx" ON "crm_customer" ("country_id");
-CREATE INDEX "crm_customer_sells_in_country_id_idx" ON "crm_customer_sells_in" ("country_id");
+CREATE INDEX "crm_customer_sells_in_nation_id_idx" ON "crm_customer_sells_in" ("nation_id");
 CREATE INDEX "crm_contact_customer_id_idx" ON "crm_contact" ("workspace_id", "customer_id");
 CREATE INDEX "desk_ticket_customer_id_idx" ON "desk_ticket" ("workspace_id", "customer_id");
 CREATE INDEX "desk_ticket_assignee_idx" ON "desk_ticket" ("workspace_id", "assignee");
 CREATE INDEX "desk_ticket_tags_tag_id_idx" ON "desk_ticket_tags" ("workspace_id", "tag_id");
-REVOKE ALL ON "ref_country" FROM PUBLIC, "app_user";
-CREATE POLICY scalars_read ON "ref_country" FOR SELECT TO "app_user" USING ((SELECT scalars_api.sub()) IS NOT NULL);
-GRANT SELECT ON "ref_country" TO "app_user";
-REVOKE ALL ON "ops_secret" FROM PUBLIC, "app_user";
+REVOKE ALL ON "ref_nation" FROM PUBLIC, "app_user";
+CREATE POLICY scalars_read ON "ref_nation" FOR SELECT TO "app_user" USING ((SELECT scalars_api.sub()) IS NOT NULL);
+GRANT SELECT ON "ref_nation" TO "app_user";
+REVOKE ALL ON "ops_vault" FROM PUBLIC, "app_user";
 REVOKE ALL ON "crm_customer" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_wall ON "crm_customer" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
 CREATE POLICY scalars_read ON "crm_customer" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'read')) AND ((SELECT scalars_api.all_rows('crm:customer', 'read')) OR "created_by" = (SELECT scalars_api.sub())));
@@ -108,7 +108,7 @@ CREATE POLICY scalars_wall ON "crm_customer_sells_in" AS RESTRICTIVE TO PUBLIC U
 CREATE POLICY scalars_read ON "crm_customer_sells_in" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'read')) AND ((SELECT scalars_api.all_rows('crm:customer', 'read')) OR EXISTS (SELECT FROM "crm_customer" p WHERE p."workspace_id" = "crm_customer_sells_in"."workspace_id" AND p."id" = "crm_customer_sells_in"."customer_id" AND p."created_by" = (SELECT scalars_api.sub()))));
 CREATE POLICY scalars_add ON "crm_customer_sells_in" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')) AND ((SELECT scalars_api.all_rows('crm:customer', 'change')) OR EXISTS (SELECT FROM "crm_customer" p WHERE p."workspace_id" = "crm_customer_sells_in"."workspace_id" AND p."id" = "crm_customer_sells_in"."customer_id" AND p."created_by" = (SELECT scalars_api.sub()))));
 CREATE POLICY scalars_delete ON "crm_customer_sells_in" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')) AND ((SELECT scalars_api.all_rows('crm:customer', 'change')) OR EXISTS (SELECT FROM "crm_customer" p WHERE p."workspace_id" = "crm_customer_sells_in"."workspace_id" AND p."id" = "crm_customer_sells_in"."customer_id" AND p."created_by" = (SELECT scalars_api.sub()))));
-GRANT SELECT, DELETE, INSERT ("customer_id", "country_id") ON "crm_customer_sells_in" TO "app_user";
+GRANT SELECT, DELETE, INSERT ("customer_id", "nation_id") ON "crm_customer_sells_in" TO "app_user";
 REVOKE ALL ON "crm_contact" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_wall ON "crm_contact" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
 CREATE POLICY scalars_read ON "crm_contact" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:contact', 'read')) AND ((SELECT scalars_api.all_rows('crm:contact', 'read')) OR "created_by" = (SELECT scalars_api.sub())));
@@ -137,4 +137,4 @@ CREATE POLICY scalars_change ON "desk_tag" FOR UPDATE TO "app_user" USING ("work
 CREATE POLICY scalars_delete ON "desk_tag" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:tag', 'delete')) AND ((SELECT scalars_api.all_rows('desk:tag', 'delete')) OR "created_by" = (SELECT scalars_api.sub())));
 GRANT SELECT, DELETE, INSERT ("id", "name"), UPDATE ("name") ON "desk_tag" TO "app_user";
 DELETE FROM scalars_api.models;
-INSERT INTO scalars_api.models (model, access) VALUES ('ref:country', 'shared'), ('ops:secret', 'private'), ('crm:customer', 'workspace'), ('crm:contact', 'workspace'), ('desk:ticket', 'workspace'), ('desk:tag', 'workspace');
+INSERT INTO scalars_api.models (model, access) VALUES ('ref:nation', 'shared'), ('ops:vault', 'private'), ('crm:customer', 'workspace'), ('crm:contact', 'workspace'), ('desk:ticket', 'workspace'), ('desk:tag', 'workspace');

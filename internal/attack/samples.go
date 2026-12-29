@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"slices"
 	"strconv"
@@ -311,8 +312,16 @@ func (a *attack) fitting(c *physical.Column, given []string) (string, error) {
 // candidates are values that may fit c, as text: the examples of its own type,
 // then those of every type that Postgres stores the same way.
 func candidates(cat *catalog.Catalog, c *physical.Column) []string {
-	if strings.HasSuffix(c.Type, "[]") {
-		return []string{"{}"}
+	if of, ok := strings.CutSuffix(c.Type, "[]"); ok {
+		out := []string{"{}"}
+		each := candidates(cat, &physical.Column{Type: of})
+		for _, n := range sizes(c.Check) {
+			for _, e := range each {
+				q := `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(e) + `"`
+				out = append(out, "{"+strings.Repeat(q+",", n-1)+q+"}")
+			}
+		}
+		return out
 	}
 	out := slices.Clone(c.Values)
 	add := func(t *catalog.Type) {
@@ -339,12 +348,43 @@ func candidates(cat *catalog.Catalog, c *physical.Column) []string {
 			add(t)
 		}
 	}
-	for _, n := range number.FindAllString(c.Check, -1) { // a longest length
-		if i, err := strconv.Atoi(n); err == nil && i > 0 && i < 1000 {
-			out = append(out, strings.Repeat("a", i))
+	for _, n := range sizes(c.Check) { // a text, list or object of that size
+		keys := make([]string, n)
+		for i := range keys {
+			keys[i] = fmt.Sprintf(`"k%d":1`, i+1)
+		}
+		out = append(out, strings.Repeat("a", n), "["+strings.Repeat("1,", n-1)+"1]", "{"+strings.Join(keys, ",")+"}")
+	}
+	for _, m := range limit.FindAllStringSubmatch(c.Check, -1) { // a number at a limit, or beside it
+		out = append(out, m[1])
+		if at, ok := new(big.Rat).SetString(m[1]); ok && len(m[1]) < 50 && !strings.ContainsAny(m[1], "eE") {
+			for _, by := range []int64{1, 10, 100, 1000} {
+				step := big.NewRat(1, by)
+				out = append(out, decimal(new(big.Rat).Add(at, step)), decimal(new(big.Rat).Sub(at, step)))
+			}
 		}
 	}
 	return out
 }
 
-var number = regexp.MustCompile(`[0-9]+`)
+var (
+	size  = regexp.MustCompile(`[<>]= ([0-9]+)`)
+	limit = regexp.MustCompile(`[<>]=? '([^']+)'::`)
+)
+
+// sizes are the numbers of characters, items or keys that a check names.
+func sizes(check string) (out []int) {
+	for _, m := range size.FindAllStringSubmatch(check, -1) {
+		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 && n < 1000 {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func decimal(r *big.Rat) string {
+	if r.IsInt() {
+		return r.Num().String()
+	}
+	return strings.TrimRight(r.FloatString(30), "0")
+}

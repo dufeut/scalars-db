@@ -54,4 +54,17 @@ func TestCandidates(t *testing.T) {
 	has(&physical.Column{Type: "scalars.binary"}, "SGVsbG8gd29ybGQ=", `\x48656c6c6f20776f726c64`)
 	has(&physical.Column{Type: "scalars.int32[]"}, "{}", "{}")
 	has(&physical.Column{Type: "numeric(3, 2)"}, "1234.56", "-0.01")
+	fits := func(c *physical.Column, want string) {
+		t.Helper()
+		if got := candidates(cat, c); !slices.Contains(got, want) {
+			t.Errorf("%s with %s: no %q in %q", c.Type, c.Check, want, got)
+		}
+	}
+	fits(&physical.Column{Type: "scalars.int32", Check: `("n" > '1000'::integer) AND ("n" < '1002'::integer)`}, "1001")
+	fits(&physical.Column{Type: "numeric(5, 2)", Check: `("n" > '-1'::numeric) AND ("n" < '-0.98'::numeric)`}, "-0.99")
+	fits(&physical.Column{Type: "scalars.int64", Check: `"n" > '9007199254740992'::bigint`}, "9007199254740993")
+	fits(&physical.Column{Type: "scalars.float64", Check: `"n" >= '1e+21'::double precision`}, "1e+21")
+	fits(&physical.Column{Type: "jsonb", Check: `CASE WHEN jsonb_typeof("t") <> 'array' THEN false ELSE jsonb_array_length("t") >= 2 END`}, "[1,1]")
+	fits(&physical.Column{Type: "scalars.object", Check: `scalars.count_keys("t") >= 2`}, `{"k1":1,"k2":1}`)
+	fits(&physical.Column{Type: "scalars.int32[]", Check: `cardinality("t") >= 2`}, `{"42","42"}`)
 }

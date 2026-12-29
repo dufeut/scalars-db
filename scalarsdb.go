@@ -51,6 +51,7 @@ const (
 	DestructiveNotConfirmed = errs.DestructiveNotConfirmed
 	BackfillRequired        = errs.BackfillRequired
 	DuplicateValues         = errs.DuplicateValues
+	OutsideLimits           = errs.OutsideLimits
 	APIRoleMissing          = errs.APIRoleMissing
 	APIIdentityMissing      = errs.APIIdentityMissing
 	APINotPrepared          = errs.APINotPrepared

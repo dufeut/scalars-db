@@ -162,6 +162,9 @@ func (r *runner) applyUnit(ctx context.Context, u *unit) (RevisionResult, error)
 		if err := r.probe(ctx, u); err != nil {
 			return RevisionResult{}, err
 		}
+		if err := r.outside(ctx, u); err != nil {
+			return RevisionResult{}, err
+		}
 		if err := r.duplicates(ctx, u); err != nil {
 			return RevisionResult{}, err
 		}

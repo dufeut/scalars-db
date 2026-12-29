@@ -67,6 +67,7 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 	if err := d.backfills(); err != nil {
 		return nil, err
 	}
+	d.outside()
 	d.duplicates()
 	d.firsts()
 	// A new enum value cannot be used in the transaction that adds it, so

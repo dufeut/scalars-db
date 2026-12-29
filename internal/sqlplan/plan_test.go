@@ -472,7 +472,7 @@ func TestBackfillValueColumnsFillsNullableLeaves(t *testing.T) {
 // a_c becomes a_b_c only after a_b_c has become a_b_b_c. Same for the checks.
 func TestChainedRenamesInOneStep(t *testing.T) {
 	start := `{"a": {
-		"v": {"$kind": "embedded", "c": {"type": "string", "length": 5}},
+		"v": {"$kind": "embedded", "c": {"type": "string", "max": 5}},
 		"m": {"a": {"type": "v", "$db": {"store": "columns"}}, "a_b": {"type": "v", "$db": {"store": "columns"}}}
 	}}`
 	sql := sqlplan.Text(plan(t, start, `[{"kind": "rename_field", "domain": "a", "model": "v", "from": "c", "to": "b_c", "rewrites": []}]`))

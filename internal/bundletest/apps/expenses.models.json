@@ -2,10 +2,10 @@
   "$db": { "access": "workspace", "id_default": "uuidv7" },
   "expenses": {
     "expense": {
-      "title": "string",
+      "title": { "type": "string", "min": 1, "max": 200 },
       "spent_on": "date",
       "category": { "type": "enum", "values": ["travel", "food", "equipment", "other"], "$db": { "default": "other" } },
-      "amount_cents": { "type": "int64" },
+      "amount_cents": { "type": "int64", "gt": 0 },
       "currency": { "type": "currency", "$db": { "default": "USD" } },
       "comment": { "type": "text", "nullable": true },
       "status": { "type": "enum", "values": ["draft", "submitted", "approved", "rejected"], "$db": { "default": "draft", "set": "later" } },

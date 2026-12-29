@@ -74,7 +74,8 @@ type RevisionPlan struct {
 	NeedsServer              int
 	Destructive              bool
 	Probes                   []Probe      // to check before the first segment
-	Duplicates               []Duplicates // to check after Probes, also before a rollback
+	Outside                  []Outside    // to check after Probes, also before a rollback
+	Duplicates               []Duplicates // the same
 	Losses                   []Loss
 	// MustBeEmpty are the tables whose access changes, by their names from
 	// before the revision; to check before Probes, also before a rollback.
@@ -112,6 +113,7 @@ type planner struct {
 	origins     origins // nil until the first diff
 	holding     holding // nil until the first diff
 	probes      []Probe
+	outside     []Outside
 	duplicates  []Duplicates
 	losses      []Loss
 	empty       []string                  // tables that must have no rows
@@ -318,7 +320,7 @@ func (p *planner) result(rp *RevisionPlan) *RevisionPlan {
 		rp.NeedsServer = uuidv7Server
 	}
 	rp.Destructive = p.destructive
-	rp.Probes, rp.Duplicates, rp.MustBeEmpty = p.probes, p.duplicates, p.empty
+	rp.Probes, rp.Outside, rp.Duplicates, rp.MustBeEmpty = p.probes, p.outside, p.duplicates, p.empty
 	// A table that goes takes its columns with it, also those dropped first.
 	for _, l := range p.losses {
 		if l.Column == "" || !slices.Contains(p.losses, Loss{Table: l.Table}) {

@@ -147,5 +147,8 @@ func checkFile(f *jsonx.Object, cat *catalog.Catalog) error {
 	if err := models.CheckKinds(f, cat); err != nil {
 		return err
 	}
+	if err := models.CheckScalars(f); err != nil {
+		return err
+	}
 	return models.CheckDB(f, cat)
 }
