@@ -16,6 +16,7 @@ import (
 )
 
 func onBoth(t *testing.T, f func(t *testing.T, env string)) {
+	t.Parallel()
 	for name, env := range map[string]string{"pg16": url16, "pg18": url18} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

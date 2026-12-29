@@ -30,6 +30,8 @@ const (
 	APINotPrepared          Code = "api_not_prepared"
 	InvalidRoles            Code = "invalid_roles"
 	RoleInUse               Code = "role_in_use"
+	AttackNeedsEmpty        Code = "attack_needs_empty"
+	AttackNeedsSample       Code = "attack_needs_sample"
 	ServerTooOld            Code = "server_too_old"
 	AccessNeedsEmptyTable   Code = "access_needs_empty_table"
 	EnumValueRemoved        Code = "enum_value_removed"

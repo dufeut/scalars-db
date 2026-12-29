@@ -160,6 +160,8 @@ DO $do$ BEGIN
   EXECUTE pg_catalog.format('GRANT TEMPORARY, CREATE ON DATABASE %%I TO %%I', pg_catalog.current_database(), %[6]s);
 END $do$;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+-- The owner may act as the signed-in role, for the command attack.
+GRANT %[1]s TO %[2]s WITH INHERIT FALSE;
 GRANT USAGE, CREATE ON SCHEMA public TO %[2]s;
 ALTER DEFAULT PRIVILEGES FOR ROLE %[2]s REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 

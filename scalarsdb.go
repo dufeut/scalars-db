@@ -52,6 +52,8 @@ const (
 	APINotPrepared          = errs.APINotPrepared
 	InvalidRoles            = errs.InvalidRoles
 	RoleInUse               = errs.RoleInUse
+	AttackNeedsEmpty        = errs.AttackNeedsEmpty
+	AttackNeedsSample       = errs.AttackNeedsSample
 	ServerTooOld            = errs.ServerTooOld
 	AccessNeedsEmptyTable   = errs.AccessNeedsEmptyTable
 	EnumValueRemoved        = errs.EnumValueRemoved

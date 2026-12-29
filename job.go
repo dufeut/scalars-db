@@ -27,6 +27,11 @@ const (
 	// is at, to find what was changed by hand (Result.Differences). It changes
 	// nothing and takes no lock, but needs the TEMPORARY privilege.
 	Drift Action = "drift"
+	// Attack fills an empty database with orgs, people and rows, tries as each
+	// of them everything the rules should refuse and everything the roles of
+	// Job.Roles allow, and rolls it all back (Result.Findings). It is for a
+	// throwaway database made from the same bundle, not for one in use.
+	Attack Action = "attack"
 	// Check verifies the bundle; it needs no database.
 	Check Action = "check"
 )
@@ -61,6 +66,11 @@ type Job struct {
 	// needs them the first time; the database remembers them. Later, Issuer and
 	// Audience change what is remembered, and UserRole can't.
 	UserRole, Issuer, Audience string
+	// Roles is a scalars-roles/1 file, for Attack, which needs one.
+	Roles []byte
+	// Samples gives Attack values for fields for which no example of the
+	// type fits: a JSON object of "domain:model.field" to a list of values.
+	Samples []byte
 	// LockTimeout bounds the wait for a connection of the pool and the
 	// database lock together; 0 means DefaultLockTimeout.
 	LockTimeout time.Duration
@@ -123,6 +133,19 @@ type Result struct {
 	Revisions []RevisionResult `json:"revisions"`
 	// Differences: for Drift, what the database has otherwise than the models.
 	Differences []Difference `json:"differences,omitempty"`
+	// Findings: for Attack, what is open and should not be, or the reverse,
+	// after Tried tries.
+	Findings []Finding `json:"findings,omitempty"`
+	Tried    int       `json:"tried,omitempty"`
+}
+
+// Finding is one thing an Attack found. Role is who did it, Table is quoted as
+// in the SQL.
+type Finding struct {
+	Role   string `json:"role"`
+	Action string `json:"action"`
+	Table  string `json:"table"`
+	What   string `json:"what"`
 }
 
 // Difference is one thing the database has otherwise than the models at its
@@ -178,6 +201,15 @@ func (r Result) MarshalJSON() ([]byte, error) {
 			plain
 			Differences []Difference `json:"differences"`
 		}{plain(r), r.Differences})
+	}
+	if r.Action == Attack {
+		if r.Findings == nil {
+			r.Findings = []Finding{}
+		}
+		return json.Marshal(struct {
+			plain
+			Findings []Finding `json:"findings"`
+		}{plain(r), r.Findings})
 	}
 	return json.Marshal(plain(r))
 }

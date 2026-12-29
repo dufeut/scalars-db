@@ -74,6 +74,7 @@ type options struct {
 	userRole       string
 	issuer         string
 	audience       string
+	roles, samples string
 }
 
 func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, env func(string) string) int {
@@ -112,10 +113,11 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 		{scalarsdb.Plan, "Print the SQL apply would run (offline without --db)", false, true},
 		{scalarsdb.PlanRollback, "Print the SQL rollback to --to would run", true, false},
 		{scalarsdb.Drift, "Show what differs in the database from the models; exit 1 when something does", true, false},
+		{scalarsdb.Attack, "Try to get past the access rules of an empty database, and undo it; exit 1 when something is open", true, false},
 		{scalarsdb.Check, "Verify a bundle; needs no database", false, false},
 	} {
 		a := a
-		root.AddCommand(&cobra.Command{
+		cmd := &cobra.Command{
 			Use:   strings.ReplaceAll(string(a.action), "_", "-") + " <bundle>",
 			Short: a.short,
 			Args:  cobra.ExactArgs(1),
@@ -131,13 +133,21 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 				if (a.action == scalarsdb.Rollback || a.action == scalarsdb.PlanRollback) && !cmd.Flags().Changed("to") {
 					return fmt.Errorf("%s needs --to <version>", cmd.Name())
 				}
+				if a.action == scalarsdb.Attack && o.roles == "" {
+					return errors.New("attack needs --roles <file>, the scalars-roles/1 file")
+				}
 				err := execute(ctx, a.action, args[0], useDB, &o, cmd.Flags().Changed("to"), stdout, stderr)
 				if err != nil {
 					return runFailure{err}
 				}
 				return nil
 			},
-		})
+		}
+		if a.action == scalarsdb.Attack {
+			cmd.Flags().StringVar(&o.roles, "roles", "", "the scalars-roles/1 file to test with")
+			cmd.Flags().StringVar(&o.samples, "samples", "", "a JSON file with values for fields that need special ones")
+		}
+		root.AddCommand(cmd)
 	}
 
 	var owner string
@@ -260,6 +270,13 @@ func execute(ctx context.Context, action scalarsdb.Action, path string, useDB bo
 		TableLockTimeout: o.tableLock,
 		OnEvent:          func(e scalarsdb.Event) { printEvent(stderr, e) },
 	}
+	for path, into := range map[string]*[]byte{o.roles: &job.Roles, o.samples: &job.Samples} {
+		if path != "" {
+			if *into, err = os.ReadFile(path); err != nil {
+				return err
+			}
+		}
+	}
 	if toSet {
 		to := o.to
 		job.To = &to
@@ -284,6 +301,9 @@ func execute(ctx context.Context, action scalarsdb.Action, path string, useDB bo
 		}
 		if n := len(res.Differences); n > 0 && err == nil {
 			err = fmt.Errorf("the database differs from its models at version %d (%d found)", res.Current, n)
+		}
+		if n := len(res.Findings); n > 0 && err == nil {
+			err = fmt.Errorf("the access rules don't hold (%d found)", n)
 		}
 	}
 	return err
@@ -352,6 +372,11 @@ func printResult(w io.Writer, res *scalarsdb.Result) {
 		case len(res.Differences) == 0:
 			fmt.Fprintf(w, "no differences at version %d\n", res.Current)
 		}
+	case scalarsdb.Attack:
+		for _, f := range res.Findings {
+			fmt.Fprintln(w, oneLine(fmt.Sprintf("%s: %s %s: %s", f.Role, f.Action, f.Table, f.What)))
+		}
+		fmt.Fprintf(w, "%d tries at version %d, %d findings\n", res.Tried, res.Current, len(res.Findings))
 	case scalarsdb.Check:
 		fmt.Fprintln(w, "ok")
 	default:

@@ -1,0 +1,60 @@
+package attack
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/dufeut/scalars-db/internal/physical"
+	"github.com/jackc/pgx/v5"
+)
+
+// Open is one thing outside the models through which the signed-in role
+// could get past the rules.
+type Open struct{ Kind, Name, What string }
+
+// inventorySQL gets the signed-in role and the tables of the models, as
+// schema and name. scalars_api and scalars_access are tried, not listed.
+const inventorySQL = `
+WITH u AS (SELECT oid, rolname FROM pg_catalog.pg_roles WHERE rolname = $1),
+ours AS (SELECT c.oid, c.relrowsecurity FROM unnest($2::text[], $3::text[]) o(s, t)
+  JOIN pg_catalog.pg_namespace n ON n.nspname = o.s JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = o.t),
+outside AS (SELECT n.oid FROM pg_catalog.pg_namespace n WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'scalars_api', 'scalars_access') AND n.nspname !~ '^pg_(toast|temp)')
+SELECT 'role', rolname, 'is a superuser, has BYPASSRLS, or is a member of a role that is or has' FROM u
+  WHERE EXISTS (SELECT FROM pg_catalog.pg_roles r WHERE (r.rolsuper OR r.rolbypassrls) AND pg_catalog.pg_has_role(u.oid, r.oid, 'MEMBER'))
+UNION ALL SELECT 'relation', c.oid::regclass::text, 'belongs to the signed-in role' FROM u, pg_catalog.pg_class c JOIN outside o ON o.oid = c.relnamespace
+  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND c.relowner = u.oid
+UNION ALL SELECT 'row_rules', c.oid::regclass::text, 'has no row rules switched on' FROM ours c WHERE NOT c.relrowsecurity
+UNION ALL SELECT 'relation', c.oid::regclass::text, 'is not a table of the models, and the signed-in role reaches it' FROM u, pg_catalog.pg_class c JOIN outside o ON o.oid = c.relnamespace
+  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND c.oid NOT IN (SELECT oid FROM ours) AND c.relowner <> u.oid AND pg_catalog.has_schema_privilege(u.oid, c.relnamespace, 'USAGE')
+    AND (pg_catalog.has_table_privilege(u.oid, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') OR pg_catalog.has_any_column_privilege(u.oid, c.oid, 'SELECT, INSERT, UPDATE'))
+UNION ALL SELECT 'relation', c.oid::regclass::text, 'is a sequence that the signed-in role reaches' FROM u, pg_catalog.pg_class c JOIN outside o ON o.oid = c.relnamespace
+  WHERE c.relkind = 'S' AND c.relowner <> u.oid AND pg_catalog.has_schema_privilege(u.oid, c.relnamespace, 'USAGE')
+    AND CASE WHEN c.relkind = 'S' THEN pg_catalog.has_sequence_privilege(u.oid, c.oid, 'USAGE, SELECT, UPDATE') END
+UNION ALL SELECT 'function', p.oid::regprocedure::text, 'runs with the rights of its owner, and the signed-in role may run it' FROM u, pg_catalog.pg_proc p JOIN outside o ON o.oid = p.pronamespace
+  WHERE p.prosecdef AND pg_catalog.has_schema_privilege(u.oid, p.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(u.oid, p.oid, 'EXECUTE')
+ORDER BY 1, 2, 3`
+
+// Inventory lists what is open outside the rules of the models' tables.
+func Inventory(ctx context.Context, tx pgx.Tx, s *physical.Schema, user string) ([]Open, error) {
+	schemas, names := []string{}, []string{}
+	for _, t := range s.Tables {
+		schema := t.Schema
+		if schema == "" {
+			schema = "public"
+		}
+		schemas, names = append(schemas, schema), append(names, t.Name)
+	}
+	rows, err := tx.Query(ctx, inventorySQL, user, schemas, names)
+	if err != nil {
+		return nil, fmt.Errorf("attack: look for what is open: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Open])
+}
+
+func (a *attack) inventory() error {
+	open, err := Inventory(a.ctx, a.tx, a.Schema, a.Settings.UserRole)
+	for _, o := range open {
+		a.find("the signed-in role", o.Kind, o.Name, "%s", o.What)
+	}
+	return err
+}

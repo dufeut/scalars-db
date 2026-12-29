@@ -38,7 +38,7 @@ import (
 // Failures with a stable code are *Error values.
 func Run(ctx context.Context, job Job, pool *pgxpool.Pool) (*Result, error) {
 	switch job.Action {
-	case Apply, Rollback, Status, PlanRollback, Drift:
+	case Apply, Rollback, Status, PlanRollback, Drift, Attack:
 		if pool == nil {
 			return nil, fmt.Errorf("scalarsdb: %s needs a database", job.Action)
 		}
@@ -76,6 +76,8 @@ func Run(ctx context.Context, job Job, pool *pgxpool.Pool) (*Result, error) {
 		return r.planRollback(ctx)
 	case Drift:
 		return r.drift(ctx)
+	case Attack:
+		return r.attack(ctx)
 	}
 	return &Result{Action: Check}, nil
 }

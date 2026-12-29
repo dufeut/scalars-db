@@ -29,8 +29,9 @@ type Catalog struct {
 
 // Type is one scalars type.
 type Type struct {
-	Name string
-	PG   Postgres
+	Name     string
+	PG       Postgres
+	Examples []string // valid values, as text; JSON for one that is not a string
 }
 
 // Postgres is a type's Postgres mapping.
@@ -57,6 +58,9 @@ func Default() *Catalog {
 			Types   map[string]struct {
 				Aliases  []string `json:"aliases"`
 				Postgres Postgres `json:"postgres"`
+				Examples struct {
+					Valid []json.RawMessage `json:"valid"`
+				} `json:"examples"`
 			} `json:"types"`
 		}
 		if err := json.Unmarshal(scalarsJSON, &raw); err != nil {
@@ -65,6 +69,13 @@ func Default() *Catalog {
 		c := &Catalog{Version: raw.Version, Types: map[string]*Type{}}
 		for name, t := range raw.Types {
 			ty := &Type{Name: name, PG: t.Postgres}
+			for _, e := range t.Examples.Valid {
+				var s string
+				if t.Postgres.Type == "jsonb" || json.Unmarshal(e, &s) != nil {
+					s = string(e)
+				}
+				ty.Examples = append(ty.Examples, s)
+			}
 			c.Types[name] = ty
 			for _, a := range t.Aliases {
 				c.Types[a] = ty
@@ -77,6 +88,18 @@ func Default() *Catalog {
 
 // SQL returns the embedded scalars.sql.
 func SQL() string { return scalarsSQL }
+
+// Sorted is every type once, by name.
+func (c *Catalog) Sorted() []*Type {
+	var out []*Type
+	for name, t := range c.Types {
+		if name == t.Name {
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
 
 // Lookup finds a type by name or alias.
 func (c *Catalog) Lookup(name string) (*Type, bool) {

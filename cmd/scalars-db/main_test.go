@@ -175,3 +175,10 @@ func TestAPIRoles(t *testing.T) {
 		t.Errorf("without an owner: exit %d", code)
 	}
 }
+
+func TestAttackNeedsRoles(t *testing.T) {
+	var out, errOut strings.Builder
+	if code := run([]string{"attack", "x.json", "--db", "postgres://x"}, &out, &errOut, func(string) string { return "" }); code != 2 || !strings.Contains(errOut.String(), "--roles") {
+		t.Errorf("exit %d: %s", code, errOut.String())
+	}
+}
