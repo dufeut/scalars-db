@@ -99,6 +99,14 @@ may not fit, and later would refuse the rows an app adds while a backfill runs. 
   `Prefer: missing=default` (`docs/postgrest.md`). The gateway or a small client library could
   add both by itself, so that nobody has to know.
 
+**`last_change` (2026-12-29):** when, or by whom, listed fields were last changed. For users `docs/access.md`, "Who changed it
+last, and when"; why in `docs/superpowers/specs/2026-12-29-last-change-design.md`.
+
+- `models.StatusRules.Last` holds it; `physical` turns the fields into columns and gives the column its default (`now()`, or
+  `scalars_api.signed_in()`). A change is written down by the function behind `scalars_2_since`.
+- A run sets `scalars_db.run` on its connection (`history.RunSetting`), so that its backfills leave the fields alone. The function
+  heeds it only for the login that owns the tables.
+
 **Rules on a status (2026-12-29):** `add`, `change`, `delete`, `then` on a model; `moves`, `needs`, `matches`, `since` on a
 field. For users `docs/access.md`, "Rules on a status"; why in `docs/superpowers/specs/2026-12-29-status-rules-design.md`; the
 plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.

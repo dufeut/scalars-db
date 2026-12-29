@@ -207,7 +207,7 @@ func (b *builder) entity(d, m string, model *jsonx.Object) error {
 	t := &Table{Key: key, Schema: schema, Name: name, PrimaryKey: []string{"id"}, Access: models.AccessOf(b.f, d, m), Model: key}
 	t.addWorkspace()
 	if t.Access == models.AccessWorkspace {
-		t.Columns = append(t.Columns, &Column{Key: AuthorKey, Name: "created_by", Type: "text", Default: "scalars_api.signed_in()"})
+		t.Columns = append(t.Columns, &Column{Key: AuthorKey, Name: "created_by", Type: "text", Default: SignedIn})
 	}
 	id, err := b.idColumn("id", "id", true)
 	if err != nil {
@@ -260,6 +260,7 @@ func (tb *tableBuilder) status() error {
 		return err
 	}
 	if !reflect.DeepEqual(*s, models.StatusRules{}) {
+		tb.lastChanges(s)
 		tb.t.Status = s
 	}
 	if len(s.Change) == 0 {
@@ -274,6 +275,33 @@ func (tb *tableBuilder) status() error {
 		j.Status = &models.StatusRules{Change: change}
 	}
 	return nil
+}
+
+// lastChanges gives a new row what the fields with last_change hold, and names
+// the columns that count for a change: those of an embedded model are several.
+func (tb *tableBuilder) lastChanges(s *models.StatusRules) {
+	filled := map[string]bool{}
+	for _, l := range s.Last {
+		filled[l.Field] = true
+	}
+	for _, c := range s.Since {
+		filled[c.Field] = true
+	}
+	for i, l := range s.Last {
+		var keys []string
+		for _, c := range tb.t.Columns {
+			field, _, _ := strings.Cut(c.Key, ".")
+			if l.Fields == nil && !c.Platform() && !filled[c.Key] || slices.Contains(l.Fields, field) {
+				keys = append(keys, c.Key)
+			}
+		}
+		s.Last[i].Fields = keys
+		first := "pg_catalog.now()"
+		if l.Who {
+			first = SignedIn
+		}
+		tb.t.Column(l.Field).First = first
+	}
 }
 
 // addWorkspace gives a table with access "workspace" the column of its rows'

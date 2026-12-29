@@ -1749,6 +1749,24 @@ func attackStatus(t *testing.T, pool *pgxpool.Pool, raw []byte, some, below stri
 	return res
 }
 
+// The attack finds nothing in what a last_change does, and tries every field.
+func TestAttackKnowsLastChange(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		pool, _ := at.New(t, env)
+		raw := inWorkspaces(wikiPages)
+		mustRun(t, pool, ownJob(raw, nil))
+		res := attackStatus(t, pool, raw, fewRoles, "")
+		if len(res.Findings) > 0 {
+			t.Errorf("found\n%s", show(res.Findings))
+		}
+		for _, w := range res.Warnings {
+			if strings.Contains(w, "follows a change") {
+				t.Error(w)
+			}
+		}
+	})
+}
+
 func TestAttackKnowsStatus(t *testing.T) {
 	const self = `"up":{"type":"link","to":"%s","nullable":true},`
 	itself := func(m string) string { return fmt.Sprintf(self, m) }

@@ -40,7 +40,8 @@ type Schema struct {
 // Table is one table. Access is "" in a project without access rules, else
 // workspace, shared or private. Model is the key of the model its rights go
 // by: that of a join table is its owner. Status is what a status allows, nil for
-// everything. A join table has the Change of its record, for whatever is done to
+// everything; the Fields of its Last are the keys of columns, all of them also for
+// "any". A join table has the Change of its record, for whatever is done to
 // it: Link is "owner" for a field of the record, and "owner.<link>" for one of the
 // row that a link of the record leads to.
 type Table struct {
@@ -66,6 +67,9 @@ type Column struct {
 	Values                          []string
 	Set, First                      string
 }
+
+// SignedIn is who sends the request, as SQL: NULL for nobody.
+const SignedIn = "scalars_api.signed_in()"
 
 // Platform reports whether the column is not one of the author's.
 func (c *Column) Platform() bool {

@@ -90,6 +90,10 @@ func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (*pgxp
 	}, nil
 }
 
+// RunSetting is "on" on the connection of a run: what a migration does to rows
+// isn't an edit of them, so last_change leaves them alone.
+const RunSetting = "scalars_db.run"
+
 // Configure sets what a run needs on conn, whatever the role or URL sets: each
 // statement gives up after waiting d for a table or row lock (lock_timeout),
 // nothing limits how long a statement or transaction then works, and
@@ -97,8 +101,8 @@ func Lock(ctx context.Context, pool *pgxpool.Pool, timeout time.Duration) (*pgxp
 // connection's own settings back; call it before releasing conn.
 func Configure(ctx context.Context, conn *pgxpool.Conn, d time.Duration) (restore func(), err error) {
 	// The names this server has: transaction_timeout is new in Postgres 17.
-	const read = `SELECT name, pg_catalog.current_setting(name) FROM pg_catalog.unnest($1::text[]) name
-		WHERE pg_catalog.current_setting(name, true) IS NOT NULL`
+	const read = `SELECT name, COALESCE(pg_catalog.current_setting(name, true), '') FROM pg_catalog.unnest($1::text[]) name
+		WHERE pg_catalog.current_setting(name, true) IS NOT NULL OR name = '` + RunSetting + "'"
 	const set = `SELECT pg_catalog.set_config(name, value, false) FROM unnest($1::text[], $2::text[]) s(name, value)`
 	want := map[string]string{
 		// Postgres reads 0 as no limit, so round a shorter wait up.
@@ -106,6 +110,7 @@ func Configure(ctx context.Context, conn *pgxpool.Conn, d time.Duration) (restor
 		"statement_timeout":   "0",
 		"transaction_timeout": "0",
 		"search_path":         "public",
+		RunSetting:            "on",
 	}
 	rows, err := conn.Query(ctx, read, slices.Collect(maps.Keys(want)))
 	if err != nil {

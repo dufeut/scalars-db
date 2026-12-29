@@ -111,8 +111,9 @@ func (p *planner) defaults(segs []Segment) []Segment {
 			if f := p.firsts[colKey{t.Key, c.Key}]; f != nil && c.First == was {
 				f.over = true // as it was before the revision
 			}
-			// An enum's type may not exist yet; the models are checked for its values.
-			if c.First != "" && c.Enum == "" && (c.First != was || normCheck(c) != normCheck(oc)) {
+			// An enum's type may not exist yet; the models are checked for its values. Nor
+			// may the platform's function, which any text column takes.
+			if c.First != "" && c.First != physical.SignedIn && c.Enum == "" && (c.First != was || normCheck(c) != normCheck(oc)) {
 				p.probes = append(p.probes, defaultProbe(t, c))
 			}
 		}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dufeut/scalars-db/internal/history"
 	"github.com/dufeut/scalars-db/internal/models"
 	"github.com/dufeut/scalars-db/internal/physical"
 )
@@ -447,16 +448,21 @@ func (w *statusWriter) edited() (others, named string) {
 		if slices.ContainsFunc(w.t.Status.Change, func(x models.Condition) bool { return x.Link == "" && x.Field == c.Key }) {
 			to = &own
 		}
-		as := ""
-		if strings.HasPrefix(c.Type, "interval") || strings.HasPrefix(c.Type, "scalars.duration") {
-			as = "::text" // to Postgres 24 hours are equal to a day
-			if strings.HasSuffix(c.Type, "[]") {
-				as = "::text[]"
-			}
-		}
-		*to = append(*to, fmt.Sprintf("%s%s IS DISTINCT FROM %s%[2]s", column("NEW", w.t, c.Key), as, column("OLD", w.t, c.Key)))
+		*to = append(*to, w.differs(c))
 	}
 	return strings.Join(rest, "\n    OR "), strings.Join(own, "\n    OR ")
+}
+
+// differs is whether the request changes column c.
+func (w *statusWriter) differs(c *physical.Column) string {
+	as := ""
+	if strings.HasPrefix(c.Type, "interval") || strings.HasPrefix(c.Type, "scalars.duration") {
+		as = "::text" // to Postgres 24 hours are equal to a day
+		if strings.HasSuffix(c.Type, "[]") {
+			as = "::text[]"
+		}
+	}
+	return fmt.Sprintf("%s%s IS DISTINCT FROM %s%[2]s", column("NEW", w.t, c.Key), as, column("OLD", w.t, c.Key))
 }
 
 func (w *statusWriter) moves() {
@@ -576,8 +582,8 @@ func (w *statusWriter) added() string {
 	return w.body(declare...)
 }
 
-// since is the body of the function that fills in and empties times, "" for
-// none. Only entering and leaving do something. It runs for everybody, so a
+// since is the body of the function that fills in and empties times, and who
+// was the last to change a row, "" for none. Only entering and leaving do something. It runs for everybody, so a
 // program may give a time of its own when the status enters.
 func (w *statusWriter) since() string {
 	var fields []string
@@ -586,7 +592,8 @@ func (w *statusWriter) since() string {
 			fields = append(fields, c.Field)
 		}
 	}
-	if len(fields) == 0 {
+	last := w.lastChanges()
+	if len(fields)+len(last) == 0 {
 		return ""
 	}
 	for _, field := range fields {
@@ -613,6 +620,53 @@ func (w *statusWriter) since() string {
 		w.line(2, "%s := NULL;", is)
 		w.line(1, "END IF;")
 	}
+	w.lines = append(w.lines, last...)
 	w.line(1, "RETURN NEW;")
+	if len(fields) == 0 {
+		return w.body()
+	}
 	return w.body("holds boolean", "held boolean", "given boolean")
+}
+
+// lastChanges is the lines that write down when a row was changed and by whom. A
+// new row has it from the defaults of its columns. A value that a program gives
+// stays, and a migration changes no row in this sense; that it is one, only the
+// login that owns the tables can say.
+func (w *statusWriter) lastChanges() []string {
+	in := &statusWriter{s: w.s, t: w.t}
+	groups := map[string][]models.LastChange{}
+	var order []string
+	for _, l := range w.t.Status.Last {
+		if len(l.Fields) == 0 {
+			continue
+		}
+		var differs []string
+		for _, k := range l.Fields {
+			differs = append(differs, w.differs(w.t.Column(k)))
+		}
+		cond := strings.Join(differs, "\n      OR ")
+		if groups[cond] == nil {
+			order = append(order, cond)
+		}
+		groups[cond] = append(groups[cond], l)
+	}
+	if len(order) == 0 {
+		return nil
+	}
+	in.line(1, "IF TG_OP = 'UPDATE' AND pg_catalog.current_setting('%s', true) IS DISTINCT FROM 'on'\n      OR TG_OP = 'UPDATE' AND pg_catalog.row_security_active(TG_RELID) THEN", history.RunSetting)
+	for _, cond := range order {
+		in.line(2, "IF %s THEN", cond)
+		for _, l := range groups[cond] {
+			is, value := column("NEW", w.t, l.Field), "pg_catalog.now()"
+			if l.Who {
+				value = physical.SignedIn
+			}
+			in.line(3, "IF %s IS NOT DISTINCT FROM %s THEN", is, column("OLD", w.t, l.Field))
+			in.line(4, "%s := %s;", is, value)
+			in.line(3, "END IF;")
+		}
+		in.line(2, "END IF;")
+	}
+	in.line(1, "END IF;")
+	return in.lines
 }

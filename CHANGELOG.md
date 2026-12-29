@@ -36,6 +36,8 @@
   `$db` of a model, and `moves`, `needs`, `matches` and `since` in that of a field, say when a row can be added, changed or
   deleted, how its status moves, and what an approval does. Triggers in the new schema `scalars_rules` keep to it, for `owner` too.
   `since` also works without access rules. See `docs/access.md`.
+- Added: `last_change` in the `$db` of a field, a list of fields or `"any"`. A `date_time` holds when one of them was last
+  changed, a `string` by whom. A `backfill` leaves both as they are. See `docs/access.md`.
 - Added: `drift` and `attack` cover these rules. `attack` says in `warnings` which it couldn't try, and `check`
   warns of a status that nothing leads to. `drift` needs `CREATE` on the database in a project that has them.
 - Fixed: a field that is only `"link"`, without a target, crashed `check`. It is

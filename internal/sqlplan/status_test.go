@@ -44,6 +44,15 @@ const (
 		"result":{"type":"enum","values":["ok","problem","not_applicable"],"nullable":true},
 		"photos":{"type":"link","to":"photo","many":true}
 	}}`
+	pages = `{"address":{"$kind":"embedded","city":"string","street":"string"},
+	"page":{
+		"title":"string","body":"text","lasts":"duration","place":{"type":"address","$db":{"store":"columns"}},
+		"on":"boolean","position":"int32",
+		"updated_at":{"type":"date_time","$db":{"set":"never","last_change":["title","body","lasts","place"]}},
+		"updated_by":{"type":"string","nullable":true,"$db":{"set":"never","last_change":["title","body","lasts","place"]}},
+		"any_at":{"type":"date_time","$db":{"set":"never","last_change":"any"}},
+		"on_at":{"type":"date_time","nullable":true,"$db":{"set":"never","since":{"on":[true]}}}
+	}}`
 )
 
 func schemaOf(t *testing.T, file string) *physical.Schema {
@@ -68,7 +77,7 @@ func statusText(s *physical.Schema) string {
 }
 
 func TestStatusSQL(t *testing.T) {
-	for name, models := range map[string]string{"expenses": expenses, "inspections": inspections} {
+	for name, models := range map[string]string{"expenses": expenses, "inspections": inspections, "pages": pages} {
 		s := schemaOf(t, `{"$db":{"access":"workspace"},"`+name+`":`+models+`}`)
 		golden(t, "status", name+".sql", statusText(s))
 		for _, tb := range s.Tables {

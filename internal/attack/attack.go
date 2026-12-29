@@ -19,6 +19,7 @@ import (
 
 	"github.com/dufeut/scalars-db/internal/access"
 	"github.com/dufeut/scalars-db/internal/catalog"
+	"github.com/dufeut/scalars-db/internal/history"
 	"github.com/dufeut/scalars-db/internal/models"
 	"github.com/dufeut/scalars-db/internal/physical"
 	"github.com/jackc/pgx/v5"
@@ -109,11 +110,15 @@ func Run(ctx context.Context, tx pgx.Tx, in Input) (*Report, error) {
 	if stopped, err := a.fill(); err != nil || stopped {
 		return a.report, err
 	}
-	if _, err := tx.Exec(ctx, `SAVEPOINT attack`); err != nil {
+	// Its tries are edits, though its connection is that of a run.
+	if _, err := tx.Exec(ctx, `SET LOCAL `+history.RunSetting+` = 'off'; SAVEPOINT attack`); err != nil {
 		return nil, err
 	}
 	for _, t := range a.order {
 		if err := a.times(t); err != nil {
+			return nil, err
+		}
+		if err := a.changes(t); err != nil {
 			return nil, err
 		}
 		if err := a.table(t); err != nil {

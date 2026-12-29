@@ -130,7 +130,7 @@ func (a *attack) firsts(t *physical.Table) error {
 		insert = "INSERT INTO " + tableName(t) + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(vals, ", ") + ")"
 	}
 	for _, c := range t.Columns {
-		if c.First == "" {
+		if c.First == "" || c.First == physical.SignedIn { // the owner's login is nobody
 			continue
 		}
 		sp, err := a.tx.Begin(a.ctx)

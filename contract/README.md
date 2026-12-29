@@ -66,8 +66,11 @@ Postgres generator are recorded in
     row below must have to reach it: `{ "<status>": { "model.field": [values] } }`, with `domain:model.field` for another
     domain. `matches`, `"link.field"`: a new row must send the value that field has now. `since`, on a `date_time` without a `default`: since
     when the row's own fields have these values.
+  - `last_change` in the `$db` of a field isn't about a status: a list of the model's own fields, or `"any"` for all that the
+    database doesn't fill in. A `date_time` holds when one of them was last changed, for every table; a nullable `string` the
+    id of who did it, with access `workspace`. A new row counts, a `backfill` doesn't.
   - The three renames also rename in them, in every model of the file, without a rewrite listed; removing a field that
-    one of them names is refused. In a `set_db` step they are objects, but for `matches` and `"never"`.
+    one of them names is refused. In a `set_db` step they are objects, but for `matches`, `last_change` and `"never"`.
 - `backfill` on `add_field` and `change_field` is the value for rows that
   already exist. scalars has already checked it against the field's type.
 

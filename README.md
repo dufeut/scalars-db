@@ -203,6 +203,7 @@ An expense that nobody edits once it is sent, a decision that approves it, a `cl
 in the `$db` of a model and its fields say so (`add`, `change`, `delete`, `then`, `moves`, `needs`, `matches`,
 `since`), and triggers in the database keep to it. All but `since` need access rules. See
 [docs/access.md](docs/access.md#rules-on-a-status), also for what stays a trigger of your own.
+`last_change` on a field holds when, or by whom, other fields of its row were last changed; the time needs no access rules.
 
 ## Errors
 

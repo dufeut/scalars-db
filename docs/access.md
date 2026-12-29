@@ -39,7 +39,7 @@ then say otherwise in its own `$db`:
   | left out | yes | yes |
   | `once` | yes | no |
   | `later` | no | yes |
-  | `never` | no | no: for `since` (below), a trigger or a program of yours |
+  | `never` | no | no: for `since` and `last_change` (below), a trigger or a program of yours |
 
   `later` and `never` need a field that is nullable or has a
   [`default`](../README.md#first-values): `"$db": { "default": "open", "set": "later" }`.
@@ -263,7 +263,7 @@ change inspections. Such a function passes all rules, so it must name the worksp
 - Run it as the login that runs `apply`, after `apply`. `PT409` becomes HTTP 409.
 - **The name decides the order.** Postgres runs a row's `BEFORE` triggers by name, and those of the settings are called
   `scalars_1_rules` and `scalars_2_since`. A name after them, such as `z_...`, runs when the rules hold and the
-  time is filled in, and what it changes in its own row isn't checked any more: right for an `updated_at`. What a trigger with a name
+  time is filled in, and what it changes in its own row isn't checked any more: right for a counter. What a trigger with a name
   before them, such as `a_...`, changes there is checked as if the person had sent it. For a lock on the linked row only
   a name before them will do.
 - It binds every login, a program of yours too. Unless it is `SECURITY DEFINER`, it reads other tables with the rights of the person who asks.
@@ -271,6 +271,42 @@ change inspections. Such a function passes all rules, so it must name the worksp
   `apply`, `rollback` and `drift` leave your triggers alone. So when a field is renamed, change your function too.
 - Leave columns out of the `CREATE TRIGGER` line (`UPDATE OF`, `WHEN`): Postgres would then refuse to drop them in a
   later version.
+
+## Who changed it last, and when
+
+```json
+"updated_at": { "type": "date_time", "$db": { "set": "never", "last_change": ["title", "body"] } },
+"updated_by": { "type": "string", "nullable": true, "$db": { "set": "never", "last_change": ["title", "body"] } }
+```
+
+`last_change` names fields of the same model, or is `"any"`. On a `date_time` it holds when one of them was last changed, on a
+`string` the id of who did it. A new row has both at once, so a required `updated_at` needs no `default`.
+
+| Who changes a row | The time | The person |
+| --- | --- | --- |
+| a person, through the API | now | their id |
+| a decision (`then`) | now | who decided |
+| a program with the login that owns the tables | now | empty; or what it gives itself, for either |
+| a version with a `backfill` | stays | stays |
+
+- Only a different value counts: saving a page as it was changes neither. Links to `many` aren't in the row, so they don't count.
+- `"any"` is every field but those with `last_change` or `since`. A model may have several.
+- **The person is a plain id.** It stays when they leave the workspace, so `person` can't be beside it.
+- `check` refuses: another type; a field that isn't there, or is a link to `many`, or is filled in by the database itself; a
+  `string` that is required, or in a model whose access isn't `workspace`; `default`, `since` or `person` beside it; and a missing
+  `"set": "never"` where the access is `workspace`. The time also works without access rules.
+- Rows that are there stay as they are when the setting is added. A required field needs a `backfill` for them, as always.
+
+**So that nobody overwrites somebody else,** send the time that you read with the change:
+
+```
+PATCH /app_page?id=eq.<id>&updated_at=eq.2026-12-29T09:15:02.123456%2B00:00
+```
+
+No row comes back when somebody saved in between: read it again, and ask. Send the text as you got it, with `+` as `%2B`; a
+JavaScript `Date` drops the last three digits, and then it never matches. It protects only the fields that `last_change` names.
+
+A counter of versions, or a history of them, stays a trigger of yours.
 
 ## A first project
 

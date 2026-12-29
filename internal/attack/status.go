@@ -927,3 +927,68 @@ func (a *attack) times(t *physical.Table) error {
 	}
 	return nil
 }
+
+// changes changes, as the owner, each column that a last_change is about, and
+// looks whether what it fills in follows.
+func (a *attack) changes(t *physical.Table) error {
+	if t.Status == nil || len(t.Status.Last) == 0 {
+		return nil
+	}
+	row := " WHERE " + column(t, "id") + " = " + lit(a.ids[t.Key+a1])
+	if inWorkspace(t) {
+		row += " AND " + column(t, physical.WorkspaceKey) + " = " + lit(a.ws[a1])
+	}
+	other := map[string]string{}
+	for _, l := range t.Status.Last {
+		at, old, now := column(t, l.Field), "'2000-01-01Z'", "pg_catalog.now()"
+		if l.Who {
+			old, now = "'somebody'", "NULL"
+		}
+		for _, k := range l.Fields {
+			if _, ok := other[k]; !ok {
+				v, err := a.unlike(t, k)
+				if err != nil {
+					return err
+				}
+				other[k] = v
+			}
+			if other[k] == "" {
+				a.note(t, "whether %s follows a change of %s: give another value for it in the samples file: {%q: [...]}", l.Field, k, t.Model+"."+k)
+				continue
+			}
+			if _, err := a.tx.Exec(a.ctx, "ROLLBACK TO SAVEPOINT attack; UPDATE "+tableName(t)+" SET "+at+" = "+old+row); err != nil {
+				return fmt.Errorf("attack: %w", err)
+			}
+			var follows bool
+			err := a.tx.QueryRow(a.ctx, "UPDATE "+tableName(t)+" SET "+column(t, k)+" = "+other[k]+row+" RETURNING "+at+" IS NOT DISTINCT FROM "+now).Scan(&follows)
+			if err != nil {
+				return fmt.Errorf("attack: %w", err)
+			}
+			a.report.Tried++
+			if !follows {
+				a.find("the owner's login", "change", tableName(t), "%s doesn't follow a change of %s", l.Field, k)
+			}
+		}
+	}
+	_, err := a.tx.Exec(a.ctx, "ROLLBACK TO SAVEPOINT attack")
+	return err
+}
+
+// unlike is another value than the one that the row of a1 has in a column, as
+// SQL; "" for none.
+func (a *attack) unlike(t *physical.Table, key string) (string, error) {
+	c, own := t.Column(key), a.own(t, key, a1)
+	if !a.isLink(t, key) {
+		list := append(slices.Clone(a.Samples[t.Model+"."+key]), candidates(a.Cat, c)...)
+		if len(c.Values) == 0 {
+			list = append(list, variants(list)...)
+		}
+		if fits, err := a.fitting(1, []string{own}, list, c); err != nil || len(fits) > 0 {
+			return strings.Join(fits, ""), err
+		}
+	}
+	if !c.NotNull && own != "NULL" {
+		return "NULL", nil
+	}
+	return "", nil
+}

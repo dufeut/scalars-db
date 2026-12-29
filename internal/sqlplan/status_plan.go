@@ -161,6 +161,20 @@ func (d *differ) followStatus(bt, at *physical.Table, was *models.StatusRules) *
 			out.Since = append(out.Since, models.Since{Field: field, Status: status, Values: s.Values})
 		}
 	}
+	for _, l := range was.Last {
+		field, ok := column(at, l.Field)
+		c := at.Column(field)
+		if !ok || l.Who && (at.Access != models.AccessWorkspace || c.Type != "text") || !l.Who && !d.p.isTime(c) {
+			continue
+		}
+		next := models.LastChange{Field: field, Who: l.Who}
+		for _, k := range l.Fields {
+			if k, ok := column(at, k); ok {
+				next.Fields = append(next.Fields, k)
+			}
+		}
+		out.Last = append(out.Last, next)
+	}
 	if at.Access != models.AccessWorkspace || at.Column(physical.WorkspaceKey) == nil {
 		return out // nobody is bound by the others
 	}

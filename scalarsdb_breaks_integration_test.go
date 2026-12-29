@@ -105,6 +105,7 @@ func TestBreaksAreNoticed(t *testing.T) {
 // the table in full.
 func TestStatusBreaksAreNoticed(t *testing.T) {
 	expense, decision, inspection, answer := `"public"."d_expense"`, `"public"."d_decision"`, `"public"."d_inspection"`, `"public"."d_answer"`
+	page := `"public"."d_page"`
 	photos, answerPhotos := `"public"."d_inspection_photos"`, `"public"."d_answer_photos"`
 	quiet := func(function, code, message string) string { // the error isn't raised any more
 		raise := func(level string) string {
@@ -125,6 +126,10 @@ func TestStatusBreaksAreNoticed(t *testing.T) {
 		{"no rules below", designInspections, `DROP TRIGGER scalars_1_rules ON d_answer`, answer, "change", "PT409 wrong_status"},
 		{"no time", designExpenses, `DROP TRIGGER scalars_2_since ON d_expense`, expense, "change", "closed_at"},
 		{"a time that stays", designExpenses, fn("expense since", ":= NULL", ":= pg_catalog.now()"), expense, "change", "closed_at"},
+		{"nobody changed it", wikiPages, `DROP TRIGGER scalars_2_since ON d_page`, page, "change", "updated_by doesn't follow"},
+		{"a listed field is forgotten", wikiPages, fn("page since", `NEW."body" IS DISTINCT FROM OLD."body"`, "false"), page, "change", "updated_at doesn't follow a change of body"},
+		{"somebody else changed it", wikiPages, fn("page since", `NEW."updated_by" := scalars_api.signed_in()`, `NEW."updated_by" := 'boss'`), page, "change", "updated_by doesn't follow"},
+		{"writing who changed it", wikiPages, `GRANT UPDATE (updated_by) ON d_page TO ` + at.User, page, "change", "updated_by"},
 		{"no look at a new decision", designExpenses, `DROP TRIGGER scalars_3_added ON d_decision`, decision, "add", "PT409 wrong_status"},
 		{"no then", designExpenses, `DROP TRIGGER scalars_3_added ON d_decision`, decision, "add", `doesn't become`},
 		{"no look at a new answer", designInspections, `DROP TRIGGER scalars_3_added ON d_answer`, answer, "add", "PT409 wrong_status"},
