@@ -65,7 +65,8 @@ issuer, and accepts a token without an audience or an end.
 ## D. What they may do
 
 - Each model's `access`, in the bundle.
-- The rights of each role, in `scalars-roles/1`. The actions are `read`, `add`, `change`, `delete`.
+- The rights of each role, in `scalars-roles/1`. The actions are `read`, `add`, `change`, `delete`,
+  each for all rows or only for those the person added (`created_by`, their `sub`).
 - Closed unless allowed. The wall holds whatever the roles say.
 
 ## Who is in which workspace

@@ -44,7 +44,7 @@ func onAPI(t *testing.T, env map[string]string, f func(t *testing.T, a *api)) {
 				if _, err := scalarsdb.Run(ctx, httpJob(1), pool); err != nil {
 					t.Fatal(err)
 				}
-				roles := `{"format":"scalars-roles/1","roles":{"agent":{"desk:*":"full","crm:*":"read"},"reader":{"crm:*":"read"}}}`
+				roles := `{"format":"scalars-roles/1","roles":{"agent":{"desk:*":"full","crm:*":"read"},"reader":{"crm:*":"read"},"asker":{"desk:ticket":{"read":"own","add":"all","change":"own"}}}}`
 				if _, err := scalarsdb.ApplyRoles(ctx, []byte(roles), false, pool); err != nil {
 					t.Fatal(err)
 				}
@@ -123,6 +123,13 @@ func TestHTTPWork(t *testing.T) {
 		do("without the right", "DELETE", "/crm_customer?id=eq."+id, sam, "", 403, `"not_allowed"`)
 		wantAnswer(t, "an unknown role", a.Do("PATCH", a.Front+"/members?user_id=eq.sam", a.ann, `{"roles":["nobody"]}`, "Content-Profile", accessSchema), 400, "unknown_role")
 		wantAnswer(t, "the last owner", a.Do("DELETE", a.Front+"/org_members?user_id=eq.ann", a.ann, "", "Content-Profile", accessSchema), 409, "org_needs_owner")
+		wantAnswer(t, "another role", a.Do("PATCH", a.Front+"/members?user_id=eq.sam", a.ann, `{"roles":["asker"]}`, "Content-Profile", accessSchema), 204, "")
+		do("ann's", "POST", "/desk_ticket", a.ann, `{"title":"ann's","year":2026,"number":2,"status":"open"}`, 201, "")
+		do("one's own, read back", "POST", "/desk_ticket", sam, `{"title":"sam's","year":2026,"number":3,"status":"open"}`, 201, `"created_by":"sam"`, "Prefer", "return=representation")
+		do("only one's own", "GET", "/desk_ticket?select=title", sam, "", 200, `[{"title":"sam's"}]`)
+		do("change whatever is there", "PATCH", "/desk_ticket?number=gt.0&select=title", sam, `{"title":"x"}`, 200, `[{"title":"x"}]`, "Prefer", "return=representation")
+		do("ann's stays", "GET", "/desk_ticket?number=eq.2&select=title", a.ann, "", 200, `[{"title":"ann's"}]`)
+		do("somebody else's name", "POST", "/desk_ticket", sam, `{"title":"x","year":2026,"number":4,"status":"open","created_by":"ann"}`, 403, "42501")
 		wantAnswer(t, "remove sam", a.Do("DELETE", a.Front+"/members?user_id=eq.sam", a.ann, "", "Content-Profile", accessSchema), 204, "")
 		do("at once", "GET", "/crm_customer", sam, "", 403, "not_allowed_in_workspace")
 	})

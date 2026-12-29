@@ -17,6 +17,9 @@
   the database. New commands `api-roles`, `roles` and `attack`, new flags
   `--user-role`, `--issuer` and `--audience`. It needs Postgres 16.16, 17.12,
   18.7 or newer. See `docs/access.md`.
+- Added: roles limited to the rows a person added (`"delete": "own"` in the roles file),
+  a column `created_by` that says who did, and `"$db": {"set": "once"}`, `later` or
+  `never` for fields that the API can't give at any time.
 - Added: `drift` reports row rules, rights, functions and views changed by hand,
   in a project with access rules.
 - Added: `docs/postgrest.md`, an API with PostgREST and Caddy, with tested

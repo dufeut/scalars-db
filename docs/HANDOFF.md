@@ -47,8 +47,13 @@ of the platform `contract/scalars-access-1.md`; why in the design of that day.
   of it needs a higher `access.Version`; `apply` then brings databases up to date.
 - `internal/sqlplan/rules.go` writes each table's rules, once, at the end of a
   revision: until then a new table is closed and an old one keeps its rules.
+- Rules always hold both cases, all rows and one's own; `scalars_api.all_rows()` says
+  which. Those of a join table look at its record's `created_by`. `set` is only
+  column rights.
+- `internal/bundletest/apps` are three real apps, and `scalarsdb_apps_integration_test.go`
+  what their rules are in `backend-template`, with those that can't be written yet.
 - `internal/attack` tries everything. `scalarsdb_breaks_integration_test.go` opens
-  about 40 holes on purpose, and the attack must notice each: when you add a rule,
+  about 50 holes on purpose, and the attack must notice each: when you add a rule,
   add its hole. The same file stops a run after every statement.
 - `access.minServers`: raise it when Postgres publishes a hole in row rules.
 - The tests make the roles `scalars_test_owner` and `scalars_test_user` on the test
@@ -63,7 +68,8 @@ of the platform `contract/scalars-access-1.md`; why in the design of that day.
   but reads badly in `member_log`; `external` (a central service for orgs and members);
   `front` doesn't test gateways with cookies yet.
 
-Next: Studio's side of access, then `api-gateway`. Each has its own plan.
+Next: a setting for a first value (`"status": "open"`) and rules that depend on a status
+or on a linked row, each with a design; Studio's side of access; then `api-gateway`. Each has its own plan.
 
 ## Running the tests
 

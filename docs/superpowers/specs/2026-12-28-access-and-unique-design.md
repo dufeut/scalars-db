@@ -2,8 +2,8 @@
 
 Date: 2026-12-28. Status: `scalars` 0.12.0 and `unique` are built. Access is built in
 `scalars-db` as described here, with `docs/access.md` and `docs/postgrest.md`. **"Revision 2"
-changes its JSON, waits for the owner's review, and is not built.** Where the two differ,
-Revision 2 counts.
+changes its JSON; approved by the owner, and built but for `access: org`.** Where the two
+differ, Revision 2 counts.
 
 Three repositories change: `scalars` (emails, kinds of models, files with `$db`),
 `scalars-gui` (Studio: the settings) and `scalars-db` (everything in the database).
@@ -85,11 +85,11 @@ app builder in `backend-template`:
 | --- | --- | --- |
 | left out | yes | yes |
 | `once` | yes | no |
-| `later` | no, it gets its default | yes |
+| `later` | no, it starts empty | yes |
 | `never` | no | no: only the database or a program of the owner's |
 
 It holds for every role, also `owner`, so it belongs to the model and not to the roles. A required
-field without a default can't be `later` or `never`. Changing it needs a migration, which only
+field can't be `later` or `never`, as there are no default values. It isn't for `many` links. Changing it needs a migration, which only
 changes rights and touches no rows.
 
 ### Rows of the whole org: `access: org`

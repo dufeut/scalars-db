@@ -23,11 +23,28 @@ then say otherwise in its own `$db`:
 
 - Each table of a workspace gets a column `workspace_id`. Postgres fills it in
   from the request; nobody can write it.
+- It also gets a column `created_by`: the id of who added the row, as their token
+  says. Nobody can write it either. It is empty for rows that a program of yours
+  adds, and stays when the person leaves. Roles can be limited to it (step 3).
 - `unique` counts within a workspace, and a link can't lead into another one.
 - `"$db": { "person": "member" }` on a string field means it holds the id of a
   member of the row's workspace. When that person leaves, `on_delete` decides:
   the field is emptied (`set_null`), or the row goes (`cascade`). A required
   field needs `cascade`.
+- `"$db": { "set": "once" }` on a field says when it is given. It holds for every
+  role, also `owner`; a program of yours can still write the field.
+
+  | `set` | With a new row | Later |
+  | --- | --- | --- |
+  | left out | yes | yes |
+  | `once` | yes | no |
+  | `later` | no | yes |
+  | `never` | no | no: for a trigger or a program of yours |
+
+  `later` and `never` need a nullable field: it starts empty, as there are no
+  default values yet. `set` isn't for links with `many`, nor for fields inside an
+  embedded model.
+- The word `org` is reserved for `access`, and refused for now.
 - Turning access on, or changing it for a model, is refused while the table has
   rows (`access_needs_empty_table`): nobody could say whose they are. If the app
   writes some while the revision runs, it stops there: empty the table and run
@@ -63,7 +80,10 @@ change them; the role can't be changed.
   "format": "scalars-roles/1",
   "roles": {
     "manager": { "*": "full", "$members": "full", "$workspace": "write" },
-    "agent": { "desk:*": "write", "crm:*": "read" },
+    "agent": {
+      "desk:*": { "read": "all", "add": "all", "change": "all", "delete": "own" },
+      "crm:*": "read"
+    },
     "sales": { "*": "full", "hr:*": "none" }
   }
 }
@@ -75,7 +95,12 @@ change them; the role can't be changed.
 | `write` | read, add, change |
 | `full` | read, add, change, delete |
 | `none` | nothing; takes away what a wider line gives |
-| a list | exactly these: `["read", "add"]` |
+| an object | whose rows, for each action: `all`, or `own` for those the person added |
+
+In an object, an action that is left out isn't allowed. `add` is only `all`, and
+`change` and `delete` can't reach further than `read`. Who has several roles may do
+what any of them allows. The links of a record (`many`) belong to the record:
+only who may change it can change them.
 
 The closest line counts, and it alone: `domain:model`, then `domain:*`, then
 `*`. `$members` is who else is in the workspace, `$workspace` its name. Both
@@ -151,7 +176,7 @@ From the commands:
 | --- | --- |
 | `api_role_missing` | run the SQL of `api-roles`, or pass `--user-role`; from `api-roles` itself: a name is too long for a role |
 | `api_identity_missing` | pass `--issuer` and `--audience` |
-| `api_not_prepared` | the signed-in role could walk around the rules; the message says how. Run the SQL of `api-roles` again |
+| `api_not_prepared` | the signed-in role could walk around the rules; the message says how. Run the SQL of `api-roles` again. Or the database is of an earlier build, before `created_by`: start a new one |
 | `server_too_old` | update Postgres within its major version |
 | `access_needs_empty_table` | empty the table, or start in a new database |
 | `invalid_roles` | the roles file is wrong; the message says where |
@@ -174,6 +199,9 @@ From the commands:
 - A function you write that runs with the owner's rights (`SECURITY DEFINER`)
   can go around the rules, and so can a view. `attack` and `drift` name those
   that `app_user` reaches; checking them is up to you.
+- Somebody who reads only their own rows can still find out by trying that another row
+  of their workspace has a unique value, or an id. Never of another workspace.
+- When a record goes, rows that link to it with `cascade` go too, whoever added them.
 - `drift` doesn't report triggers you put on the models' own tables.
 - A request that is running when somebody is removed still ends normally.
 - One org alone can't be restored from a backup.
