@@ -12,8 +12,8 @@ import (
 	"github.com/dufeut/scalars-db/internal/physical"
 )
 
-// statusSchema holds the functions of the rules on a status. Nobody else may use it.
-const statusSchema = "scalars_rules"
+// StatusSchema holds the functions of the rules on a status. Nobody else may use it.
+const StatusSchema = "scalars_rules"
 
 // The triggers of one table run in the order of their names. since comes after
 // rules, or the time that it empties would count as an edit of a locked row.
@@ -37,6 +37,18 @@ func StatusSQL(s *physical.Schema, t *physical.Table, schema string) []string {
 		out = append(out, g.create...)
 	}
 	return out
+}
+
+// TempStatus is StatusSQL for the temporary table that TempTable makes of t, the
+// triggers apart from the functions, which are the same as those of the real one.
+func TempStatus(s *physical.Schema, t *physical.Table, schema string) (functions, triggers []string) {
+	for _, g := range statusTriggers(s, t, schema) {
+		last := len(g.create) - 1
+		functions = append(functions, g.create[:last]...)
+		// The first is the table itself; WHEN goes on naming the real one.
+		triggers = append(triggers, strings.Replace(g.create[last], " ON "+fullName(t)+" ", " ON pg_temp."+physical.Quote(t.Name)+" ", 1))
+	}
+	return functions, triggers
 }
 
 func statusTriggers(s *physical.Schema, t *physical.Table, schema string) []statusTrigger {

@@ -37,7 +37,8 @@ type Difference struct {
 type item struct{ kind, table, name, def string }
 
 // itemsSQL describes everything of the table $1.$2 but its foreign keys, in a
-// fixed order. A NULL $1 is the session's temporary schema.
+// fixed order; of its triggers only those of the rules on a status. A NULL $1 is
+// the session's temporary schema.
 const itemsSQL = `
 WITH t AS (
   SELECT c.oid, CASE WHEN n.oid = pg_catalog.pg_my_temp_schema() THEN 'pg_temp' ELSE n.nspname END AS nspname, c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -64,6 +65,11 @@ SELECT kind, name, def FROM (
     || CASE WHEN i.indisvalid THEN '' ELSE ' (invalid)' END
   FROM t JOIN pg_catalog.pg_index i ON i.indrelid = t.oid JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
   WHERE NOT EXISTS (SELECT FROM pg_catalog.pg_constraint o WHERE o.conindid = i.indexrelid AND o.conrelid = t.oid)
+  UNION ALL
+  SELECT 4, 0, 'trigger', g.tgname::text,
+    pg_catalog.replace(pg_catalog.pg_get_triggerdef(g.oid), pg_catalog.format(' ON %I.%I ', t.nspname, t.relname), ' ') || ` + enabled + `
+  FROM t JOIN pg_catalog.pg_trigger g ON g.tgrelid = t.oid JOIN pg_catalog.pg_proc p ON p.oid = g.tgfoid JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+  WHERE NOT g.tgisinternal AND n.nspname IN ('` + sqlplan.StatusSchema + `', '` + freshRules + `')
 ) s ORDER BY o, i, name COLLATE "C"`
 
 // fksSQL describes the foreign keys of the table $1.$2. A temporary table
@@ -98,8 +104,9 @@ WHERE n.nspname = $1 AND t.typname = $2 ORDER BY e.enumsortorder`
 // caller must roll tx back.
 //
 // Only the models' own tables and enums are looked at, not other ones beside
-// them, and of these not column order or triggers. Row rules and rights are
-// looked at when the project has access rules, for the signed-in role user.
+// them, and of these not column order or the author's triggers. Row rules and
+// rights are looked at when the project has access rules, for the signed-in role
+// user. Everything in the schema of the rules on a status is looked at.
 func Compare(ctx context.Context, tx pgx.Tx, want *physical.Schema, user string) ([]Difference, error) {
 	// pg_temp last, or a temporary table's row type would hide an enum type
 	// of the same name.
@@ -124,6 +131,10 @@ func Compare(ctx context.Context, tx pgx.Tx, want *physical.Schema, user string)
 			out = append(out, d)
 		}
 	}
+	status, err := compareStatus(ctx, tx, want)
+	if err != nil {
+		return nil, fmt.Errorf("the rules on a status: %w", err)
+	}
 	for _, t := range want.Tables {
 		ds, err := compareTable(ctx, tx, want, t, noEnum, user)
 		if err != nil {
@@ -131,7 +142,11 @@ func Compare(ctx context.Context, tx pgx.Tx, want *physical.Schema, user string)
 		}
 		out = append(out, ds...)
 	}
-	return out, nil
+	// The functions that compareStatus made for the triggers go again.
+	if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT scalars_db_status; RELEASE SAVEPOINT scalars_db_status"); err != nil {
+		return nil, err
+	}
+	return append(out, status...), nil
 }
 
 // recordOf is the table whose rows those of the join table t belong to, or nil
@@ -196,6 +211,10 @@ func compareTable(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physica
 		temp.Schema = "pg_temp"
 		sql += ";\nALTER TABLE " + physical.QName(temp.Schema, temp.Name) + " ENABLE ROW LEVEL SECURITY;\n" + strings.Join(sqlplan.Rules(&temp, record, user), ";\n")
 	}
+	_, triggers := sqlplan.TempStatus(s, t, freshRules)
+	for _, g := range triggers {
+		sql += ";\n" + g
+	}
 	if _, err := tx.Exec(ctx, "SAVEPOINT scalars_db_drift;\n"+sql); err != nil {
 		return nil, err
 	}
@@ -209,6 +228,11 @@ func compareTable(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physica
 			return nil, err
 		}
 		want = append(want, rs...)
+	}
+	for i := range want {
+		if want[i].kind == Trigger {
+			want[i].def = realRules(want[i].def)
+		}
 	}
 	// Also gives back the temporary table's locks.
 	if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT scalars_db_drift; RELEASE SAVEPOINT scalars_db_drift"); err != nil {

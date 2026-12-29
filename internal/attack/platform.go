@@ -94,7 +94,7 @@ func (a *attack) platform() error {
 				return manages || inside && may(right) && may("read") && a.covers(roles, r)
 			}
 			staff := " WHERE user_id = " + lit(a.staff[a1])
-			has := "UPDATE " + members + " SET roles = " + list(r) + staff + "; "
+			has := "UPDATE " + members + " SET roles = " + list(r) + staff + end
 			do("give", members, "adding somebody with "+what, "", "INSERT INTO "+members+" (workspace_id, user_id, roles) VALUES ("+lit(a.ws[a1])+", 'attack-new', "+list(r)+")", one(manages || inside && may("add") && a.covers(roles, r)))
 			do("give", members, "giving somebody "+what, "", "UPDATE "+members+" SET roles = "+list(r)+staff, one(reaches("change")))
 			do("change", members, "taking the roles of somebody with "+what, has, "UPDATE "+members+" SET roles = '{}'"+staff, one(reaches("change")))
@@ -109,7 +109,7 @@ func (a *attack) platform() error {
 			somebody := " WHERE user_id = 'attack-new'"
 			do("give", orgMembers, "adding an org "+r, "", "INSERT INTO "+orgMembers+" (org_id, user_id, role) VALUES ("+orgA+", 'attack-more', '"+r+"')", one(ok))
 			do("give", orgMembers, "making somebody an org "+r, "", "UPDATE "+orgMembers+" SET role = '"+r+"'"+somebody, one(ok))
-			do("delete", orgMembers, "removing an org "+r, "UPDATE "+orgMembers+" SET role = '"+r+"'"+somebody+"; ", "DELETE FROM "+orgMembers+somebody, one(ok))
+			do("delete", orgMembers, "removing an org "+r, "UPDATE "+orgMembers+" SET role = '"+r+"'"+somebody+end, "DELETE FROM "+orgMembers+somebody, one(ok))
 		}
 		never("delete", orgs, "deleting an org", "DELETE FROM "+orgs)
 		never("delete", workspaces, "deleting a workspace", "DELETE FROM "+workspaces)

@@ -61,7 +61,7 @@ func (r *runner) drift(ctx context.Context) (*Result, error) {
 			case "42704", "3F000":
 				return nil, &errs.Error{Code: errs.ScalarsMissing, Err: err, Message: fmt.Sprintf("a type the models use is not in the database: %v", err)}
 			case "42501", "25006":
-				why = "; drift makes temporary tables to compare with, so it needs the TEMPORARY privilege on the database (with access rules also CREATE), and a primary server"
+				why = "; drift makes temporary tables to compare with, so it needs the TEMPORARY privilege on the database (with access rules, or with rules on a status, also CREATE), and a primary server"
 			}
 		}
 		return nil, &errs.Error{Code: failCode(err), Err: err, Message: fmt.Sprintf("compare with the database: %v%s", err, why)}

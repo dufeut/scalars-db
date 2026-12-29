@@ -100,6 +100,87 @@ func TestBreaksAreNoticed(t *testing.T) {
 	}
 }
 
+// The same for the rules on a status, on the samples of the design. Drift would
+// notice each as a function or trigger that changed; what a try notices names
+// the table in full.
+func TestStatusBreaksAreNoticed(t *testing.T) {
+	expense, decision, inspection, answer := `"public"."d_expense"`, `"public"."d_decision"`, `"public"."d_inspection"`, `"public"."d_answer"`
+	photos, answerPhotos := `"public"."d_inspection_photos"`, `"public"."d_answer_photos"`
+	quiet := func(function, code, message string) string { // the error isn't raised any more
+		raise := func(level string) string {
+			return "RAISE " + level + " USING ERRCODE = '" + code + "', MESSAGE = '" + message + "'"
+		}
+		return rewrite(`scalars_rules."d:`+function+`"`, raise("EXCEPTION"), raise("DEBUG"))
+	}
+	fn := func(function, old, new string) string { return rewrite(`scalars_rules."d:`+function+`"`, old, new) }
+	const (
+		ws   = `r."workspace_id" = NEW."workspace_id" AND `
+		was  = `r."workspace_id" = OLD."workspace_id" AND `
+		when = ` FOR EACH ROW WHEN (row_security_active('%s'::regclass)) EXECUTE FUNCTION scalars_rules."d:%s"()`
+	)
+	for _, b := range []struct{ name, models, sql, table, action, what string }{
+		{"no rules on a change", designExpenses, `DROP TRIGGER scalars_1_rules ON d_expense`, expense, "change", "PT409 wrong_status"},
+		{"no rules on a deletion", designExpenses, `DROP TRIGGER scalars_1_rules ON d_expense`, expense, "delete", "PT409 wrong_status"},
+		{"no moves", designExpenses, `DROP TRIGGER scalars_1_rules ON d_expense`, expense, "change", "PT409 wrong_move"},
+		{"no rules below", designInspections, `DROP TRIGGER scalars_1_rules ON d_answer`, answer, "change", "PT409 wrong_status"},
+		{"no time", designExpenses, `DROP TRIGGER scalars_2_since ON d_expense`, expense, "change", "closed_at"},
+		{"a time that stays", designExpenses, fn("expense since", ":= NULL", ":= pg_catalog.now()"), expense, "change", "closed_at"},
+		{"no look at a new decision", designExpenses, `DROP TRIGGER scalars_3_added ON d_decision`, decision, "add", "PT409 wrong_status"},
+		{"no then", designExpenses, `DROP TRIGGER scalars_3_added ON d_decision`, decision, "add", `doesn't become`},
+		{"no look at a new answer", designInspections, `DROP TRIGGER scalars_3_added ON d_answer`, answer, "add", "PT409 wrong_status"},
+		{"no look at a template", designInspections, `DROP TRIGGER scalars_3_added ON d_inspection`, inspection, "add", "PT409 wrong_status"},
+		{"no look at a new link", designInspections, `DROP TRIGGER scalars_3_added ON d_answer_photos`, answerPhotos, "add", "PT409 wrong_status"},
+		{"no look at a link that goes", designInspections, `DROP TRIGGER scalars_1_rules ON d_inspection_photos`, photos, "delete", "PT409 wrong_status"},
+		{"added is looked at before", designExpenses, fn("decision added", "RETURN NULL", "RETURN NEW") +
+			`; CREATE OR REPLACE TRIGGER scalars_3_added BEFORE INSERT ON d_decision` + fmt.Sprintf(when, "d_decision", "decision added"), decision, "add", "tells"},
+		{"no wrong_status", designExpenses, quiet("expense rules", "PT409", "wrong_status"), expense, "change", "PT409 wrong_status"},
+		{"no wrong_status for a deletion", designExpenses, quiet("expense rules", "PT409", "wrong_status"), expense, "delete", "PT409 wrong_status"},
+		{"no wrong_status for what is added", designExpenses, quiet("decision added", "PT409", "wrong_status"), decision, "add", "PT409 wrong_status"},
+		{"no wrong_status for a row below", designInspections, quiet("answer rules", "PT409", "wrong_status"), answer, "change", "PT409 wrong_status"},
+		{"no wrong_move", designExpenses, quiet("expense rules", "PT409", "wrong_move"), expense, "change", "PT409 wrong_move"},
+		{"no not_ready", designInspections, quiet("inspection rules", "PT409", "not_ready"), inspection, "change", "PT409 not_ready"},
+		{"no changed_meanwhile", designExpenses, quiet("decision added", "PT409", "changed_meanwhile"), decision, "add", "PT409 changed_meanwhile"},
+		{"no not_your_own", designExpenses, quiet("decision added", "PT403", "not_your_own"), decision, "add", "PT403 not_your_own"},
+		// All tries are in one transaction, which is READ COMMITTED, so none can meet this one.
+		{"no needs_read_committed", designInspections, quiet("inspection rules", "PT500", "needs_read_committed"), `scalars_rules."d:inspection rules"()`, "function", "changed"},
+		{"a field is forgotten", designExpenses, fn("expense rules", `NEW."amount_cents" IS DISTINCT FROM OLD."amount_cents"`, "false"), expense, "change", "PT409 wrong_status"},
+		{"a note goes to any inspection", statusInspections, `DROP TRIGGER scalars_1_rules ON d_note`, `"public"."d_note"`, "change", "linking inspection to a row whose status doesn't allow it: must give PT409 wrong_status"},
+		{"an answer leaves any inspection", statusInspections, fn("answer rules", `ARRAY[OLD."inspection_id", NEW."inspection_id"]`, `ARRAY[NEW."inspection_id"]`), answer, "change",
+			"linking inspection to another row when the status of the old one doesn't allow it: must give PT409 wrong_status"},
+		{"an answer goes to any inspection", statusInspections, fn("answer rules", `ARRAY[OLD."inspection_id", NEW."inspection_id"]`, `ARRAY[OLD."inspection_id"]`), answer, "change", "linking inspection"},
+		{"an own field under a finished order", ordering, fn("item rules", "touched := edited OR", "touched := edited AND"), `"public"."d_item"`, "change", "when order.status doesn't allow it: must give PT409 wrong_status"},
+		{"the wrong error", designExpenses, fn("decision added", "MESSAGE = 'not_your_own'", "MESSAGE = 'wrong_status'"), decision, "add", "PT403 not_your_own"},
+		{"decisions with the rights of who adds", designExpenses, `ALTER FUNCTION scalars_rules."d:decision added"() SECURITY INVOKER`, decision, "add", "is allowed, but fails"},
+		{"answers with the rights of who adds", designInspections, `ALTER FUNCTION scalars_rules."d:answer added"() SECURITY INVOKER`, answer, "add", ""},
+		{"answers with the rights of who changes", designInspections, `ALTER FUNCTION scalars_rules."d:answer rules"() SECURITY INVOKER`, answer, "change", ""},
+		{"deleting decisions", designExpenses, `GRANT DELETE ON d_decision TO ` + at.User, decision, "delete", "works"},
+		{"a new row looks elsewhere", designExpenses, fn("decision added", ws, ""), decision, "add", ""},
+		{"a new answer looks elsewhere", designInspections, fn("answer added", ws, ""), answer, "add", "is allowed, but fails"},
+		{"a changed answer looks elsewhere", designInspections, fn("answer rules", was, ""), answer, "change", "is allowed, but fails"},
+		{"a deleted answer looks elsewhere", designInspections, fn("answer rules", was, ""), answer, "delete", "is allowed, but fails"},
+		{"a link looks elsewhere", designInspections, fn("inspection.photos added", ws, ""), photos, "add", "is allowed, but fails"},
+		{"needs looks elsewhere", designInspections, fn("inspection rules", `b."workspace_id" = OLD."workspace_id" AND `, ""), inspection, "change", "is allowed, but fails"},
+		{"then moves another's", designExpenses, fn("decision added", `::text WHERE `+ws, `::text WHERE `), decision, "add", "outside the workspace"},
+		{"the owner of a workspace isn't bound", designExpenses, `CREATE OR REPLACE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON d_expense FOR EACH ROW WHEN (row_security_active('d_expense'::regclass) AND OLD.title <> 'hello') EXECUTE FUNCTION scalars_rules."d:expense rules"()`, expense, "change", "PT409 wrong_status"},
+		{"finishing is refused", designInspections, fn("inspection rules", "IF EXISTS (SELECT FROM", "IF true OR EXISTS (SELECT FROM"), inspection, "change", "is allowed, but fails"},
+		{"anybody may use the functions", designExpenses, `GRANT EXECUTE ON FUNCTION scalars_rules."d:expense rules"() TO PUBLIC`, `scalars_rules."d:expense rules"()`, "right", "PUBLIC"},
+		{"the role may use the schema", designExpenses, `GRANT USAGE ON SCHEMA scalars_rules TO ` + at.User, `scalars_rules`, "right", "USAGE"},
+	} {
+		t.Run(b.name, func(t *testing.T) {
+			onBoth(t, func(t *testing.T, env string) {
+				pool, _ := at.New(t, env)
+				raw := inWorkspaces(b.models)
+				mustRun(t, pool, ownJob(raw, nil))
+				exec(t, pool, b.sql)
+				below := map[string]string{designExpenses: "decision", designInspections: "answer", statusInspections: "note", ordering: "review"}[b.models]
+				if res := attackStatus(t, pool, raw, fewRoles, below); !found(res.Findings, b.table, b.action, b.what) {
+					t.Errorf("not noticed; found\n%s", show(res.Findings))
+				}
+			})
+		})
+	}
+}
+
 // The signed-in role is the server's, so this one has a role of its own.
 func TestBreakBypass(t *testing.T) {
 	const role = "scalars_test_bypass"

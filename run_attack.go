@@ -56,6 +56,10 @@ func (r *runner) attack(ctx context.Context) (*Result, error) {
 		return nil, fmt.Errorf("scalarsdb: %w", err)
 	}
 	defer rollbackTx(tx)
+	// Whatever the database's default is: at another level a move with needs is refused.
+	if _, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"); err != nil {
+		return nil, attackErr(err)
+	}
 	if err := isEmpty(ctx, tx, schema); err != nil {
 		return nil, err
 	}

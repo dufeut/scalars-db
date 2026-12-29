@@ -35,7 +35,7 @@ func columnTypes(t *physical.Table) string {
 func writtenIn(s *physical.Schema) map[string]*writtenStatus {
 	out := map[string]*writtenStatus{}
 	for _, t := range s.Tables {
-		if triggers := statusTriggers(s, t, statusSchema); len(triggers) > 0 {
+		if triggers := statusTriggers(s, t, StatusSchema); len(triggers) > 0 {
 			out[t.Key] = &writtenStatus{t.Status, triggers, columnTypes(t)}
 		}
 	}
@@ -62,7 +62,7 @@ func (p *planner) status() []Statement {
 	var drop, create []string
 	had, has := len(writtenIn(p.first)) > 0, false
 	for _, t := range p.last.Tables {
-		triggers := statusTriggers(p.last, t, statusSchema)
+		triggers := statusTriggers(p.last, t, StatusSchema)
 		has = has || len(triggers) > 0
 		w := p.written[t.Key]
 		if w != nil && w.same(triggers, w.types) {
@@ -75,7 +75,7 @@ func (p *planner) status() []Statement {
 			create = append(create, g.create...)
 		}
 	}
-	schema := physical.Quote(statusSchema)
+	schema := physical.Quote(StatusSchema)
 	switch {
 	case has && !had:
 		create = append([]string{"CREATE SCHEMA IF NOT EXISTS " + schema, "REVOKE ALL ON SCHEMA " + schema + " FROM PUBLIC"}, create...)
@@ -117,7 +117,7 @@ func (d *differ) keepStatus() {
 			}
 		}
 		old.Status = d.followStatus(bt, &old, w.rules)
-		next := &writtenStatus{old.Status, statusTriggers(d.a, &old, statusSchema), columnTypes(&old)}
+		next := &writtenStatus{old.Status, statusTriggers(d.a, &old, StatusSchema), columnTypes(&old)}
 		now[at.Key] = next
 		if w.same(next.triggers, next.types) {
 			continue

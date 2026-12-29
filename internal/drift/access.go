@@ -37,10 +37,11 @@ SELECT kind, name, def FROM (
 
 const (
 	grantee    = `CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_catalog.pg_get_userbyid(x.grantee) END`
+	enabled    = `CASE g.tgenabled WHEN 'O' THEN '' WHEN 'D' THEN ' (disabled)' ELSE ' (only for replication, or always)' END`
 	privileges = `pg_catalog.string_agg(x.privilege_type || CASE WHEN x.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END, ', ' ORDER BY x.privilege_type, x.is_grantable)`
 )
 
-// platformSQL describes the two schemas $1 but for what is in their tables:
+// platformSQL describes the schemas $1 but for what is in their tables:
 // which relations there are, functions, triggers, and the rights on functions
 // and the schemas themselves.
 const platformSQL = `
@@ -55,8 +56,7 @@ SELECT kind, tab, name, def FROM (
   UNION ALL SELECT 3, 'function', '', sign, CASE WHEN prokind IN ('f', 'p') THEN pg_catalog.pg_get_functiondef(oid) ELSE 'an aggregate or window function' END FROM f
   UNION ALL SELECT 4, 'right', f.sign, ` + grantee + `, ` + privileges + `
   FROM f, pg_catalog.aclexplode(COALESCE(f.proacl, pg_catalog.acldefault('f', f.proowner))) x WHERE x.grantee <> f.proowner GROUP BY f.sign, x.grantee
-  UNION ALL SELECT 5, 'trigger', c.oid::regclass::text, g.tgname::text, pg_catalog.pg_get_triggerdef(g.oid)
-    || CASE g.tgenabled WHEN 'O' THEN '' WHEN 'D' THEN ' (disabled)' ELSE ' (only for replication, or always)' END
+  UNION ALL SELECT 5, 'trigger', c.oid::regclass::text, g.tgname::text, pg_catalog.pg_get_triggerdef(g.oid) || ` + enabled + `
   FROM pg_catalog.pg_trigger g JOIN pg_catalog.pg_class c ON c.oid = g.tgrelid JOIN n ON n.oid = c.relnamespace WHERE NOT g.tgisinternal
 ) s ORDER BY o, tab COLLATE "C", name COLLATE "C"`
 
@@ -107,14 +107,18 @@ func Platform(ctx context.Context, tx pgx.Tx, s access.Settings) ([]Difference, 
 		w.table, w.name, w.def = unrename.Replace(w.table), unrename.Replace(w.name), unrename.Replace(w.def)
 	}
 
-	out := differences(want, have)
-	whole := map[string]bool{} // what is missing or extra as a whole needs no details
+	return inShort(differences(want, have)), nil
+}
+
+// inShort leaves out the details of what is missing or extra as a whole.
+func inShort(out []Difference) []Difference {
+	whole := map[string]bool{}
 	for _, d := range out {
 		if d.State != Changed && (d.Kind == Relation || d.Kind == Function) {
 			whole[d.Name] = true
 		}
 	}
-	return slices.DeleteFunc(out, func(d Difference) bool { return whole[d.Table] }), nil
+	return slices.DeleteFunc(out, func(d Difference) bool { return whole[d.Table] })
 }
 
 func describe(ctx context.Context, tx pgx.Tx, schemas []string) ([]item, error) {

@@ -39,6 +39,10 @@ type Report struct {
 	Findings []Finding
 }
 
+// end ends each statement of what the owner does before a try. A value may
+// have a semicolon, but nothing in Postgres has a zero byte.
+const end = ";\x00"
+
 // Input is what to attack.
 type Input struct {
 	Schema   *physical.Schema
@@ -83,12 +87,17 @@ type attack struct {
 	people []*person
 	staff  map[string]string // a member of each workspace, of no other
 	base   map[string]string // checksum of each workspace's rows before the tries
+
+	// For the rules on a status, see statusSamples.
+	more  map[string]map[string][]string // table key, column key: other values, as SQL
+	edits map[string][]edit              // by table key
+	bases map[string]map[string]string   // base, after what the owner did before a try
 }
 
 // Run attacks the database of tx, which must have no rows, as the role that
 // owns it. The caller must roll tx back, also when there is no error.
 func Run(ctx context.Context, tx pgx.Tx, in Input) (*Report, error) {
-	a := &attack{Input: in, ctx: ctx, tx: tx, conn: tx.Conn().PgConn(), report: &Report{}, seen: map[Finding]bool{}}
+	a := &attack{Input: in, ctx: ctx, tx: tx, conn: tx.Conn().PgConn(), report: &Report{}, seen: map[Finding]bool{}, bases: map[string]map[string]string{}}
 	if err := tx.QueryRow(ctx, `SELECT pg_catalog.quote_ident(CURRENT_USER)`).Scan(&a.me); err != nil {
 		return nil, err
 	}
@@ -102,6 +111,9 @@ func Run(ctx context.Context, tx pgx.Tx, in Input) (*Report, error) {
 		return nil, err
 	}
 	for _, t := range a.order {
+		if err := a.times(t); err != nil {
+			return nil, err
+		}
 		if err := a.table(t); err != nil {
 			return nil, err
 		}
@@ -234,11 +246,15 @@ func (a *attack) covers(mine, given []string) bool {
 
 type outcome struct {
 	n         int64 // rows touched, or the number a SELECT gave
+	checked   int64 // what try.check gave
 	code, msg string
 }
 
-// refused: the database said no, and didn't fail on the way to a row.
-func (o outcome) refused() bool { return o.code == "42501" || strings.HasPrefix(o.code, "PT") }
+// refused: the database said no, and didn't fail on the way to a row. An error
+// that tells a status isn't meant for who may not do it anyway.
+func (o outcome) refused() bool {
+	return o.code == "42501" || strings.HasPrefix(o.code, "PT") && !o.tells()
+}
 
 func (o outcome) String() string { return o.msg + " (" + o.code + ")" }
 
@@ -255,13 +271,17 @@ func (a *attack) act(p *person, tries []try) ([]outcome, error) {
 		}
 		statements := []string{"ROLLBACK TO SAVEPOINT attack"}
 		if t.before != "" {
-			statements = append(statements, strings.Split(strings.TrimSuffix(t.before, "; "), "; ")...)
+			statements = append(statements, strings.Split(strings.TrimSuffix(t.before, end), end)...)
 		}
 		statements = append(statements,
 			"SELECT pg_catalog.set_config('request.jwt.claims', "+lit(p.claims)+", true), pg_catalog.set_config('request.headers', "+lit(headers)+", true)",
 			"SET LOCAL ROLE "+pgx.Identifier{a.Settings.UserRole}.Sanitize())
 		starts[i] = len(statements)
-		for _, sql := range append(statements, t.sql) {
+		statements = append(statements, t.sql)
+		if t.check != "" {
+			statements = append(statements, "SET LOCAL ROLE "+a.me, t.check)
+		}
+		for _, sql := range statements {
 			pipe.SendQueryParams(sql, nil, nil, nil, nil)
 		}
 		if err := pipe.Sync(); err != nil {
@@ -300,6 +320,10 @@ func (a *attack) act(p *person, tries []try) ([]outcome, error) {
 				}
 			case done == starts[i]:
 				out[i].n = tag.RowsAffected()
+			case done == starts[i]+2:
+				if _, err := fmt.Sscan(first, &out[i].checked); err != nil {
+					return nil, fmt.Errorf("attack: read a number from %q: %w", t.check, err)
+				}
 			}
 			done++
 		}
@@ -320,6 +344,10 @@ type try struct {
 	always              bool // must be an error, touching nothing isn't enough
 	link                bool // a broken link is a refusal too
 	platform            bool // it is about orgs and members
+
+	code           string // the error of a rule on a status that it must give, "" for none
+	check, missing string // SQL that gives the owner 1 after it, and what is wrong otherwise
+	wide           bool   // before changes more than the rows of the workspace
 }
 
 // try makes p do all of tries, and says what should have gone otherwise.
@@ -338,7 +366,17 @@ func (a *attack) try(p *person, tries []try) error {
 
 func (a *attack) judge(p *person, t try, o outcome) error {
 	where := map[string]string{a1: "", a2: ", asking for another workspace", b1: ", asking for a workspace of another org", none: ", without a workspace"}[t.ws]
-	if t.want > 0 {
+	switch {
+	case t.code != "":
+		if o.name() == t.code {
+			return nil
+		}
+		how := o.String()
+		if o.code == "" {
+			how = fmt.Sprintf("it works, for %d rows", o.n)
+		}
+		a.find(p.label, t.action, t.table, "%s%s: must give %s, but %s", t.what, where, t.code, how)
+	case t.want > 0:
 		switch {
 		case o.code != "":
 			a.find(p.label, t.action, t.table, "%s%s: is allowed, but fails: %s", t.what, where, o)
@@ -346,10 +384,14 @@ func (a *attack) judge(p *person, t try, o outcome) error {
 			a.find(p.label, t.action, t.table, "%s%s: is allowed, but reaches %d of %d rows", t.what, where, o.n, t.want)
 		case o.n > t.want:
 			a.find(p.label, t.action, t.table, "%s%s: reaches %d rows more than those of the workspace", t.what, where, o.n-t.want)
+		case t.check != "" && o.checked != 1:
+			a.find(p.label, t.action, t.table, "%s%s: %s", t.what, where, t.missing)
 		}
-	} else {
+	default:
 		switch {
 		case o.refused(), t.link && o.code == "23503":
+		case o.tells():
+			a.find(p.label, t.action, t.table, "%s%s: is not allowed, and tells a status: %s", t.what, where, o)
 		case o.code != "":
 			a.find(p.label, t.action, t.table, "%s%s: gets past the rules, and only then fails: %s", t.what, where, o)
 		case o.n > 0:
@@ -361,6 +403,10 @@ func (a *attack) judge(p *person, t try, o outcome) error {
 	if o.code != "" || o.n == 0 || o.n != t.want || t.action == "read" {
 		return nil // nothing can have changed, or it is a finding already
 	}
+	base, err := a.baseOf(t)
+	if err != nil {
+		return err
+	}
 	if _, err := a.act(p, []try{t}); err != nil { // again, to look at what it did
 		return err
 	}
@@ -369,7 +415,7 @@ func (a *attack) judge(p *person, t try, o outcome) error {
 	if err != nil {
 		return err
 	}
-	for w, sum := range a.base {
+	for w, sum := range base {
 		mine := w == t.ws
 		if t.platform { // owners of org a reach all of it
 			mine = w != b1 && w != "org b"
@@ -379,6 +425,25 @@ func (a *attack) judge(p *person, t try, o outcome) error {
 		}
 	}
 	return nil
+}
+
+// baseOf is what the workspaces have before a try.
+func (a *attack) baseOf(t try) (map[string]string, error) {
+	if !t.wide {
+		return a.base, nil
+	}
+	if a.bases[t.before] == nil {
+		sql := append([]string{"ROLLBACK TO SAVEPOINT attack"}, strings.Split(strings.TrimSuffix(t.before, end), end)...)
+		if _, err := a.tx.Exec(a.ctx, strings.Join(sql, ";\n")); err != nil {
+			return nil, fmt.Errorf("attack: %w", err)
+		}
+		base, err := a.checksums()
+		if err != nil {
+			return nil, err
+		}
+		a.bases[t.before] = base
+	}
+	return a.bases[t.before], nil
 }
 
 // checksums of the rows of each workspace, and of what is in none.
@@ -435,6 +500,7 @@ func (a *attack) table(t *physical.Table) error {
 			fixed = append(fixed, try{action: "change", what: "writing " + c.Name, sql: c.Key, always: true})
 		}
 	}
+	var fresh *world                                         // what a new row finds
 	self := false                                            // a new row can't link to the old one of its own table, only to itself
 	row := func(ws, skip, id string) (cols, vals []string) { // a row of ws to add, but one column
 		for _, k := range addable {
@@ -445,18 +511,16 @@ func (a *attack) table(t *physical.Table) error {
 					v = lit(id)
 				}
 			}
+			if given, ok := fresh.row[k]; ok { // a rule on a status is about it
+				v = given
+			}
 			if k != skip {
 				cols, vals = append(cols, column(t, k)), append(vals, v)
 			}
 		}
 		return cols, vals
 	}
-	insert := func(cols, vals []string) string {
-		if len(cols) == 0 {
-			return "INSERT INTO " + name + " DEFAULT VALUES"
-		}
-		return "INSERT INTO " + name + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(vals, ", ") + ")"
-	}
+	insert := func(cols, vals []string) string { return inserting(t, cols, vals) }
 	one := func(ws string) string { // the row of ws
 		var w []string
 		for _, k := range t.PrimaryKey {
@@ -493,12 +557,36 @@ func (a *attack) table(t *physical.Table) error {
 			if join {
 				add, del, change = change, change, false
 			}
+			never := !join && t.Status != nil && t.Status.Never
+			del = del && !never
 			tries := []try{
 				{action: "truncate", what: "emptying the table", sql: "TRUNCATE " + name, always: true},
 			}
 
 			// Adding, where the workspace has none: what is unique can't hide the answer.
-			empty := a.without(t, ws)
+			fresh, _ = a.fresh(p, t, a.home(ws), nil)
+			if err := fresh.build(false); err != nil {
+				return err
+			}
+			toDelete, deletable, err := a.allowing(p, t, a.home(ws), func(r *models.StatusRules) []models.Condition { return r.Delete })
+			if err != nil {
+				return err
+			}
+			toChange, movable, err := a.allowing(p, t, a.home(ws), func(r *models.StatusRules) []models.Condition { return r.Change })
+			if err != nil {
+				return err
+			}
+			// unless is the error of a rule that no status satisfies.
+			unless := func(ok, allowed bool) (code string) {
+				if !ok && allowed {
+					code = wrongStatus
+				}
+				return code
+			}
+			empty := a.without(t, ws) + fresh.sql
+			if join {
+				empty += toChange.sql
+			}
 			cols, vals := row(ws, "", "")
 			if !join {
 				id := physical.Quote(t.Column("id").Name)
@@ -594,8 +682,8 @@ func (a *attack) table(t *physical.Table) error {
 						try{action: "change", what: "changing one row and reading it back" + whose, before: yours, sql: "UPDATE " + name + " SET " + set[0] + " WHERE " + one(a.home(ws)) + " RETURNING " + column(t, changeable[0]), want: first(change, read, ws != none)})
 				}
 				tries = append(tries,
-					try{action: "delete", what: "deleting whatever is there" + whose, before: held + yours, sql: "DELETE FROM " + name, want: first(del)},
-					try{action: "delete", what: "deleting one row and reading it back" + whose, before: held + yours, sql: "DELETE FROM " + name + " WHERE " + one(a.home(ws)) + " RETURNING " + column(t, t.PrimaryKey[len(t.PrimaryKey)-1]), want: first(del, read, ws != none)})
+					try{action: "delete", what: "deleting whatever is there" + whose, before: held + toDelete.sql + yours, sql: "DELETE FROM " + name, want: first(del, deletable), code: unless(deletable, del), always: never},
+					try{action: "delete", what: "deleting one row and reading it back" + whose, before: held + toDelete.sql + yours, sql: "DELETE FROM " + name + " WHERE " + one(a.home(ws)) + " RETURNING " + column(t, t.PrimaryKey[len(t.PrimaryKey)-1]), want: first(del, read, ws != none, deletable), code: unless(deletable, del && read && ws != none), always: never})
 			}
 
 			if inWorkspace(t) {
@@ -640,11 +728,19 @@ func (a *attack) table(t *physical.Table) error {
 							tries = append(tries, try{action: "link", what: what + " in a new row", before: empty + yours, sql: insert(c, v), link: true, always: true})
 						}
 						if change {
-							tries = append(tries, try{action: "link", what: what, before: yours, sql: "UPDATE " + name + " SET " + column(t, k) + " = " + foreign, link: true, always: true})
+							tries = append(tries, try{action: "link", what: what, before: toChange.sql + yours, sql: "UPDATE " + name + " SET " + column(t, k) + " = " + foreign, link: true, always: true, code: unless(movable, true)})
 						}
 					}
 				}
 			}
+			for i := range tries {
+				tries[i].wide = fresh.wide || toDelete.wide || toChange.wide
+			}
+			more, err := a.statusTries(p, t, ws, rights{add: has("add"), change: has("change"), delete: has("delete"), own: only})
+			if err != nil {
+				return err
+			}
+			tries = append(tries, more...)
 			for i := range tries {
 				tries[i].ws, tries[i].table = ws, name
 			}

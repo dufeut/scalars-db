@@ -1486,3 +1486,222 @@ func TestStatusKeepsUpWithTypes(t *testing.T) {
 		check()
 	})
 }
+
+// drift compares the rules on a status with the models, and leaves the author's
+// own triggers alone.
+func TestStatusDrift(t *testing.T) {
+	const fn = `scalars_rules."d:p rules"()`
+	changes := []struct {
+		do   string
+		want []string
+	}{
+		{`DROP TRIGGER scalars_1_rules ON d_p`, []string{`missing trigger "d_p" scalars_1_rules`}},
+		{`DROP TRIGGER scalars_2_since ON d_p`, []string{`missing trigger "d_p" scalars_2_since`}},
+		{`DROP TRIGGER scalars_3_added ON d_v`, []string{`missing trigger "d_v" scalars_3_added`}},
+		{`ALTER TABLE d_p DISABLE TRIGGER scalars_1_rules`, []string{`changed trigger "d_p" scalars_1_rules`}},
+		{`ALTER TABLE d_p ENABLE REPLICA TRIGGER scalars_1_rules`, []string{`changed trigger "d_p" scalars_1_rules`}},
+		{`CREATE OR REPLACE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON d_p FOR EACH ROW EXECUTE FUNCTION ` + fn, []string{`changed trigger "d_p" scalars_1_rules`}},
+		{`CREATE OR REPLACE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON d_p FOR EACH ROW WHEN (row_security_active('d_c'::regclass)) EXECUTE FUNCTION ` + fn, []string{`changed trigger "d_p" scalars_1_rules`}},
+		{`CREATE OR REPLACE TRIGGER scalars_1_rules BEFORE DELETE ON d_p FOR EACH ROW WHEN (row_security_active('d_p'::regclass)) EXECUTE FUNCTION ` + fn, []string{`changed trigger "d_p" scalars_1_rules`}},
+		{`CREATE OR REPLACE TRIGGER scalars_3_added BEFORE INSERT ON d_v FOR EACH ROW WHEN (row_security_active('d_v'::regclass)) EXECUTE FUNCTION scalars_rules."d:v added"()`, []string{`changed trigger "d_v" scalars_3_added`}},
+		{`CREATE TRIGGER more BEFORE UPDATE ON d_tag FOR EACH ROW EXECUTE FUNCTION ` + fn, []string{`extra trigger "d_tag" more`}},
+		{`ALTER FUNCTION ` + fn + ` SECURITY INVOKER`, []string{`changed function  ` + fn}},
+		{`ALTER FUNCTION ` + fn + ` RESET search_path`, []string{`changed function  ` + fn}},
+		{rewrite(`scalars_rules."d:p rules"`, "wrong_move", "wrong_status"), []string{`changed function  ` + fn}},
+		{`DROP FUNCTION ` + fn + ` CASCADE`, []string{`missing trigger "d_p" scalars_1_rules`, `missing function  ` + fn}},
+		{`CREATE FUNCTION scalars_rules.more() RETURNS int LANGUAGE sql AS 'SELECT 1'`, []string{`extra function  scalars_rules.more()`}},
+		{`CREATE FUNCTION scalars_rules.more() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'; GRANT USAGE ON SCHEMA scalars_rules TO ` + at.User,
+			[]string{`extra right scalars_rules ` + at.User, `extra function  scalars_rules.more()`}},
+		{`CREATE TABLE scalars_rules.more ()`, []string{`extra relation  scalars_rules.more`}},
+		{`GRANT EXECUTE ON FUNCTION ` + fn + ` TO PUBLIC`, []string{`extra right ` + fn + ` PUBLIC`}},
+		{`CREATE FUNCTION mine() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; CREATE TRIGGER scalars_9_mine BEFORE UPDATE ON d_p FOR EACH ROW EXECUTE FUNCTION mine()`, []string{}},
+	}
+	onBoth(t, func(t *testing.T, env string) {
+		t.Run("untouched", func(t *testing.T) {
+			t.Parallel()
+			raw := inWorkspaces(statusFamily, revision(renames("field", `"domain":"d","model":"p",`, "status", "phase"), sets("c", "", "delete", `{"up.phase":["open"]}`, "")))
+			pool, _ := at.New(t, env)
+			mustRun(t, pool, ownJob(raw, intp(1)))
+			noDrift(t, pool, raw)
+			for range 2 {
+				mustRun(t, pool, ownJob(raw, nil))
+				noDrift(t, pool, raw)
+				mustRun(t, pool, rollback(raw, 1))
+				noDrift(t, pool, raw)
+			}
+		})
+		t.Run("changed", func(t *testing.T) {
+			t.Parallel()
+			raw := inWorkspaces(statusFamily)
+			for _, c := range changes {
+				t.Run("", func(t *testing.T) {
+					t.Parallel()
+					pool, _ := at.New(t, env)
+					mustRun(t, pool, ownJob(raw, nil))
+					exec(t, pool, c.do)
+					if got := drift(t, pool, raw); !slices.Equal(got, c.want) {
+						t.Errorf("%s:\nwant %q\ngot  %q", c.do, c.want, got)
+					}
+				})
+			}
+		})
+		// It takes no lock that holds others up, so it doesn't touch the tables.
+		t.Run("in use", func(t *testing.T) {
+			t.Parallel()
+			raw := inWorkspaces(statusFamily)
+			pool, _ := at.New(t, env)
+			mustRun(t, pool, ownJob(raw, nil))
+			tx, err := pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }()
+			if _, err := tx.Exec(t.Context(), `LOCK TABLE d_p, d_c, d_v, d_p_tags IN ROW EXCLUSIVE MODE`); err != nil {
+				t.Fatal(err)
+			}
+			exec(t, pool, `ALTER DATABASE "`+pool.Config().ConnConfig.Database+`" SET lock_timeout = '2s'`)
+			pool.Reset()
+			noDrift(t, pool, raw)
+		})
+		t.Run("without access rules", func(t *testing.T) {
+			t.Parallel()
+			raw := upDown(`{"m":{"on":"boolean","at":{"type":"date_time","nullable":true,"$db":{"since":{"on":[true]}}}}}`, steps(), steps())
+			pool := testdb.New(t, env)
+			mustRun(t, pool, apply(raw, intp(1)))
+			noDrift(t, pool, raw)
+			exec(t, pool, `DROP TRIGGER scalars_2_since ON d_m; ALTER FUNCTION scalars_rules."d:m since"() SECURITY DEFINER`)
+			want := []string{`missing trigger "d_m" scalars_2_since`, `changed function  scalars_rules."d:m since"()`}
+			if got := drift(t, pool, raw); !slices.Equal(got, want) {
+				t.Errorf("want %q\ngot  %q", want, got)
+			}
+		})
+		t.Run("a schema that no model asks for", func(t *testing.T) {
+			t.Parallel()
+			raw := inWorkspaces(`{"tag":{"name":"string"}}`)
+			pool, _ := at.New(t, env)
+			mustRun(t, pool, ownJob(raw, nil))
+			exec(t, pool, `CREATE SCHEMA scalars_rules; CREATE FUNCTION scalars_rules.f() RETURNS int LANGUAGE sql AS 'SELECT 1'`)
+			if got, want := drift(t, pool, raw), []string{`extra function  scalars_rules.f()`}; !slices.Equal(got, want) {
+				t.Errorf("want %q\ngot  %q", want, got)
+			}
+		})
+	})
+}
+
+// The samples of the design as they are there, and their models linked to
+// themselves and to two parents.
+const (
+	designExpense = `"expense":{
+		"$db":{"change":{"status":["draft"]},"delete":{"status":["draft","rejected"]}},
+		"title":"string","amount_cents":"int32",%s
+		"status":{"type":"enum","values":["draft","submitted","approved","rejected"],
+			"$db":{"default":"draft","set":"later","moves":{"draft":["submitted"],"submitted":["draft"],"rejected":["draft"]}}},
+		"closed_at":{"type":"date_time","nullable":true,"$db":{"set":"never","since":{"status":["approved","rejected"]}}}
+	}`
+	designDecision = `"decision":{
+		"$db":{"add":{"expense.status":["submitted"],"expense.created_by":"others"%s},"then":{"expense.status":"decision"},"delete":"never"},%s
+		"expense":{"type":"link","to":"expense","$db":{"set":"once","on_delete":"cascade"}},
+		"decision":{"type":"enum","values":["approved","rejected"],"$db":{"set":"once"}},
+		"amount_cents":{"type":"int32","$db":{"set":"once","matches":"expense.amount_cents"}}
+	}`
+	designInspection = `"template":{"title":"string","archived":{"type":"boolean","$db":{"default":false}}},"photo":{"name":"string"},
+	"inspection":{
+		"$db":{"add":{"template.archived":[false]%s},"change":{"status":["draft"]},"delete":{"status":["draft"]}},%s
+		"template":{"type":"link","to":"template","nullable":true,"$db":{"set":"once"}},"title":"string","photos":{"type":"link","to":"photo","many":true},
+		"status":{"type":"enum","values":["draft","finished"],"$db":{"default":"draft","set":"later","moves":{"draft":["finished"]},
+			"needs":{"finished":{"answer.result":["ok","problem","not_applicable"]}}}}
+	}`
+	designAnswer = `"answer":{
+		"$db":{"add":{"inspection.status":["draft"]%[1]s},"change":{"inspection.status":["draft"]%[1]s},"delete":{"inspection.status":["draft"]%[1]s}},%[2]s
+		"inspection":{"type":"link","to":"inspection","$db":{"set":"once","on_delete":"cascade"}},
+		"result":{"type":"enum","values":["ok","problem","not_applicable"],"nullable":true},
+		"photos":{"type":"link","to":"photo","many":true}
+	}`
+)
+
+var (
+	designExpenses    = `{` + fmt.Sprintf(designExpense, "") + `,` + fmt.Sprintf(designDecision, "", "") + `}`
+	designInspections = `{` + fmt.Sprintf(designInspection, "", "") + `,` + fmt.Sprintf(designAnswer, "", "") + `}`
+)
+
+// statusRoles are roles that may do some of it: "below" may add to rows that it
+// can't read or change, and "adder" can't see what it adds.
+const statusRoles = `"all":{"*":"full"},"reader":{"*":"read"},"adder":{"*":{"add":"all"}},
+	"own":{"*":{"read":"all","add":"all","change":"own","delete":"own"}},"asker":{"*":{"read":"own","add":"all","change":"own"}}`
+
+// fewRoles are enough to notice a break, in less time.
+const fewRoles = `"all":{"*":"full"},"reader":{"*":"read"}`
+
+func attackStatus(t *testing.T, pool *pgxpool.Pool, raw []byte, some, below string) *scalarsdb.Result {
+	t.Helper()
+	roles := `{` + some
+	if below != "" {
+		roles += `,"below":{"d:` + below + `":"full"}`
+	}
+	res, err := run(t, pool, scalarsdb.Job{Action: scalarsdb.Attack, Bundle: raw, Roles: rolesOf(roles + `}`)})
+	if err != nil {
+		t.Fatalf("attack: %v", err)
+	}
+	return res
+}
+
+func TestAttackKnowsStatus(t *testing.T) {
+	const self = `"up":{"type":"link","to":"%s","nullable":true},`
+	itself := func(m string) string { return fmt.Sprintf(self, m) }
+	for _, c := range []struct{ name, models, below string }{
+		{"expenses", designExpenses, "decision"},
+		{"inspections", designInspections, "answer"},
+		{"expenses with tags", statusExpenses, "decision"},
+		{"inspections with notes", statusInspections, "note"},
+		{"an answer that needs two things", finishing, "answer"},
+		{"items to order", ordering, "review"},
+		{"a family", statusFamily, "v"},
+		{"each links to itself", `{` + fmt.Sprintf(designExpense, itself("expense")) + `,` + fmt.Sprintf(designDecision, "", itself("decision")) + `,` +
+			fmt.Sprintf(designInspection, "", itself("inspection")) + `,` + fmt.Sprintf(designAnswer, "", itself("answer")) + `}`, "answer"},
+		{"each is ruled by itself", `{` + fmt.Sprintf(designExpense, "") + `,` + fmt.Sprintf(designDecision, `,"up.decision":["approved"]`, `"up":{"type":"link","to":"decision","nullable":true,"$db":{"set":"once"}},`) + `,` +
+			fmt.Sprintf(designInspection, `,"up.status":["finished"]`, itself("inspection")) + `,` + fmt.Sprintf(designAnswer, `,"up.seen":[true]`, itself("answer")+`"seen":"boolean",`) + `}`, "answer"},
+		{"each has two parents", `{"period":{"$db":{"access":"shared"},"open":"boolean"},` +
+			fmt.Sprintf(designExpense, "") + `,` + fmt.Sprintf(designDecision, `,"period.open":[true],"second.status":["draft"]`, `"period":{"type":"link","to":"period"},"second":{"type":"link","to":"expense"},`) + `,` +
+			fmt.Sprintf(designInspection, `,"period.open":[true]`, `"period":{"type":"link","to":"period","nullable":true},`) + `,` +
+			fmt.Sprintf(designAnswer, `,"period.open":[true],"other.status":["approved","rejected"]`, `"period":{"type":"link","to":"period"},"other":{"type":"link","to":"expense"},`) + `}`, "answer"},
+		{"a required link to itself", `{"m":{"$db":{"add":{"up.status":["open"]},"change":{"up.status":["open"]},"delete":{"status":["open"],"up.status":["open"]}},"ok":{"type":"boolean","nullable":true},
+			"status":{"type":"enum","values":["open","done"],"$db":{"default":"open","set":"later","needs":{"done":{"m.ok":[true]}}}},"up":{"type":"link","to":"m"}},
+			"n":{"$db":{"add":{"up.status":["open"],"up.created_by":"others"},"then":{"up.status":"says"}},"says":{"type":"enum","values":["open","done"],"$db":{"set":"once"}},
+			"status":{"type":"enum","values":["open","done"],"$db":{"default":"open","set":"later"}},"at":{"type":"date_time","nullable":true,"$db":{"set":"never","since":{"status":["done"]}}},
+			"up":{"type":"link","to":"n","$db":{"set":"once"}}}}`, "n"},
+		{"what is unique", `{"p":{"$db":{"change":{"open":[true]},"unique":["code",["name","open"]]},"code":"string","name":"string","open":"boolean"},
+			"c":{"$db":{"add":{"a.open":[true],"b.open":[false]},"change":{"a.open":[true],"b.open":[false]},"delete":{"a.open":[true]},"unique":["code","a","b"]},"code":"int32",
+				"a":{"type":"link","to":"p"},"b":{"type":"link","to":"p"}}}`, "c"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			raw := inWorkspaces(c.models)
+			onBoth(t, func(t *testing.T, env string) {
+				pool, _ := at.New(t, env)
+				mustRun(t, pool, ownJob(raw, nil))
+				before := contents(t, pool)
+				res := attackStatus(t, pool, raw, statusRoles, c.below)
+				if len(res.Findings) > 0 {
+					t.Error(show(res.Findings))
+				}
+				if after := contents(t, pool); after != before {
+					t.Errorf("the attack left something:\n%s\n%s", before, after)
+				}
+				t.Logf("%d tries", res.Tried)
+			})
+		})
+	}
+}
+
+// A move with needs works only at READ COMMITTED, whatever the database's default.
+func TestAttackAtItsOwnLevel(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		pool, _ := at.New(t, env)
+		raw := inWorkspaces(designInspections)
+		mustRun(t, pool, ownJob(raw, nil))
+		exec(t, pool, `ALTER DATABASE "`+pool.Config().ConnConfig.Database+`" SET default_transaction_isolation = 'serializable'`)
+		pool.Reset()
+		if res := attackStatus(t, pool, raw, fewRoles, "answer"); len(res.Findings) > 0 {
+			t.Error(show(res.Findings))
+		}
+	})
+}

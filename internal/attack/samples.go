@@ -13,6 +13,7 @@ import (
 
 	"github.com/dufeut/scalars-db/internal/catalog"
 	"github.com/dufeut/scalars-db/internal/errs"
+	"github.com/dufeut/scalars-db/internal/models"
 	"github.com/dufeut/scalars-db/internal/physical"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -71,6 +72,9 @@ func (a *attack) fill() (stopped bool, err error) {
 		if err := a.sample(t); err != nil {
 			return false, err
 		}
+	}
+	if err := a.statusSamples(); err != nil {
+		return false, err
 	}
 	placed := map[string]bool{}
 	for _, t := range a.order {
@@ -219,7 +223,7 @@ func (a *attack) value(t *physical.Table, key, ws string) string { return a.own(
 // that has somebody who added it.
 func (a *attack) theirs(p *person, t *physical.Table, ws string) string {
 	record := a.Schema.Table(t.Model)
-	return "UPDATE " + tableName(record) + " SET " + column(record, physical.AuthorKey) + " = " + lit(p.id) + " WHERE " + column(record, physical.WorkspaceKey) + " = " + lit(a.ws[ws]) + "; "
+	return "UPDATE " + tableName(record) + " SET " + column(record, physical.AuthorKey) + " = " + lit(p.id) + " WHERE " + column(record, physical.WorkspaceKey) + " = " + lit(a.ws[ws]) + end
 }
 
 // without deletes, as the owner, the row of ws of t and what holds it.
@@ -227,7 +231,7 @@ func (a *attack) without(t *physical.Table, ws string) string {
 	if ws == none || !inWorkspace(t) {
 		return ""
 	}
-	return a.dependents(t, ws) + "DELETE FROM " + tableName(t) + " WHERE " + column(t, physical.WorkspaceKey) + " = " + lit(a.ws[ws]) + "; "
+	return a.dependents(t, ws) + "DELETE FROM " + tableName(t) + " WHERE " + column(t, physical.WorkspaceKey) + " = " + lit(a.ws[ws]) + end
 }
 
 // dependents empties, in ws, every table with a row that needs one of t.
@@ -251,7 +255,7 @@ func (a *attack) dependents(t *physical.Table, ws string) string {
 		if !needs[o.Key] || !inWorkspace(o) {
 			continue
 		}
-		where := " WHERE " + column(o, physical.WorkspaceKey) + " = " + lit(a.ws[ws]) + "; "
+		where := " WHERE " + column(o, physical.WorkspaceKey) + " = " + lit(a.ws[ws]) + end
 		for _, fk := range o.ForeignKeys { // links that may be empty hold nothing, also in a circle
 			if k := fk.Columns[len(fk.Columns)-1]; needs[fk.RefTable] && !o.Column(k).NotNull && o.Key != t.Key {
 				loose.WriteString("UPDATE " + tableName(o) + " SET " + column(o, k) + " = NULL" + where)
@@ -271,9 +275,13 @@ func (a *attack) sample(t *physical.Table) error {
 		if c.Key == "id" || a.own(t, c.Key, a1) != "" {
 			continue
 		}
-		v, err := a.fitting(c, a.Samples[t.Model+"."+c.Key])
+		fits, err := a.fitting(1, nil, append(slices.Clone(a.Samples[t.Model+"."+c.Key]), candidates(a.Cat, c)...), c)
 		if err != nil {
 			return err
+		}
+		v := ""
+		if len(fits) > 0 {
+			v = fits[0]
 		}
 		if v == "" {
 			if c.NotNull {
@@ -286,27 +294,154 @@ func (a *attack) sample(t *physical.Table) error {
 	return nil
 }
 
-// fitting is the first candidate that Postgres takes for c, "" for none.
-func (a *attack) fitting(c *physical.Column, given []string) (string, error) {
-	check := c.Check
-	if check == "" {
-		check = "true"
+// fitting are the first n of values, as SQL, that Postgres takes for each of
+// cols, unlike each other and those of not.
+func (a *attack) fitting(n int, not, values []string, cols ...*physical.Column) (out []string, err error) {
+	for _, v := range values {
+		if len(out) == n {
+			break
+		}
+		all := true
+		for _, c := range cols {
+			check, name := c.Check, physical.Quote(c.Name)
+			if check == "" {
+				check = "true"
+			}
+			for _, o := range slices.Concat(not, out) {
+				check += ") IS NOT FALSE AND (pg_catalog.to_jsonb(" + name + ") IS DISTINCT FROM pg_catalog.to_jsonb(" + o + "::" + c.Type + ")"
+			}
+			var ok bool
+			sp, err := a.tx.Begin(a.ctx)
+			if err != nil {
+				return nil, err
+			}
+			err = sp.QueryRow(a.ctx, "SELECT "+name+" IS NOT NULL AND ("+check+") IS NOT FALSE FROM (SELECT "+lit(v)+"::"+c.Type+" AS "+name+") r").Scan(&ok)
+			if undo := sp.Rollback(a.ctx); undo != nil {
+				return nil, undo
+			}
+			if all = all && err == nil && ok; !all {
+				break
+			}
+		}
+		if all {
+			out = append(out, lit(v))
+		}
 	}
-	for _, v := range append(slices.Clone(given), candidates(a.Cat, c)...) {
-		var ok bool
-		sp, err := a.tx.Begin(a.ctx)
+	return out, nil
+}
+
+// edit is a column of a table that may be changed, and another value for it.
+type edit struct{ key, value string }
+
+// statusSamples finds what the tries of the rules on a status need besides: a
+// value that a field and the one it matches can both have, other values for what
+// is unique or compared, and what to change a row with.
+func (a *attack) statusSamples() error {
+	a.more, a.edits = map[string]map[string][]string{}, map[string][]edit{}
+	if !slices.ContainsFunc(a.Schema.Tables, func(t *physical.Table) bool { return t.Status != nil }) {
+		return nil
+	}
+	given := func(t *physical.Table, key string) []string { return a.Samples[t.Model+"."+key] }
+	for _, t := range a.Schema.Tables {
+		a.more[t.Key] = map[string][]string{}
+	}
+	for _, t := range a.Schema.Tables {
+		if t.Status == nil {
+			continue
+		}
+		for _, m := range t.Status.Matches {
+			c, of := t.Column(m.Field), a.target(t, m.Link)
+			if a.isLink(t, m.Field) {
+				continue // both lead to the row of the workspace
+			}
+			fits, err := a.fitting(1, nil, slices.Concat(given(t, m.Field), given(of, m.Of), candidates(a.Cat, c), candidates(a.Cat, of.Column(m.Of))), c, of.Column(m.Of))
+			if err != nil {
+				return err
+			}
+			switch {
+			case len(fits) > 0:
+				a.values[t.Key][m.Field] = fits[0]
+			case !c.NotNull && !of.Column(m.Of).NotNull:
+				a.values[t.Key][m.Field] = "NULL"
+			default:
+				return errs.New(errs.AttackNeedsSample, "no example of its type fits both %s.%s and %s.%s; give one in the samples file: {%q: [...]}", t.Model, m.Field, of.Model, m.Of, t.Model+"."+m.Field)
+			}
+		}
+	}
+	// others are values unlike the one that the rows have.
+	others := func(t *physical.Table, key string, n int) error {
+		if a.isLink(t, key) || key == "id" || key == physical.WorkspaceKey || len(a.more[t.Key][key]) >= n {
+			return nil
+		}
+		var not []string
+		if v := a.values[t.Key][key]; v != "NULL" {
+			not = []string{v}
+		}
+		c := t.Column(key)
+		list := append(slices.Clone(given(t, key)), candidates(a.Cat, c)...)
+		if len(c.Values) == 0 {
+			list = append(list, variants(list)...)
+		}
+		fits, err := a.fitting(n, not, list, c)
 		if err != nil {
-			return "", err
+			return err
 		}
-		err = sp.QueryRow(a.ctx, "SELECT "+physical.Quote(c.Name)+" IS NOT NULL AND ("+check+") IS NOT FALSE FROM (SELECT "+lit(v)+"::"+c.Type+" AS "+physical.Quote(c.Name)+") r").Scan(&ok)
-		if undo := sp.Rollback(a.ctx); undo != nil {
-			return "", undo
+		a.more[t.Key][key] = fits
+		return nil
+	}
+	for _, t := range a.Schema.Tables {
+		for _, u := range t.Uniques {
+			for _, k := range u.Columns {
+				if err := others(t, k, 6); err != nil {
+					return err
+				}
+			}
 		}
-		if err == nil && ok {
-			return lit(v), nil
+		if t.Status == nil {
+			continue
+		}
+		for _, m := range t.Status.Matches {
+			if err := others(a.target(t, m.Link), m.Of, 2); err != nil {
+				return err
+			}
+		}
+		if len(t.Status.Change) == 0 || t.Key != t.Model {
+			continue
+		}
+		var links []edit // last, as their rows have rules of their own
+		for _, k := range writable(t, models.SetLater) {
+			if t.Status.Moves[k] != nil || on(t.Status.Change, "", k) != nil || slices.ContainsFunc(t.Status.Needs, func(n models.Need) bool { return n.Status == k }) {
+				continue
+			}
+			if err := others(t, k, 1); err != nil {
+				return err
+			}
+			if more := a.more[t.Key][k]; len(more) > 0 {
+				a.edits[t.Key] = append(a.edits[t.Key], edit{k, more[0]})
+			} else if !t.Column(k).NotNull && a.isLink(t, k) {
+				links = append(links, edit{k, "NULL"})
+			} else if !t.Column(k).NotNull && a.own(t, k, a1) != "NULL" {
+				a.edits[t.Key] = append(a.edits[t.Key], edit{k, "NULL"})
+			}
+		}
+		a.edits[t.Key] = append(a.edits[t.Key], links...)
+	}
+	return nil
+}
+
+// variants are values much like those of list: one with a number behind it, or in
+// place of its last digit, is often still one of its type.
+func variants(list []string) (out []string) {
+	for _, v := range list {
+		last := strings.LastIndexAny(v, "0123456789")
+		for _, n := range "123456789" {
+			if last >= 0 {
+				out = append(out, v[:last]+string(n)+v[last+1:])
+			}
+			out = append(out, v+string(n), string(n)+v)
 		}
 	}
-	return "", nil
+	return out
 }
 
 // candidates are values that may fit c, as text: the examples of its own type,

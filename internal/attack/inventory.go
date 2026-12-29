@@ -15,13 +15,14 @@ import (
 type Open struct{ Kind, Name, What string }
 
 // inventorySQL gets the signed-in role and the tables of the models, as
-// schema and name. scalars_api and scalars_access are tried, not listed.
+// schema and name. scalars_api and scalars_access are tried, not listed, and
+// scalars_rules, which has nothing for this role, is compared as a whole by drift.
 const inventorySQL = `
 WITH u AS (SELECT oid, rolname FROM pg_catalog.pg_roles WHERE rolname = $1),
 ours AS (SELECT c.oid, c.relrowsecurity, o.wall FROM (SELECT * FROM unnest($2::text[], $3::text[], $4::boolean[])
     UNION ALL SELECT 'scalars_access', pg_catalog.unnest('{orgs,org_members,workspaces,members}'::text[]), true) o(s, t, wall)
   JOIN pg_catalog.pg_namespace n ON n.nspname = o.s JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = o.t),
-outside AS (SELECT n.oid FROM pg_catalog.pg_namespace n WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'scalars_api', 'scalars_access') AND n.nspname !~ '^pg_(toast|temp)')
+outside AS (SELECT n.oid FROM pg_catalog.pg_namespace n WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'scalars_api', 'scalars_access', 'scalars_rules') AND n.nspname !~ '^pg_(toast|temp)')
 SELECT 'role', rolname, 'is a superuser, has BYPASSRLS, or is a member of a role that is or has' FROM u
   WHERE EXISTS (SELECT FROM pg_catalog.pg_roles r WHERE (r.rolsuper OR r.rolbypassrls) AND pg_catalog.pg_has_role(u.oid, r.oid, 'MEMBER'))
 UNION ALL SELECT 'relation', c.oid::regclass::text, 'belongs to the signed-in role' FROM u, pg_catalog.pg_class c JOIN outside o ON o.oid = c.relnamespace
