@@ -12,9 +12,21 @@ import (
 )
 
 type dbCatalogue struct {
-	Project map[string][]string            `json:"project"`
-	Model   map[string]any                 `json:"model"` // key: its values, or a word for what it is
-	Field   map[string]map[string][]string `json:"field"`
+	Project map[string][]string      `json:"project"`
+	Model   map[string]any           `json:"model"` // key: its values, or a word for what it is
+	Field   map[string]fieldValuesOf `json:"field"`
+}
+
+// fieldValuesOf is the values of a field's key, by what the field is. It is
+// empty for a key that is only described by a word, as a model's may be.
+type fieldValuesOf map[string][]string
+
+func (v *fieldValuesOf) UnmarshalJSON(b []byte) error {
+	var word string
+	if json.Unmarshal(b, &word) == nil {
+		return nil
+	}
+	return json.Unmarshal(b, (*map[string][]string)(v))
 }
 
 var (
@@ -61,10 +73,11 @@ func fieldDB(def any) (*jsonx.Object, error) {
 }
 
 // withDBKey sets key to value (deleting it when !set) in stored, which the
-// caller owns. It reports whether anything is left.
+// caller owns; a rename may change the value later, so it is a copy. It
+// reports whether anything is left.
 func withDBKey(stored *jsonx.Object, key string, value any, set bool) bool {
 	if set {
-		stored.Set(key, value)
+		stored.Set(key, jsonxClone(value))
 	} else {
 		stored.Delete(key)
 	}
@@ -282,8 +295,10 @@ func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 					if err := checkDefault(f, d, m, name, cat); err != nil {
 						return err
 					}
-					db = db.Clone()
-					db.Delete(defaultKey)
+				}
+				db = db.Clone()
+				for _, key := range append([]string{defaultKey}, statusFieldKeys...) { // checked on their own
+					db.Delete(key)
 				}
 				if err := checkSettings(db, place, func(k string) []string {
 					if virtual {
@@ -296,7 +311,28 @@ func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 			}
 		}
 	}
-	return CheckAccess(f, cat)
+	if err := CheckAccess(f, cat); err != nil {
+		return err
+	}
+	return eachModel(f, func(d, m string, _ *jsonx.Object) error { return CheckStatus(f, d, m, cat) })
+}
+
+// eachModel calls do for the models of f, in order, until one gives an error.
+func eachModel(f *jsonx.Object, do func(d, m string, model *jsonx.Object) error) error {
+	for _, d := range f.Keys() {
+		dom, err := domainOf(f, d)
+		if err != nil {
+			continue
+		}
+		for _, m := range dom.Keys() {
+			if model := getModel(f, d, m); model != nil && !isMeta(m) {
+				if err := do(d, m, model); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // nestedDB refuses a $db on a nested definition (items, at any depth):

@@ -56,6 +56,18 @@ Postgres generator are recorded in
   string, number or boolean, as the field's own values are written. `db-settings.json`
   lists only the special words: `now` on a `date_time` is the time of the request, on a
   `date` its day in UTC. It never changes rows that are there; `backfill` does.
+- Rules on a status, for a model with access `workspace` (`since` for every table). They say when something
+  can be done; who may do it stays with the roles.
+  - `$db` of a model: `add`, `change` and `delete` hold conditions, `{ "<field>": [values] }`, on required enums and
+    booleans; all must hold. `link.field` is a field of the linked row; `add` takes only those, and also
+    `"<link>.created_by": "others"`. `delete` may be `"never"`. `then`, `{ "link.status": "<field>" }`: after a row is
+    added, the linked row's status becomes the value of that field.
+  - `$db` of a field: `moves`, on a status, lists for each status those it may become. `needs`, on a status, says what every
+    row below must have to reach it: `{ "<status>": { "model.field": [values] } }`, with `domain:model.field` for another
+    domain. `matches`, `"link.field"`: a new row must send the value that field has now. `since`, on a `date_time`: since
+    when the row's own fields have these values.
+  - The three renames also rename in them, in every model of the file, without a rewrite listed; removing a field that
+    one of them names is refused. In a `set_db` step they are objects, but for `matches` and `"never"`.
 - `backfill` on `add_field` and `change_field` is the value for rows that
   already exist. scalars has already checked it against the field's type.
 

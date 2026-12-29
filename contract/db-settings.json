@@ -7,13 +7,21 @@
   },
   "model": {
     "access": ["workspace", "shared", "private"],
-    "unique": "fields"
+    "unique": "fields",
+    "add": "conditions on a linked row",
+    "change": "conditions",
+    "delete": "conditions, or never",
+    "then": "a status of a linked row, and the field it is taken from"
   },
   "field": {
     "store": { "value": ["jsonb", "columns"], "list_of_plain": ["jsonb", "array"] },
     "on_delete": { "link": ["no_action", "restrict", "cascade"], "nullable_link": ["no_action", "restrict", "cascade", "set_null"], "person": ["cascade"], "nullable_person": ["set_null", "cascade"] },
     "person": { "string": ["member"] },
     "set": { "stored": ["once", "later", "never"] },
-    "default": { "date_time": ["now"], "date": ["now"] }
+    "default": { "date_time": ["now"], "date": ["now"] },
+    "moves": "from each status, those it may become",
+    "needs": "for a status, conditions on the rows below",
+    "matches": "a field of a linked row",
+    "since": "conditions on the row itself"
   }
 }

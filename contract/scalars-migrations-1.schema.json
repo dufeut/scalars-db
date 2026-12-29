@@ -166,6 +166,25 @@
         "default": {
           "description": "The value of a new row that does not give the field, written as the field's own values are. `now` on a date_time is the time of the request, on a date its day in UTC.",
           "type": ["string", "number", "boolean"]
+        },
+        "moves": {
+          "description": "On a status: from each status, the ones that a person may set. A status without a list is final.",
+          "type": "object",
+          "additionalProperties": { "type": "array", "items": { "type": "string" } }
+        },
+        "needs": {
+          "description": "On a status: to reach this status, every row of the model below has one of these values. The keys inside are `model.field` or `domain:model.field`; renames rename them.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "$ref": "#/$defs/conditions" }
+        },
+        "matches": {
+          "description": "`link.field`: a new row must send the value that this field of the linked row has now. Renames rename it.",
+          "type": "string"
+        },
+        "since": {
+          "description": "On a date_time: since when these fields of the row have one of these values; empty while they do not.",
+          "$ref": "#/$defs/conditions"
         }
       },
       "additionalProperties": { "type": "string" }
@@ -178,8 +197,38 @@
           "description": "Who reaches the rows, in a project whose $db has access: workspace. Absent means workspace: members of the row's workspace. shared: everybody signed in reads. private: nobody through the API.",
           "enum": ["workspace", "shared", "private"]
         },
-        "unique": { "$ref": "#/$defs/uniqueList" }
+        "unique": { "$ref": "#/$defs/uniqueList" },
+        "add": {
+          "description": "A row can be added only while this holds for the rows it links to. `<link>.created_by: others`: not by whoever added the linked row.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "oneOf": [{ "$ref": "#/$defs/values" }, { "const": "others" }] }
+        },
+        "change": { "description": "A row can be changed only while this holds.", "$ref": "#/$defs/conditions" },
+        "delete": {
+          "description": "A row can be deleted only while this holds, or never.",
+          "oneOf": [{ "$ref": "#/$defs/conditions" }, { "const": "never" }]
+        },
+        "then": {
+          "description": "`link.status` to a field of this model: after a row is added, the linked row's status becomes the value of that field.",
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 1,
+          "additionalProperties": { "$ref": "#/$defs/name" }
+        }
       }
+    },
+    "conditions": {
+      "description": "Fields and the values they may have; all must hold. `field` is one of the row itself, `link.field` one of the row that the link leads to. A renamed field is renamed here by the same step.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/values" }
+    },
+    "values": {
+      "description": "Values of an enum, or true and false.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": ["string", "boolean"] }
     },
     "uniqueList": {
       "description": "What no two rows may share. Each entry is a field, or a list of fields that are unique together, in the order of the index. Rows with an empty value never clash. A renamed field is renamed here by the same step.",
@@ -236,6 +285,10 @@
     "dbValue": {
       "description": "Text for the project, for a field and for `access` of a model; a list for `unique` of a model; for `default` of a field also a number, true or false.",
       "oneOf": [{ "type": ["string", "number", "boolean"] }, { "$ref": "#/$defs/uniqueList" }]
+    },
+    "dbRules": {
+      "description": "An object for `add`, `change`, `delete` and `then` of a model and for `moves`, `needs` and `since` of a field, as in `modelDbSettings` and `dbSettings`; `delete` may be never.",
+      "oneOf": [{ "type": "object" }, { "const": "never" }]
     },
     "dbTarget": {
       "oneOf": [
@@ -436,9 +489,16 @@
             "description": "`from` and `to` are absent when the setting is at its default.",
             "properties": {
               "target": { "$ref": "#/$defs/dbTarget" },
-              "key": { "$ref": "#/$defs/name" },
-              "from": { "$ref": "#/$defs/dbValue" },
-              "to": { "$ref": "#/$defs/dbValue" }
+              "key": { "$ref": "#/$defs/name" }
+            },
+            "if": {
+              "properties": { "key": { "enum": ["add", "change", "delete", "then", "moves", "needs", "since"] } }
+            },
+            "then": {
+              "properties": { "from": { "$ref": "#/$defs/dbRules" }, "to": { "$ref": "#/$defs/dbRules" } }
+            },
+            "else": {
+              "properties": { "from": { "$ref": "#/$defs/dbValue" }, "to": { "$ref": "#/$defs/dbValue" } }
             }
           }
         }

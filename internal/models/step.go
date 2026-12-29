@@ -230,6 +230,20 @@ func (r *reader) target() DBTarget {
 	return DBTarget{}
 }
 
+// objectSetting is what a setting that is written as an object must be, or ""
+// for another one.
+func objectSetting(t DBTarget, key string) string {
+	switch {
+	case t.Project:
+	case t.Field == "" && key == deleteKey:
+		return "an object, or \"never\""
+	case t.Field == "" && (key == addKey || key == changeKey || key == thenKey),
+		t.Field != "" && (key == movesKey || key == needsKey || key == sinceKey):
+		return "an object"
+	}
+	return ""
+}
+
 // ParseStep reads a step object of a bundle. It checks the shape the Studio
 // relies on; keys it does not know are ignored.
 func ParseStep(o *jsonx.Object) (Step, error) {
@@ -270,6 +284,14 @@ func ParseStep(o *jsonx.Object) (Step, error) {
 			set *bool
 		}{{"from", &s.From, &s.FromSet}, {"to", &s.To, &s.ToSet}} {
 			if v, ok := o.Get(side.k); ok {
+				if want := objectSetting(s.Target, s.Key); want != "" {
+					if _, isObj := v.(*jsonx.Object); !isObj && !(s.Key == deleteKey && v == any(deleteNever)) {
+						r.fail(side.k, want)
+						break
+					}
+					*side.dst, *side.set = v, true
+					continue
+				}
 				if s.Target.Model != "" && s.Target.Field == "" && s.Key != accessKey {
 					if _, isList := readUnique(v); !isList {
 						r.fail(side.k, "a list of fields, or of lists of two or more")

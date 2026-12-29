@@ -222,6 +222,11 @@ func applyInPlace(f *jsonx.Object, s Step) error {
 		} else if used {
 			return bad("\"%s:%s.%s\" is unique; change that first", s.Domain, s.Model, s.Name)
 		}
+		if place, err := usedInStatus(f, s.Domain, s.Model, s.Name); err != nil {
+			return err
+		} else if place != "" {
+			return bad("\"%s:%s.%s\": %s; change that first", s.Domain, s.Model, s.Name, place)
+		}
 		def.Delete(s.Name)
 	case "rename_field":
 		if _, err := modelOf(f, s.Domain, s.Model); err != nil {

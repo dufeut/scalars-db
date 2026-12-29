@@ -99,9 +99,13 @@ func applyRewrites(f *jsonx.Object, rewrites []Rewrite, forward bool) error {
 }
 
 // renameAndRewrite: forward renames then rewrites; reversed undoes the
-// rewrites (the file still has the forward names) then renames.
+// rewrites (the file still has the forward names) then renames. No rewrite
+// lists the names in $db, so those are found here.
 func renameAndRewrite(f *jsonx.Object, s Step, what string, rename func() error) error {
 	run := func() error {
+		if err := renameInStatus(f, s); err != nil {
+			return err
+		}
 		if s.Reversed {
 			if err := applyRewrites(f, s.Rewrites, false); err != nil {
 				return err
