@@ -1,0 +1,105 @@
+{
+  "format": "scalars-migrations/1",
+  "project": {
+    "id": "front-zitadel",
+    "name": "front-zitadel"
+  },
+  "from": null,
+  "to": {
+    "version": 1,
+    "checksum": "606d7c9384de6a6970c1158b26fa81e8645b09eedbbe400afba7a05a7d274fca"
+  },
+  "base": {},
+  "revisions": [
+    {
+      "revision": "001",
+      "version": 1,
+      "name": "v1",
+      "message": "v1",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "scalarsVersion": "0.12.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "project"
+          },
+          "key": "access",
+          "to": "workspace"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "project"
+          },
+          "key": "id_default",
+          "to": "uuidv7"
+        },
+        {
+          "kind": "add_domain",
+          "name": "crm",
+          "contents": {
+            "customer": {
+              "name": "string",
+              "email": "email"
+            }
+          }
+        }
+      ],
+      "down": [
+        {
+          "kind": "remove_domain",
+          "name": "crm",
+          "contents": {
+            "customer": {
+              "name": "string",
+              "email": "email"
+            }
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "project"
+          },
+          "key": "id_default",
+          "from": "uuidv7"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "project"
+          },
+          "key": "access",
+          "from": "workspace"
+        }
+      ],
+      "risk": {
+        "up": [
+          [],
+          [],
+          []
+        ],
+        "down": [
+          [],
+          [],
+          []
+        ]
+      },
+      "snapshot": {
+        "$db": {
+          "access": "workspace",
+          "id_default": "uuidv7"
+        },
+        "crm": {
+          "customer": {
+            "name": "string",
+            "email": "email"
+          }
+        }
+      },
+      "checksum": "606d7c9384de6a6970c1158b26fa81e8645b09eedbbe400afba7a05a7d274fca"
+    }
+  ]
+}

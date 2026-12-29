@@ -1,7 +1,7 @@
 # scalars-access/1
 
 **Draft, 2026-12-28. It can still change.** The database's part (B to E) is built, with the test
-`attack`; `external` and the test `front` are not. It stays a draft until two different fronts pass
+`attack`, and so is the test `front`, but for its cookie and cross-site tries; `external` is not. It stays a draft until two different fronts pass
 the test in F. Why it is as it is: `docs/research/2026-12-28-access-contract.md`.
 
 What each part between a user and the data must do, so that each can be replaced. MUST, SHOULD
@@ -89,7 +89,7 @@ It MUST NOT be asked by the app for each request. So an app works while the serv
 
 | Code | HTTP | When |
 | --- | --- | --- |
-| `sign_in` | 401 | no user, or issuer or audience are wrong |
+| `sign_in` | 401 | no user, or issuer, audience or end are wrong |
 | `choose_workspace` | 400 | no workspace, or it is not an id |
 | `not_allowed_in_workspace` | 403 | not a member, or it doesn't exist: the same answer |
 | `not_allowed` | 403 | a member, without the right |
@@ -102,8 +102,9 @@ A contract that nobody can test is only advice. Two tests, usable on their own:
 
 1. **The database:** `scalars-db attack`.
 2. **The front:** `scalars-db front`, a test that is pointed at an address and tries bad tokens, missing audience,
-   wrong issuer, double headers, a header that claims to be somebody, a change from another site,
-   a key change, and a request for estimated counts. It knows nothing of the gateway behind the address.
+   wrong issuer, double headers, a header that claims to be somebody, and a request for estimated
+   counts. Not built yet: a change from another site, which only matters for a gateway with cookies.
+   A key change is tested beside it, by `scripts/front-zitadel.sh`. It knows nothing of the gateway behind the address.
 
 As in Kubernetes' Gateway API: a small core that everybody must pass, extras named apart, and
 a result that counts for one version of the contract.

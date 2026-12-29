@@ -53,16 +53,17 @@ of the platform `contract/scalars-access-1.md`; why in the design of that day.
 - `access.minServers`: raise it when Postgres publishes a hole in row rules.
 - The tests make the roles `scalars_test_owner` and `scalars_test_user` on the test
   servers and leave them there.
-- Estimated counts tell about other workspaces, and row rules can't stop it. The
-  contract says who must refuse them; the PostgREST page should bring a
-  `db-pre-request` function that does, tested with a real PostgREST.
+- Estimated counts tell about other workspaces, and row rules can't stop it.
+  PostgREST 18.0 refuses them by itself; `front` checks.
+- `docs/postgrest/` holds the settings that people copy. `scalarsdb_http_test.go`
+  (tag `http`, needs Docker) runs PostgREST and Caddy with those very files;
+  `scripts/front-zitadel.sh` does it with a real Zitadel, not in CI.
 - Known, deferred: a signed-in role whose name holds `scalars_api` or
   `scalars_access` breaks `drift`; `roles` of a member given as a nested array works
-  but reads badly in `member_log`; `external` (a central service for orgs and members); `check`
-  doesn't warn yet about field names PostgREST can't filter by.
+  but reads badly in `member_log`; `external` (a central service for orgs and members);
+  `front` doesn't test gateways with cookies yet.
 
-Next: the PostgREST page and the test `front`, Studio's side of access, then
-`api-gateway`. Each has its own plan.
+Next: Studio's side of access, then `api-gateway`. Each has its own plan.
 
 ## Running the tests
 
@@ -74,6 +75,7 @@ Integration tests need Postgres 16 and 18 (start Docker Desktop first):
     export SCALARS_DB_TEST_URL=postgres://postgres:postgres@localhost:54316/postgres
     export SCALARS_DB_TEST_URL_18=postgres://postgres:postgres@localhost:54318/postgres
     go test -tags=integration ./...
+    go test -tags=http -run '^TestHTTP' .    # the API over HTTP; half a minute
 
 A test whose URL is unset is skipped. Each test makes its own database and
 drops it. CI runs the same against `postgres:16` and `postgres:18`.

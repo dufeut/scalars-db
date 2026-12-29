@@ -43,6 +43,10 @@ For projects with access rules ([docs/access.md](docs/access.md)):
     scalars-db api-roles --user-role <r> --owner <login>    print the SQL that prepares a server and a database
     scalars-db roles     <file> [--check]                   make the roles those of the file, or only compare
     scalars-db attack    <bundle> --roles <file>            try to get past the rules of an empty database, and undo it
+    scalars-db front     <address> --workspace <id>         test the API that runs: tokens, workspaces, counts
+
+[docs/postgrest.md](docs/postgrest.md) makes an API of such a database with
+PostgREST.
 
 `plan` and `plan-rollback` mark each revision that needs `--confirm-destroy`
 with ` (destructive)` after its name, and say below it which tables and columns
@@ -157,8 +161,8 @@ second line when the error belongs to a revision. Codes: `invalid_bundle`,
 `duplicate_values`, `enum_value_removed`, `unsupported_server`, `lock_timeout`,
 `table_locked`, `sql_failed`; with access rules also `api_role_missing`,
 `api_identity_missing`, `api_not_prepared`, `server_too_old`, `invalid_roles`,
-`role_in_use`, `attack_needs_empty`, `attack_needs_sample` and
-`access_needs_empty_table`.
+`role_in_use`, `attack_needs_empty`, `attack_needs_sample`,
+`front_needs_an_answer` and `access_needs_empty_table`.
 
 `table_locked` means the app or another session was using the table, or that
 Postgres ended a deadlock with it by cancelling the run's statement. The wait

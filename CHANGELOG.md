@@ -19,6 +19,14 @@
   18.7 or newer. See `docs/access.md`.
 - Added: `drift` reports row rules, rights, functions and views changed by hand,
   in a project with access rules.
+- Added: `docs/postgrest.md`, an API with PostgREST and Caddy, with tested
+  settings and a script that keeps the sign-in service's keys up to date.
+- Added: the command `front`, which tests what stands before the database of an
+  API that runs.
+- Added: `api-roles --issuer`, for tokens that name no database role, and a limit
+  of 10 s for each request of the signed-in role, unless you set another.
+- Added: in a project with access rules, `check` warns of field names that
+  PostgREST can't filter by.
 - Fixed: a field that is only `"link"`, without a target, crashed `check`. It is
   refused.
 - Changed: installs scalars 0.12.0. An `email` column refuses capitals.

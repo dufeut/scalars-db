@@ -1,0 +1,86 @@
+# An API as docs/postgrest.md describes it, with a real Zitadel as the sign-in
+# service. scripts/front-zitadel.sh starts it, tests it and throws it away, so
+# the passwords here are not secrets.
+name: scalars-front
+
+services:
+  db: # for the app and for Zitadel
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: app
+    ports: ["127.0.0.1::5432"]
+    volumes: ["shared:/shared:ro"]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 1s
+      retries: 60
+
+  zitadel:
+    image: ghcr.io/zitadel/zitadel:${ZITADEL_VERSION:-v4.22.1}
+    command: start-from-init --masterkey only-for-tests-0123456789abcdefg
+    environment:
+      ZITADEL_EXTERNALDOMAIN: zitadel.test
+      ZITADEL_EXTERNALPORT: 8080
+      ZITADEL_EXTERNALSECURE: "false"
+      ZITADEL_TLS_ENABLED: "false"
+      ZITADEL_DATABASE_POSTGRES_HOST: db
+      ZITADEL_DATABASE_POSTGRES_DATABASE: zitadel
+      ZITADEL_DATABASE_POSTGRES_USER_USERNAME: zitadel
+      ZITADEL_DATABASE_POSTGRES_USER_PASSWORD: test
+      ZITADEL_DATABASE_POSTGRES_USER_SSL_MODE: disable
+      ZITADEL_DATABASE_POSTGRES_ADMIN_USERNAME: postgres
+      ZITADEL_DATABASE_POSTGRES_ADMIN_PASSWORD: test
+      ZITADEL_DATABASE_POSTGRES_ADMIN_SSL_MODE: disable
+      ZITADEL_FIRSTINSTANCE_PATPATH: /shared/admin.pat
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: admin
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: admin
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE: "2100-01-01T00:00:00Z"
+    networks:
+      default: { aliases: [zitadel.test] }
+    ports: ["127.0.0.1::8080"]
+    volumes: ["shared:/shared"]
+    healthcheck:
+      test: [CMD, /app/zitadel, ready]
+      interval: 2s
+      timeout: 10s
+      retries: 90
+    depends_on:
+      db: { condition: service_healthy }
+
+  keys: # gets Zitadel's public keys, now and every 5 minutes
+    image: postgres:18-alpine
+    command: [sh, -c, "while true; do sh /etc/postgrest/keys.sh http://zitadel.test:8080/oauth/v2/keys /keys/jwks.json; sleep 300; done"]
+    init: true
+    environment:
+      PGRST_DB_URI: &uri postgres://app_user_login:test@db:5432/app
+      ALLOW_HTTP: 1 # for this test only
+    volumes: ["./docs/postgrest:/etc/postgrest:ro", "keys:/keys"]
+    healthcheck:
+      test: [CMD, test, -s, /keys/jwks.json]
+      interval: 1s
+      retries: 30
+
+  postgrest: # has no port to the outside
+    image: postgrest/postgrest:v18.0
+    command: [postgrest, /etc/postgrest/postgrest.conf]
+    environment:
+      PGRST_DB_URI: *uri
+      PGRST_JWT_AUD: ${AUDIENCE:-}
+    volumes: ["./docs/postgrest:/etc/postgrest:ro", "keys:/etc/postgrest-keys:ro"]
+    depends_on:
+      keys: { condition: service_healthy }
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    environment:
+      SITE_ADDRESS: ":80"
+      POSTGREST: postgrest:3000
+    volumes: ["./docs/postgrest:/etc/caddy:ro"]
+    ports: ["127.0.0.1::80"]
+    depends_on: [postgrest]
+
+volumes:
+  keys:
+  shared: # in memory, and writable for each image's own user
+    driver_opts: { type: tmpfs, device: tmpfs, o: mode=1777 }

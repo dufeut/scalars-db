@@ -111,7 +111,7 @@ and any view, table or function beside the models that `app_user`, or
 
 ## Using it from a program
 
-PostgREST does this by itself. A program of your own does the same three
+PostgREST does this by itself: [postgrest.md](postgrest.md). A program of your own does the same three
 things in each transaction, after it has checked the token's signature:
 
 ```sql
@@ -149,7 +149,7 @@ From the commands:
 
 | Error | What to do |
 | --- | --- |
-| `api_role_missing` | run the SQL of `api-roles`, or pass `--user-role` |
+| `api_role_missing` | run the SQL of `api-roles`, or pass `--user-role`; from `api-roles` itself: a name is too long for a role |
 | `api_identity_missing` | pass `--issuer` and `--audience` |
 | `api_not_prepared` | the signed-in role could walk around the rules; the message says how. Run the SQL of `api-roles` again |
 | `server_too_old` | update Postgres within its major version |
@@ -158,15 +158,17 @@ From the commands:
 | `role_in_use` | somebody still has a role that the file no longer has |
 | `attack_needs_empty` | use a fresh database |
 | `attack_needs_sample` | give a value in the samples file |
+| `front_needs_an_answer` | give `front` an address, token and workspace that answer with a row |
 
 ## What is not protected
 
 - **Postgres's estimates count the rows of all workspaces.** Whoever can ask for
-  them learns about how many rows others have, and, by trying, which values. In
-  PostgREST that is the header `Prefer: count=planned` or `count=estimated`, and
-  the media type for query plans. Refuse both headers in front of it, and leave
-  `db-plan-enabled` off. `count=exact` is safe. A program of your own must not
-  pass on `EXPLAIN`.
+  them learns about how many rows others have, and, by trying, which values.
+  PostgREST 18.0 and newer refuse to give them (`db-count-allowed`,
+  `db-plan-enabled`: leave both as they are); older ones and other engines may
+  not, so refuse them in front: `Prefer: count=planned` and `count=estimated`,
+  and the media type for query plans. `count=exact` is safe. A program of your
+  own must not pass on `EXPLAIN`.
 - **Whoever has the owner's login, or that of the API engine, can be anybody.**
   Both are secrets.
 - A function you write that runs with the owner's rights (`SECURITY DEFINER`)
@@ -177,5 +179,5 @@ From the commands:
 - One org alone can't be restored from a backup.
 - A filter on a decimal, or for text inside a text, uses no index beside row
   rules: it reads all rows of the workspace.
-- PostgREST can't filter by a field called `order`, `select`, `limit`,
-  `offset`, `and`, `or`, `not`, `on_conflict` or `columns`.
+- PostgREST can't filter by a field with one of eight names, such as `limit`;
+  `check` warns of them. See [postgrest.md](postgrest.md#5-asking).
