@@ -1,0 +1,1809 @@
+{
+  "format": "scalars-migrations/1",
+  "project": {
+    "id": "id-1",
+    "name": "Expenses"
+  },
+  "from": null,
+  "to": {
+    "version": 3,
+    "checksum": "5b64cc4b76fb0a957529f27e89195fb36860fb08a7798720fd8d9539eacc5b36"
+  },
+  "base": {},
+  "revisions": [
+    {
+      "revision": "001",
+      "version": 1,
+      "name": "create_expenses",
+      "message": "Create expenses",
+      "createdAt": "2026-01-01T00:00:48.000Z",
+      "scalarsVersion": "0.13.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "project"
+          },
+          "key": "access",
+          "to": "workspace"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "project"
+          },
+          "key": "id_default",
+          "to": "uuidv7"
+        },
+        {
+          "kind": "add_domain",
+          "name": "expenses",
+          "contents": {}
+        },
+        {
+          "kind": "add_model",
+          "domain": "expenses",
+          "name": "expense",
+          "definition": {},
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "title",
+          "definition": {
+            "type": "string",
+            "min": 1,
+            "max": 200
+          },
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "spent_on",
+          "definition": "date",
+          "index": 1
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "category",
+          "definition": {
+            "type": "enum",
+            "values": [
+              "travel",
+              "food",
+              "equipment",
+              "other"
+            ]
+          },
+          "index": 2
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "amount_cents",
+          "definition": {
+            "type": "int64",
+            "gt": 0
+          },
+          "index": 3
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "currency",
+          "definition": "currency",
+          "index": 4
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "comment",
+          "definition": {
+            "type": "text",
+            "nullable": true
+          },
+          "index": 5
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "status",
+          "definition": {
+            "type": "enum",
+            "values": [
+              "draft",
+              "submitted",
+              "approved",
+              "rejected"
+            ]
+          },
+          "index": 6
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "created_at",
+          "definition": "date_time",
+          "index": 7
+        },
+        {
+          "kind": "add_model",
+          "domain": "expenses",
+          "name": "decision",
+          "definition": {},
+          "index": 1
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "decision",
+          "name": "expense",
+          "definition": {
+            "type": "link",
+            "to": "expense",
+            "$db": {
+              "on_delete": "cascade"
+            }
+          },
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "decision",
+          "name": "decision",
+          "definition": {
+            "type": "enum",
+            "values": [
+              "approved",
+              "rejected"
+            ]
+          },
+          "index": 1
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "decision",
+          "name": "amount_cents",
+          "definition": "int64",
+          "index": 2
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "decision",
+          "name": "comment",
+          "definition": {
+            "type": "text",
+            "nullable": true
+          },
+          "index": 3
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "decision",
+          "name": "created_at",
+          "definition": "date_time",
+          "index": 4
+        },
+        {
+          "kind": "add_model",
+          "domain": "expenses",
+          "name": "payment",
+          "definition": {},
+          "index": 2
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "payment",
+          "name": "expense",
+          "definition": {
+            "type": "link",
+            "to": "expense",
+            "one": true
+          },
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "payment",
+          "name": "paid_on",
+          "definition": "date",
+          "index": 1
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "payment",
+          "name": "created_at",
+          "definition": "date_time",
+          "index": 2
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "category"
+          },
+          "key": "default",
+          "to": "other"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "currency"
+          },
+          "key": "default",
+          "to": "USD"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "status"
+          },
+          "key": "default",
+          "to": "draft"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "status"
+          },
+          "key": "set",
+          "to": "later"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "status"
+          },
+          "key": "moves",
+          "to": {
+            "draft": [
+              "submitted"
+            ],
+            "submitted": [
+              "draft"
+            ],
+            "rejected": [
+              "draft",
+              "submitted"
+            ]
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "created_at"
+          },
+          "key": "default",
+          "to": "now"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "created_at"
+          },
+          "key": "set",
+          "to": "never"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "expense"
+          },
+          "key": "change",
+          "to": {
+            "status": [
+              "draft"
+            ]
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "expense"
+          },
+          "key": "delete",
+          "to": {
+            "status": [
+              "draft",
+              "rejected"
+            ]
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "expense"
+          },
+          "key": "set",
+          "to": "once"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "decision"
+          },
+          "key": "set",
+          "to": "once"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "amount_cents"
+          },
+          "key": "set",
+          "to": "once"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "amount_cents"
+          },
+          "key": "matches",
+          "to": "expense.amount_cents"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "comment"
+          },
+          "key": "set",
+          "to": "once"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "created_at"
+          },
+          "key": "default",
+          "to": "now"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "created_at"
+          },
+          "key": "set",
+          "to": "never"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "decision"
+          },
+          "key": "add",
+          "to": {
+            "expense.status": [
+              "submitted"
+            ],
+            "expense.created_by": "others"
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "decision"
+          },
+          "key": "then",
+          "to": {
+            "expense.status": "decision"
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "decision"
+          },
+          "key": "delete",
+          "to": "never"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "payment",
+            "field": "expense"
+          },
+          "key": "set",
+          "to": "once"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "payment",
+            "field": "paid_on"
+          },
+          "key": "set",
+          "to": "once"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "payment",
+            "field": "created_at"
+          },
+          "key": "default",
+          "to": "now"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "payment",
+            "field": "created_at"
+          },
+          "key": "set",
+          "to": "never"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "payment"
+          },
+          "key": "add",
+          "to": {
+            "expense.status": [
+              "approved"
+            ]
+          }
+        }
+      ],
+      "down": [
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "payment"
+          },
+          "key": "add",
+          "from": {
+            "expense.status": [
+              "approved"
+            ]
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "payment",
+            "field": "created_at"
+          },
+          "key": "set",
+          "from": "never"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "payment",
+            "field": "created_at"
+          },
+          "key": "default",
+          "from": "now"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "payment",
+            "field": "paid_on"
+          },
+          "key": "set",
+          "from": "once"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "payment",
+            "field": "expense"
+          },
+          "key": "set",
+          "from": "once"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "decision"
+          },
+          "key": "delete",
+          "from": "never"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "decision"
+          },
+          "key": "then",
+          "from": {
+            "expense.status": "decision"
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "decision"
+          },
+          "key": "add",
+          "from": {
+            "expense.status": [
+              "submitted"
+            ],
+            "expense.created_by": "others"
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "created_at"
+          },
+          "key": "set",
+          "from": "never"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "created_at"
+          },
+          "key": "default",
+          "from": "now"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "comment"
+          },
+          "key": "set",
+          "from": "once"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "amount_cents"
+          },
+          "key": "matches",
+          "from": "expense.amount_cents"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "amount_cents"
+          },
+          "key": "set",
+          "from": "once"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "decision"
+          },
+          "key": "set",
+          "from": "once"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "decision",
+            "field": "expense"
+          },
+          "key": "set",
+          "from": "once"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "expense"
+          },
+          "key": "delete",
+          "from": {
+            "status": [
+              "draft",
+              "rejected"
+            ]
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "expense"
+          },
+          "key": "change",
+          "from": {
+            "status": [
+              "draft"
+            ]
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "created_at"
+          },
+          "key": "set",
+          "from": "never"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "created_at"
+          },
+          "key": "default",
+          "from": "now"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "status"
+          },
+          "key": "moves",
+          "from": {
+            "draft": [
+              "submitted"
+            ],
+            "submitted": [
+              "draft"
+            ],
+            "rejected": [
+              "draft",
+              "submitted"
+            ]
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "status"
+          },
+          "key": "set",
+          "from": "later"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "status"
+          },
+          "key": "default",
+          "from": "draft"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "currency"
+          },
+          "key": "default",
+          "from": "USD"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "field",
+            "domain": "expenses",
+            "model": "expense",
+            "field": "category"
+          },
+          "key": "default",
+          "from": "other"
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "payment",
+          "name": "created_at",
+          "definition": "date_time",
+          "index": 2
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "payment",
+          "name": "paid_on",
+          "definition": "date",
+          "index": 1
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "payment",
+          "name": "expense",
+          "definition": {
+            "type": "link",
+            "to": "expense",
+            "one": true
+          },
+          "index": 0
+        },
+        {
+          "kind": "remove_model",
+          "domain": "expenses",
+          "name": "payment",
+          "definition": {},
+          "index": 2
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "decision",
+          "name": "created_at",
+          "definition": "date_time",
+          "index": 4
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "decision",
+          "name": "comment",
+          "definition": {
+            "type": "text",
+            "nullable": true
+          },
+          "index": 3
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "decision",
+          "name": "amount_cents",
+          "definition": "int64",
+          "index": 2
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "decision",
+          "name": "decision",
+          "definition": {
+            "type": "enum",
+            "values": [
+              "approved",
+              "rejected"
+            ]
+          },
+          "index": 1
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "decision",
+          "name": "expense",
+          "definition": {
+            "type": "link",
+            "to": "expense",
+            "$db": {
+              "on_delete": "cascade"
+            }
+          },
+          "index": 0
+        },
+        {
+          "kind": "remove_model",
+          "domain": "expenses",
+          "name": "decision",
+          "definition": {},
+          "index": 1
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "created_at",
+          "definition": "date_time",
+          "index": 7
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "status",
+          "definition": {
+            "type": "enum",
+            "values": [
+              "draft",
+              "submitted",
+              "approved",
+              "rejected"
+            ]
+          },
+          "index": 6
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "comment",
+          "definition": {
+            "type": "text",
+            "nullable": true
+          },
+          "index": 5
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "currency",
+          "definition": "currency",
+          "index": 4
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "amount_cents",
+          "definition": {
+            "type": "int64",
+            "gt": 0
+          },
+          "index": 3
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "category",
+          "definition": {
+            "type": "enum",
+            "values": [
+              "travel",
+              "food",
+              "equipment",
+              "other"
+            ]
+          },
+          "index": 2
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "spent_on",
+          "definition": "date",
+          "index": 1
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "expense",
+          "name": "title",
+          "definition": {
+            "type": "string",
+            "min": 1,
+            "max": 200
+          },
+          "index": 0
+        },
+        {
+          "kind": "remove_model",
+          "domain": "expenses",
+          "name": "expense",
+          "definition": {},
+          "index": 0
+        },
+        {
+          "kind": "remove_domain",
+          "name": "expenses",
+          "contents": {}
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "project"
+          },
+          "key": "id_default",
+          "from": "uuidv7"
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "project"
+          },
+          "key": "access",
+          "from": "workspace"
+        }
+      ],
+      "risk": {
+        "up": [
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          []
+        ],
+        "down": [
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [],
+          [],
+          []
+        ]
+      },
+      "snapshot": {
+        "$db": {
+          "access": "workspace",
+          "id_default": "uuidv7"
+        },
+        "expenses": {
+          "expense": {
+            "$db": {
+              "change": {
+                "status": [
+                  "draft"
+                ]
+              },
+              "delete": {
+                "status": [
+                  "draft",
+                  "rejected"
+                ]
+              }
+            },
+            "title": {
+              "type": "string",
+              "min": 1,
+              "max": 200
+            },
+            "spent_on": "date",
+            "category": {
+              "type": "enum",
+              "values": [
+                "travel",
+                "food",
+                "equipment",
+                "other"
+              ],
+              "$db": {
+                "default": "other"
+              }
+            },
+            "amount_cents": {
+              "type": "int64",
+              "gt": 0
+            },
+            "currency": {
+              "type": "currency",
+              "$db": {
+                "default": "USD"
+              }
+            },
+            "comment": {
+              "type": "text",
+              "nullable": true
+            },
+            "status": {
+              "type": "enum",
+              "values": [
+                "draft",
+                "submitted",
+                "approved",
+                "rejected"
+              ],
+              "$db": {
+                "default": "draft",
+                "set": "later",
+                "moves": {
+                  "draft": [
+                    "submitted"
+                  ],
+                  "submitted": [
+                    "draft"
+                  ],
+                  "rejected": [
+                    "draft",
+                    "submitted"
+                  ]
+                }
+              }
+            },
+            "created_at": {
+              "type": "date_time",
+              "$db": {
+                "default": "now",
+                "set": "never"
+              }
+            }
+          },
+          "decision": {
+            "$db": {
+              "add": {
+                "expense.status": [
+                  "submitted"
+                ],
+                "expense.created_by": "others"
+              },
+              "then": {
+                "expense.status": "decision"
+              },
+              "delete": "never"
+            },
+            "expense": {
+              "type": "link",
+              "to": "expense",
+              "$db": {
+                "on_delete": "cascade",
+                "set": "once"
+              }
+            },
+            "decision": {
+              "type": "enum",
+              "values": [
+                "approved",
+                "rejected"
+              ],
+              "$db": {
+                "set": "once"
+              }
+            },
+            "amount_cents": {
+              "type": "int64",
+              "$db": {
+                "set": "once",
+                "matches": "expense.amount_cents"
+              }
+            },
+            "comment": {
+              "type": "text",
+              "nullable": true,
+              "$db": {
+                "set": "once"
+              }
+            },
+            "created_at": {
+              "type": "date_time",
+              "$db": {
+                "default": "now",
+                "set": "never"
+              }
+            }
+          },
+          "payment": {
+            "$db": {
+              "add": {
+                "expense.status": [
+                  "approved"
+                ]
+              }
+            },
+            "expense": {
+              "type": "link",
+              "to": "expense",
+              "one": true,
+              "$db": {
+                "set": "once"
+              }
+            },
+            "paid_on": {
+              "type": "date",
+              "$db": {
+                "set": "once"
+              }
+            },
+            "created_at": {
+              "type": "date_time",
+              "$db": {
+                "default": "now",
+                "set": "never"
+              }
+            }
+          }
+        }
+      },
+      "checksum": "328320a2461f0912def5a6a0d4d882c9eb8d152ef9b2ca06cbcb3e56cf647db6"
+    },
+    {
+      "revision": "002",
+      "version": 2,
+      "name": "rename_status_to_state",
+      "message": "Rename status to state",
+      "createdAt": "2026-01-01T00:00:50.000Z",
+      "scalarsVersion": "0.13.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "rename_field",
+          "domain": "expenses",
+          "model": "expense",
+          "from": "status",
+          "to": "state",
+          "rewrites": []
+        }
+      ],
+      "down": [
+        {
+          "kind": "rename_field",
+          "domain": "expenses",
+          "model": "expense",
+          "from": "state",
+          "to": "status",
+          "rewrites": [],
+          "reversed": true
+        }
+      ],
+      "risk": {
+        "up": [
+          []
+        ],
+        "down": [
+          []
+        ]
+      },
+      "snapshot": {
+        "$db": {
+          "access": "workspace",
+          "id_default": "uuidv7"
+        },
+        "expenses": {
+          "expense": {
+            "$db": {
+              "change": {
+                "state": [
+                  "draft"
+                ]
+              },
+              "delete": {
+                "state": [
+                  "draft",
+                  "rejected"
+                ]
+              }
+            },
+            "title": {
+              "type": "string",
+              "min": 1,
+              "max": 200
+            },
+            "spent_on": "date",
+            "category": {
+              "type": "enum",
+              "values": [
+                "travel",
+                "food",
+                "equipment",
+                "other"
+              ],
+              "$db": {
+                "default": "other"
+              }
+            },
+            "amount_cents": {
+              "type": "int64",
+              "gt": 0
+            },
+            "currency": {
+              "type": "currency",
+              "$db": {
+                "default": "USD"
+              }
+            },
+            "comment": {
+              "type": "text",
+              "nullable": true
+            },
+            "state": {
+              "type": "enum",
+              "values": [
+                "draft",
+                "submitted",
+                "approved",
+                "rejected"
+              ],
+              "$db": {
+                "default": "draft",
+                "set": "later",
+                "moves": {
+                  "draft": [
+                    "submitted"
+                  ],
+                  "submitted": [
+                    "draft"
+                  ],
+                  "rejected": [
+                    "draft",
+                    "submitted"
+                  ]
+                }
+              }
+            },
+            "created_at": {
+              "type": "date_time",
+              "$db": {
+                "default": "now",
+                "set": "never"
+              }
+            }
+          },
+          "decision": {
+            "$db": {
+              "add": {
+                "expense.state": [
+                  "submitted"
+                ],
+                "expense.created_by": "others"
+              },
+              "then": {
+                "expense.state": "decision"
+              },
+              "delete": "never"
+            },
+            "expense": {
+              "type": "link",
+              "to": "expense",
+              "$db": {
+                "on_delete": "cascade",
+                "set": "once"
+              }
+            },
+            "decision": {
+              "type": "enum",
+              "values": [
+                "approved",
+                "rejected"
+              ],
+              "$db": {
+                "set": "once"
+              }
+            },
+            "amount_cents": {
+              "type": "int64",
+              "$db": {
+                "set": "once",
+                "matches": "expense.amount_cents"
+              }
+            },
+            "comment": {
+              "type": "text",
+              "nullable": true,
+              "$db": {
+                "set": "once"
+              }
+            },
+            "created_at": {
+              "type": "date_time",
+              "$db": {
+                "default": "now",
+                "set": "never"
+              }
+            }
+          },
+          "payment": {
+            "$db": {
+              "add": {
+                "expense.state": [
+                  "approved"
+                ]
+              }
+            },
+            "expense": {
+              "type": "link",
+              "to": "expense",
+              "one": true,
+              "$db": {
+                "set": "once"
+              }
+            },
+            "paid_on": {
+              "type": "date",
+              "$db": {
+                "set": "once"
+              }
+            },
+            "created_at": {
+              "type": "date_time",
+              "$db": {
+                "default": "now",
+                "set": "never"
+              }
+            }
+          }
+        }
+      },
+      "checksum": "cb0368e730555e78f8eb340a6fce1b0e26e336d030fb4b3de2f4773973822ab7"
+    },
+    {
+      "revision": "003",
+      "version": 3,
+      "name": "rename_expense_to_claim",
+      "message": "Rename expense to claim",
+      "createdAt": "2026-01-01T00:00:52.000Z",
+      "scalarsVersion": "0.13.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "rename_model",
+          "domain": "expenses",
+          "from": "expense",
+          "to": "claim",
+          "rewrites": [
+            {
+              "at": {
+                "domain": "expenses",
+                "model": "decision",
+                "field": "expense",
+                "path": [
+                  "to"
+                ]
+              },
+              "from": "expense",
+              "to": "claim"
+            },
+            {
+              "at": {
+                "domain": "expenses",
+                "model": "payment",
+                "field": "expense",
+                "path": [
+                  "to"
+                ]
+              },
+              "from": "expense",
+              "to": "claim"
+            }
+          ]
+        }
+      ],
+      "down": [
+        {
+          "kind": "rename_model",
+          "domain": "expenses",
+          "from": "claim",
+          "to": "expense",
+          "rewrites": [
+            {
+              "at": {
+                "domain": "expenses",
+                "model": "decision",
+                "field": "expense",
+                "path": [
+                  "to"
+                ]
+              },
+              "from": "expense",
+              "to": "claim"
+            },
+            {
+              "at": {
+                "domain": "expenses",
+                "model": "payment",
+                "field": "expense",
+                "path": [
+                  "to"
+                ]
+              },
+              "from": "expense",
+              "to": "claim"
+            }
+          ],
+          "reversed": true
+        }
+      ],
+      "risk": {
+        "up": [
+          []
+        ],
+        "down": [
+          []
+        ]
+      },
+      "snapshot": {
+        "$db": {
+          "access": "workspace",
+          "id_default": "uuidv7"
+        },
+        "expenses": {
+          "claim": {
+            "$db": {
+              "change": {
+                "state": [
+                  "draft"
+                ]
+              },
+              "delete": {
+                "state": [
+                  "draft",
+                  "rejected"
+                ]
+              }
+            },
+            "title": {
+              "type": "string",
+              "min": 1,
+              "max": 200
+            },
+            "spent_on": "date",
+            "category": {
+              "type": "enum",
+              "values": [
+                "travel",
+                "food",
+                "equipment",
+                "other"
+              ],
+              "$db": {
+                "default": "other"
+              }
+            },
+            "amount_cents": {
+              "type": "int64",
+              "gt": 0
+            },
+            "currency": {
+              "type": "currency",
+              "$db": {
+                "default": "USD"
+              }
+            },
+            "comment": {
+              "type": "text",
+              "nullable": true
+            },
+            "state": {
+              "type": "enum",
+              "values": [
+                "draft",
+                "submitted",
+                "approved",
+                "rejected"
+              ],
+              "$db": {
+                "default": "draft",
+                "set": "later",
+                "moves": {
+                  "draft": [
+                    "submitted"
+                  ],
+                  "submitted": [
+                    "draft"
+                  ],
+                  "rejected": [
+                    "draft",
+                    "submitted"
+                  ]
+                }
+              }
+            },
+            "created_at": {
+              "type": "date_time",
+              "$db": {
+                "default": "now",
+                "set": "never"
+              }
+            }
+          },
+          "decision": {
+            "$db": {
+              "add": {
+                "expense.state": [
+                  "submitted"
+                ],
+                "expense.created_by": "others"
+              },
+              "then": {
+                "expense.state": "decision"
+              },
+              "delete": "never"
+            },
+            "expense": {
+              "type": "link",
+              "to": "claim",
+              "$db": {
+                "on_delete": "cascade",
+                "set": "once"
+              }
+            },
+            "decision": {
+              "type": "enum",
+              "values": [
+                "approved",
+                "rejected"
+              ],
+              "$db": {
+                "set": "once"
+              }
+            },
+            "amount_cents": {
+              "type": "int64",
+              "$db": {
+                "set": "once",
+                "matches": "expense.amount_cents"
+              }
+            },
+            "comment": {
+              "type": "text",
+              "nullable": true,
+              "$db": {
+                "set": "once"
+              }
+            },
+            "created_at": {
+              "type": "date_time",
+              "$db": {
+                "default": "now",
+                "set": "never"
+              }
+            }
+          },
+          "payment": {
+            "$db": {
+              "add": {
+                "expense.state": [
+                  "approved"
+                ]
+              }
+            },
+            "expense": {
+              "type": "link",
+              "to": "claim",
+              "one": true,
+              "$db": {
+                "set": "once"
+              }
+            },
+            "paid_on": {
+              "type": "date",
+              "$db": {
+                "set": "once"
+              }
+            },
+            "created_at": {
+              "type": "date_time",
+              "$db": {
+                "default": "now",
+                "set": "never"
+              }
+            }
+          }
+        }
+      },
+      "checksum": "5b64cc4b76fb0a957529f27e89195fb36860fb08a7798720fd8d9539eacc5b36"
+    }
+  ]
+}

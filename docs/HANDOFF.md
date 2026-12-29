@@ -139,8 +139,7 @@ plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.
 
 **Next:**
 
-1. Studio learns the settings of a status. Until then its own rename doesn't follow the names inside them, so a bundle in which
-   Studio renamed such a field won't match its snapshot, and is refused.
+1. Studio carries these settings since 2026-12-29; `contract/db-cases.json` holds both to the same verdicts. A new rule needs cases there.
 2. Whose the linked row is, beyond `"others"`: who asked sees the public replies to their own ticket.
 3. Studio's side of access; `api-gateway`. More ideas: `docs/research/2026-12-29-ideas-to-take.md`.
 
