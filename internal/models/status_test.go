@@ -271,6 +271,9 @@ func TestStatusFollowsRenames(t *testing.T) {
 	}{
 		"the status": {expenses, fmt.Sprintf(renameField, "expenses", "expense"), "status", "state", "",
 			[]string{`{"status":`, `{"state":`, `"status":{"type"`, `"state":{"type"`, `expense.status`, `expense.state`}},
+		"the status, with a result called others": {changed(t, expenses, `"expense.status":"decision"`, `"expense.status":"others"`, `"decision":{"type"`, `"others":{"type"`),
+			fmt.Sprintf(renameField, "expenses", "expense"), "status", "state", "",
+			[]string{`{"status":`, `{"state":`, `"status":{"type"`, `"state":{"type"`, `expense.status`, `expense.state`}},
 		"the link": {expenses, fmt.Sprintf(renameField, "expenses", "decision"), "expense", "bill", "",
 			[]string{`expense.status`, `bill.status`, `expense.created_by`, `bill.created_by`, `expense.amount_cents`, `bill.amount_cents`, `"expense":{"type":"link"`, `"bill":{"type":"link"`}},
 		"the field of then": {expenses, fmt.Sprintf(renameField, "expenses", "decision"), "decision", "verdict", "",
@@ -353,7 +356,9 @@ func TestStatusRemoval(t *testing.T) {
 		return err
 	}
 	alone := changed(t, expenses, `"$db":{"change":{"status":["draft"]},"delete":{"status":["draft","rejected"]}},`, ``, `,"since":{"status":["approved","rejected"]}`, ``)
+	onlyThen := changed(t, alone, `"expense.status":["submitted"],`, ``, `"expense.status":"decision"`, `"expense.status":"others"`, `"decision":{"type"`, `"others":{"type"`)
 	for _, c := range []struct{ file, d, m, field, say string }{
+		{onlyThen, "expenses", "expense", "status", `"expenses:decision" uses it in "then"; change that first`},
 		{alone, "expenses", "expense", "status", `"expenses:decision" uses it in "add"; change that first`},
 		{expenses, "expenses", "expense", "status", `"expenses:expense" uses it in "change"; change that first`},
 		{expenses, "expenses", "expense", "amount_cents", `"expenses:decision.amount_cents" uses it in "matches"; change that first`},

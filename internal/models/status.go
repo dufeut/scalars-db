@@ -640,7 +640,8 @@ func eachStatusName(f *jsonx.Object, see func(statusPlace, ref) ref) error {
 				return out
 			}
 			def, _ := model.Get(link)
-			if to := Resolve(f, d, def, none); to.Kind == Link && v != any(others) { // others is about a column, not a field
+			aColumn := p.key == addKey && field == createdBy && v == any(others) // not a field of that name
+			if to := Resolve(f, d, def, none); to.Kind == Link && !aColumn {
 				field = see(p, ref{to.Domain, to.Model, field}).field
 			}
 			return out + "." + field
