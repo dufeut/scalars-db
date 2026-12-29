@@ -278,6 +278,13 @@ func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 					continue
 				}
 				place := d + ":" + m + "." + name
+				if has(db, defaultKey) {
+					if err := checkDefault(f, d, m, name, cat); err != nil {
+						return err
+					}
+					db = db.Clone()
+					db.Delete(defaultKey)
+				}
 				if err := checkSettings(db, place, func(k string) []string {
 					if virtual {
 						return nil

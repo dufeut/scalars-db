@@ -94,10 +94,17 @@ func SetOf(f *jsonx.Object, d, m, name string, cat *catalog.Catalog) string {
 		return ""
 	}
 	s, _ := mustGet(db, setKey).(string)
-	if !slices.Contains(fieldValues(f, d, def, setKey, cat), s) || s != SetOnce && !IsNullable(f, d, def, cat) {
+	if !slices.Contains(fieldValues(f, d, def, setKey, cat), s) || s != SetOnce && !startsWithout(f, d, m, name, cat) {
 		return ""
 	}
 	return s
+}
+
+// startsWithout reports whether a row can be added that doesn't give the field.
+func startsWithout(f *jsonx.Object, d, m, name string, cat *catalog.Catalog) bool {
+	def, _ := getModel(f, d, m).Get(name)
+	_, ok := DefaultOf(f, d, m, name, cat)
+	return ok || IsNullable(f, d, def, cat)
 }
 
 func isText(r Resolved) bool { return r.Kind == Plain && r.Type.Name == "string" }
@@ -167,8 +174,8 @@ func checkModelAccess(f *jsonx.Object, d, m string, model *jsonx.Object, cat *ca
 			if !IsTable(model) || access != AccessWorkspace {
 				return refuse(at, "$db %q is only for a field of a model with access %q", setKey, AccessWorkspace)
 			}
-			if s := mustGet(fdb, setKey); s != any(SetOnce) && !IsNullable(f, d, def, cat) {
-				return refuse(at, "$db %q = %q: there are no default values, so a field that a new row can't have must be nullable", setKey, s)
+			if s := mustGet(fdb, setKey); s != any(SetOnce) && !startsWithout(f, d, m, name, cat) {
+				return refuse(at, "$db %q = %q: a field that a new row can't have must be nullable or have a %q", setKey, s, defaultKey)
 			}
 		}
 		if access == "" || !IsTable(model) {

@@ -49,6 +49,10 @@ Postgres generator are recorded in
   roles may do is in a file of its own, `scalars-roles-1.schema.json`. Tokens that an API
   must refuse, for the command `front`, are in one too,
   `scalars-front-1.schema.json`.
+- `default` in the `$db` of a field is the value of a new row that doesn't give it: a
+  string, number or boolean, as the field's own values are written. `db-settings.json`
+  lists only the special words: `now` on a `date_time` is the time of the request, on a
+  `date` its day in UTC. It never changes rows that are there; `backfill` does.
 - `backfill` on `add_field` and `change_field` is the value for rows that
   already exist. scalars has already checked it against the field's type.
 

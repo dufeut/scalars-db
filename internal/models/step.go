@@ -278,6 +278,15 @@ func ParseStep(o *jsonx.Object) (Step, error) {
 					*side.dst, *side.set = v, true
 					continue
 				}
+				if s.Target.Field != "" && s.Key == defaultKey {
+					switch v.(type) {
+					case string, json.Number, bool:
+					default:
+						r.fail(side.k, "a string, a number, true or false")
+					}
+					*side.dst, *side.set = v, true
+					continue
+				}
 				str, isStr := v.(string)
 				if !isStr {
 					r.fail(side.k, "a string")
