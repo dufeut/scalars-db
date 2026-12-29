@@ -19,6 +19,8 @@ so each app has triggers written by hand. All 13 apps in `backend-template` were
 | another row moves the status | expenses, tickets |
 | rows that nobody deletes | decisions, stock movements, page versions |
 
+What others do, and why we don't take one of them: `docs/research/2026-12-29-status-rules.md`.
+
 The third is the most common, so it is part of this. *Whose* the linked row is ("nobody decides on their own
 expense") isn't: that is the next design.
 
@@ -144,6 +146,7 @@ do something; these settings say *when* it can be done, for everybody.
 | `wrong_status` | 409 | `add`, `change` or `delete` doesn't hold now |
 | `wrong_move` | 409 | `moves` doesn't lead there |
 | `not_ready` | 409 | `needs` isn't met |
+| `needs_read_committed` | 500 | a move with `needs` in a transaction of another isolation level: a mistake of the program, not of the person |
 | Postgres's `42501` | 403 | deleting where `delete` is `"never"` |
 
 The detail names the model, the field, its status and those that are allowed, never another value.
@@ -172,6 +175,8 @@ writes `decision` again.
   expenses. Each looks up by workspace and id together.
 - The linked row is locked while it is looked at: `FOR SHARE`, and with `then` `FOR NO KEY UPDATE`, or two approvers could each
   hold the lock that the other waits for.
+- A move with `needs` is refused unless the transaction is `READ COMMITTED`, Postgres's default. At the stricter levels it can miss a
+  row that was added a moment ago (measured), and `SERIALIZABLE` helps only if everybody uses it.
 - `"delete": "never"` is no trigger: the right to delete isn't granted.
 - No trigger names a column in its definition (`UPDATE OF`, `WHEN`), so none stops Postgres from dropping a field.
 
@@ -205,6 +210,7 @@ expenses app must keep that trigger.
 - **Contract:** the seven keys in `db-settings.json` and in the format's page; `set_db` steps can hold objects; the errors in
   `scalars-access-1.md`.
 - **`check`** refuses each misuse above with the place and the reason, also a value that the enum doesn't have.
+  It warns of a status that no move, `then` or default leads to.
 - **Renames** of a field, model or domain rename it in these settings too, in the same step, also in *other*
   models. Removing a field that one names is refused, as with `unique`. Between the steps of a revision they may not fit; its
   end must.
@@ -236,6 +242,18 @@ expenses app must keep that trigger.
 
 `then` covers one app of the 13, fewer than the principle asks for. It is in because the owner chose to approve by a
 record, and without it every such app needs a trigger.
+
+## Open, for the owner
+
+**Nobody decides on their own expense, now or later?** It was left for the next design, on whose the linked row is. The research says to
+take this one case now: Frappe refuses self-approval by default. It would be one more condition, on the linked row's `created_by`:
+
+```json
+"add": { "expense.status": ["submitted"], "expense.created_by": "others" }
+```
+
+The person who adds the decision may not be the one who added the expense, `owner` included. A row that a program added is nobody's, so
+anybody may decide on it. Only `"others"`, only in `add`. Not tried yet.
 
 ## Not in this
 
