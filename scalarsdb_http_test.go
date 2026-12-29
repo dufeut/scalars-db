@@ -695,3 +695,45 @@ func TestHTTPDefaults(t *testing.T) {
 		post("two at once, without asking for defaults", two, 400, "23502", "Prefer", give)
 	})
 }
+
+// Saving over somebody else, as docs/access.md says to prevent it: the time goes
+// back as the text that was read.
+func TestHTTPLastChange(t *testing.T) {
+	const add = `[{"kind":"set_db","target":{"level":"project"},"key":"access","to":"workspace"},{"kind":"set_db","target":{"level":"project"},"key":"id_default","to":"uuidv7"},{"kind":"add_domain","name":"wiki","contents":%s}]`
+	const drop = `[{"kind":"remove_domain","name":"wiki","contents":%s},{"kind":"set_db","target":{"level":"project"},"key":"id_default","from":"uuidv7"},{"kind":"set_db","target":{"level":"project"},"key":"access","from":"workspace"}]`
+	const page = `{"page":{"title":"string",
+		"updated_at":{"type":"date_time","$db":{"set":"never","last_change":["title"]}},
+		"updated_by":{"type":"string","nullable":true,"$db":{"set":"never","last_change":["title"]}}}}`
+	raw := bundletest.Make("wiki", [2]string{fmt.Sprintf(add, page), fmt.Sprintf(drop, page)})
+	roles := []byte(`{"format":"scalars-roles/1","roles":{"writer":{"*":"full"}}}`)
+	onApp(t, raw, roles, nil, func(t *testing.T, a *app) {
+		sam := a.join("sam", "writer")
+		id := a.add(a.ann, "wiki_page", `{"title":"first"}`)
+		read := func(token string) (at, by string) {
+			got := a.want("reading", token, "GET", "/wiki_page?select=updated_at,updated_by&id=eq."+id, "", 200, nil)
+			var rows []map[string]string
+			if err := json.Unmarshal([]byte(got.Body), &rows); err != nil || len(rows) != 1 {
+				t.Fatalf("%s: %v", got.Body, err)
+			}
+			return rows[0]["updated_at"], rows[0]["updated_by"]
+		}
+		was, by := read(sam)
+		if !strings.Contains(was, "+") {
+			t.Fatalf("a time without a +, which this is about: %s", was)
+		}
+		save := func(at string) string {
+			return "/wiki_page?id=eq." + id + "&updated_at=eq." + strings.ReplaceAll(at, "+", "%2B")
+		}
+		back := []string{"Prefer", "return=representation"}
+		a.want("the first to save", sam, "PATCH", save(was), `{"title":"sam's"}`, 200, []string{`"title":"sam's"`}, back...)
+		if got := a.want("the second", a.ann, "PATCH", save(was), `{"title":"ann's"}`, 200, nil, back...); strings.TrimSpace(got.Body) != "[]" {
+			t.Errorf("the second saved: %s", got.Body)
+		}
+		now, who := read(a.ann)
+		if now == was || who == by || who == "" {
+			t.Errorf("after sam: %s by %s, before %s by %s", now, who, was, by)
+		}
+		a.want("after reading again", a.ann, "PATCH", save(now), `{"title":"ann's"}`, 200, []string{`"title":"ann's"`}, back...)
+		a.want("writing the person", sam, "PATCH", "/wiki_page?id=eq."+id, `{"updated_by":"ann"}`, 403, []string{"42501"})
+	})
+}
