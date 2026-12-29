@@ -63,7 +63,7 @@ func statusTriggers(s *physical.Schema, t *physical.Table, schema string) []stat
 		}})
 	}
 	// Whoever row rules bind is bound here too, and nobody else: not the owner's
-	// login, nor what Postgres itself does for a link.
+	// login, nor what Postgres itself does for a link, nor a then.
 	bound := fmt.Sprintf(" WHEN (pg_catalog.row_security_active(%s::pg_catalog.regclass))", text(fullName(t)))
 	add(rulesTrigger, "BEFORE UPDATE OR DELETE", bound, " SECURITY DEFINER", w.rules())
 	add(sinceTrigger, "BEFORE INSERT OR UPDATE", "", "", w.since())
@@ -554,6 +554,8 @@ func (w *statusWriter) added() string {
 		raise("changed", "PT409", "changed_meanwhile")
 	}
 	if r.Then != nil {
+		// As the owner, so neither moves nor change of the linked row counts: it is
+		// add that says when, and that reaches one link.
 		of := statusOwner(w.s, w.t, r.Then.Link)
 		w.line(1, "UPDATE %s r SET %s = %s::text WHERE %s = %s AND %s = %s;", fullName(of), physical.Quote(of.Column(r.Then.Status).Name), column("NEW", w.t, r.Then.From),
 			column("r", of, physical.WorkspaceKey), column("NEW", w.t, physical.WorkspaceKey), column("r", of, "id"), w.ref(r.Then.Link, "NEW"))

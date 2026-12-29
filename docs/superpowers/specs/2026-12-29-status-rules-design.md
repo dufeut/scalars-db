@@ -118,8 +118,9 @@ program added is nobody's, so anybody can.
 **`change`** looks at the row **as it was before the request**.
 
 - The row's own fields that it names, here `status`, are free of its own conditions, or a status could never move; `moves` is for
-  those. A condition on a linked row holds for every field: under a locked parent nothing of the row can be changed. So a submitted
-  expense can go back to `draft`, and be edited in the next request, but not both in one.
+  those. So a submitted expense can go back to `draft`, and be edited in the next request, but not both in one.
+- A condition on a linked row holds for every field: under a locked parent nothing of the row can be changed by a request on it
+  (a `then` is another way, see there).
 - Sending the value that is there already is no change.
 - With a link, both the row it led to and the one it leads to now must allow it.
 
@@ -139,8 +140,10 @@ There must be exactly one such link. No rows at all is fine. The model below mus
 status, without the status that needs something; otherwise an empty answer could be added a moment later.
 
 **`then`** names a required enum field of the model with `"set": "once"`, all of whose values are statuses. The link is required.
-The model must also have `add` on the same status: that says from where. It isn't bound by `moves`, as it is the other way to
-reach a status. It can't lead to a status with `needs`. Where a `needs` looks at the status that it moves, it can make a row ready but not
+The model must also have `add` on the same status: that says from where. It isn't bound by `moves`, nor by the linked row's `change`, as it is
+the other way to reach a status; only by its own `add`, which reaches one link. So if an expense has `"change": { "period.open": [true] }` and its
+period is closed, a request can't change its status, but a decision still approves it. Who wants that stricter writes an ordinary trigger.
+It can't lead to a status with `needs`. Where a `needs` looks at the status that it moves, it can make a row ready but not
 undo that: it is refused if `add` allows a value that is enough and the field has one that isn't.
 
 **`since`** is filled in when the status enters the list, kept while it stays in it, and emptied when it leaves. Only entering and

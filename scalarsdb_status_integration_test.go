@@ -602,6 +602,22 @@ func TestDecision(t *testing.T) {
 		wantClosed(t, s.pool)
 		noDrift(t, s.pool, raw)
 	})
+	// A then is bound by its own add alone, not by change of the row that it moves.
+	t.Run("in a closed period", func(t *testing.T) {
+		raw := inWorkspaces(`{"period":{"open":"boolean"},
+			"expense":{"$db":{"change":{"period.open":[true]}},"period":{"type":"link","to":"period"},
+				"status":{"type":"enum","values":["submitted","approved"],"$db":{"default":"submitted","set":"later","moves":{"submitted":["approved"]}}}},
+			"decision":{"$db":{"add":{"expense.status":["submitted"]},"then":{"expense.status":"decision"}},
+				"expense":{"type":"link","to":"expense","$db":{"set":"once"}},"decision":{"type":"enum","values":["approved"],"$db":{"set":"once"}}}}`)
+		onBoth(t, func(t *testing.T, env string) {
+			s := newStatusDB(t, env, raw, nil)
+			s.owner(`INSERT INTO d_period (workspace_id, id, open) VALUES ($ws, #30, true), ($ws, #31, false)`)
+			s.owner(`INSERT INTO d_expense (workspace_id, id, period_id) VALUES ($ws, #10, #30), ($ws, #11, #31)`)
+			s.try("boss", 1, `UPDATE d_expense SET status = 'approved' WHERE id = #10`)
+			s.try("boss", wrongStatus, `UPDATE d_expense SET status = 'approved' WHERE id = #11`)
+			s.try("boss", 1, `INSERT INTO d_decision (expense_id, decision) VALUES (#11, 'approved')`, `SELECT FROM d_expense WHERE id = #11 AND status = 'approved'`)
+		})
+	})
 }
 
 // Errors come in their order also when each is about another row.
