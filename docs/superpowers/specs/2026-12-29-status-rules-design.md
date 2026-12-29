@@ -220,7 +220,7 @@ decided. The rules cost about 0.04 ms for each row changed (50,000 rows: 0.2 s w
 | App | In JSON | Stays SQL or differs |
 | --- | --- | --- |
 | expenses | frozen when submitted or approved, moves, decisions, payments only on approved ones, decisions stay, nobody decides on their own, the amount is the one they saw | editing a rejected one takes two requests |
-| inspections | finished ones and their answers frozen, every answer has a result, no archived template, `finished_at` | at least one answer; copying the template's questions |
+| inspections | finished ones and their answers frozen, every answer has a result, no archived template, `finished_at` | at least one answer; a `problem` needs a comment; copying the template's questions |
 | work orders | done only when the list is, closed ones' items and materials frozen, `closed_at` | none |
 | assets, hiring | no loan of a retired asset, no application to a closed opening | none |
 | tickets | `solved_at` | a reply sets `open` or `waiting`, by who wrote it |

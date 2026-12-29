@@ -125,9 +125,24 @@ An inspection that finishes only when every question is answered, and is then a 
 | `matches` | field | a new row must send the value that this field of the linked row has now |
 | `since` | `date_time` field | since when the status is one of these; empty while it isn't. Also without access rules, and for every login |
 
+What each needs, or `check` refuses it:
+
+- All but `since` need a model with access `workspace`; for `then` and `"others"` the linked model too.
+- `moves`: a required enum with `"set": "later"`, or a new row could start anywhere.
+- `then`: a required link, a required enum whose values are all statuses there, both with `"set": "once"`, and an `add` on the same
+  status. It can't lead to a status with `needs`, nor undo what a `needs` further up asks for.
+- `matches`: `"set": "once"` on the field and on its link, and two fields of the same type, each stored in one column and
+  not as JSON. `"others"`: `"set": "once"` on its link.
+- `needs`: a required enum; in the model below exactly one link to this model, and `add` and `change` on this very status,
+  neither allowing the one that needs something. The field below may be empty; that isn't ready.
+- `since`: a nullable `date_time`, with `"set": "never"` where the model has access `workspace`, and only fields of the row itself.
+
+How they work:
+
 - `status` is a field of the row itself, `expense.status` one of the row that its link `expense` leads to, one link
   away and no further. The fields are required enums and booleans. Several must all hold; there is no "or". An
   empty link has nothing to check.
+- `add` is also checked when the link of a row that is there is changed to another row.
 - `"<link>.created_by": "others"`, only in `add`: nobody adds a row to what they added themselves.
 - **`change` looks at the row as it was before the request.** The status itself stays free, as `moves` is for it: a
   submitted expense goes back to `draft` in one request, and is edited in the next. Sending the

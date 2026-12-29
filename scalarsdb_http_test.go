@@ -535,19 +535,26 @@ func (a *app) add(token, table, body string) string {
 	return parts[3]
 }
 
-// refused is an error of a rule on a status, as people get it.
+// join takes a person into the workspace with a role, and returns a token.
+func (a *app) join(who, role string) string {
+	a.t.Helper()
+	for _, p := range [][2]string{{"org_members", `{"org_id":"` + a.org + `","user_id":"` + who + `","role":"member"}`}, {"members", `{"workspace_id":"` + a.ws + `","user_id":"` + who + `","roles":["` + role + `"]}`}} {
+		wantAnswer(a.t, p[0], a.Do("POST", a.Front+"/"+p[0], a.ann, p[1], "Content-Profile", accessSchema), 201, "")
+	}
+	return a.Token(map[string]any{"sub": who})
+}
+
+// refused is an error of a rule on a status, as people get it, with all of its
+// details.
 func refused(message, details string) []string {
-	return []string{`"message":"` + message + `"`, `"details":"` + strings.ReplaceAll(details, `"`, `\"`)}
+	return []string{`"message":"` + message + `"`, `"details":"` + strings.ReplaceAll(details, `"`, `\"`) + `"`}
 }
 
 func TestHTTPStatus(t *testing.T) {
 	t.Run("expenses", func(t *testing.T) {
 		raw, roles := bundletest.App("expenses")
 		onApp(t, raw, roles, nil, func(t *testing.T, a *app) {
-			for _, p := range [][2]string{{"org_members", `{"org_id":"` + a.org + `","user_id":"sam","role":"member"}`}, {"members", `{"workspace_id":"` + a.ws + `","user_id":"sam","roles":["member"]}`}} {
-				wantAnswer(t, p[0], a.Do("POST", a.Front+"/"+p[0], a.ann, p[1], "Content-Profile", accessSchema), 201, "")
-			}
-			sam := a.Token(map[string]any{"sub": "sam"})
+			sam := a.join("sam", "member")
 			const spent = `{"title":"%s","spent_on":"2026-01-01","amount_cents":700}`
 			sent, draft := a.add(sam, "expenses_expense", fmt.Sprintf(spent, "sent")), a.add(sam, "expenses_expense", fmt.Sprintf(spent, "draft"))
 			anns := a.add(a.ann, "expenses_expense", fmt.Sprintf(spent, "ann's"))
@@ -558,29 +565,26 @@ func TestHTTPStatus(t *testing.T) {
 			const submit = `{"status":"submitted"}`
 
 			a.want("submit", sam, "PATCH", at(sent), submit, 204, nil)
-			a.want("a change of what is submitted", sam, "PATCH", at(sent), `{"title":"x"}`, 409, refused("wrong_status", `expenses:expense: "status" is "submitted"`))
-			a.want("approving by hand", sam, "PATCH", at(sent), `{"status":"approved"}`, 409, refused("wrong_move", `expenses:expense: "status" is "submitted"`))
+			a.want("a change of what is submitted", sam, "PATCH", at(sent), `{"title":"x"}`, 409, refused("wrong_status", `expenses:expense: "status" is "submitted", and "change" of expenses:expense allows only "draft"`))
+			a.want("approving by hand", sam, "PATCH", at(sent), `{"status":"approved"}`, 409, refused("wrong_move", `expenses:expense: "status" is "submitted", and "moves" of expenses:expense allows only "draft"`))
 			none := a.want("a decision without the right", sam, "POST", "/expenses_decision", decide(sent, 700), 403, []string{`"message":"not_allowed"`})
 			if strings.Contains(none.Body, "submitted") {
 				t.Error("tells the status: ", none)
 			}
-			a.want("a decision on a draft", a.ann, "POST", "/expenses_decision", decide(draft, 700), 409, refused("wrong_status", `expenses:expense: "status" is "draft"`))
-			other := a.want("another amount", a.ann, "POST", "/expenses_decision", decide(sent, 600), 409, refused("changed_meanwhile", ""))
-			if !strings.Contains(other.Body, "amount_cents") || strings.Contains(other.Body, "700") {
-				t.Error("must name the field and not its value: ", other)
-			}
+			a.want("a decision on a draft", a.ann, "POST", "/expenses_decision", decide(draft, 700), 409, refused("wrong_status", `expenses:expense: "status" is "draft", and "add" of expenses:decision allows only "submitted"`))
+			a.want("another amount", a.ann, "POST", "/expenses_decision", decide(sent, 600), 409, refused("changed_meanwhile", `expenses:decision: "amount_cents" is not what "amount_cents" of expenses:expense is now`))
 			a.want("submit ann's", a.ann, "PATCH", at(anns), submit, 204, nil)
-			a.want("one's own", a.ann, "POST", "/expenses_decision", decide(anns, 700), 403, refused("not_your_own", "expenses:expense"))
-			a.want("a payment before the decision", a.ann, "POST", "/expenses_payment", `{"expense_id":"`+sent+`","paid_on":"2026-01-02"}`, 409, refused("wrong_status", `expenses:expense: "status" is "submitted"`))
+			a.want("one's own", a.ann, "POST", "/expenses_decision", decide(anns, 700), 403, refused("not_your_own", `expenses:expense: "created_by" is yourself, and "add" of expenses:decision allows only "others"`))
+			a.want("a payment before the decision", a.ann, "POST", "/expenses_payment", `{"expense_id":"`+sent+`","paid_on":"2026-01-02"}`, 409, refused("wrong_status", `expenses:expense: "status" is "submitted", and "add" of expenses:payment allows only "approved"`))
 
 			a.want("the decision", a.ann, "POST", "/expenses_decision", decide(sent, 700), 201, nil)
 			a.want("the expense follows", sam, "GET", at(sent)+"&select=status", "", 200, []string{`[{"status":"approved"}]`})
-			a.want("a second decision", a.ann, "POST", "/expenses_decision", decide(sent, 700), 409, refused("wrong_status", `expenses:expense: "status" is "approved"`))
+			a.want("a second decision", a.ann, "POST", "/expenses_decision", decide(sent, 700), 409, refused("wrong_status", `expenses:expense: "status" is "approved", and "add" of expenses:decision allows only "submitted"`))
 			a.want("deleting a decision", a.ann, "DELETE", "/expenses_decision?expense_id=eq."+sent, "", 403, []string{"42501"})
 			a.want("the payment", a.ann, "POST", "/expenses_payment", `{"expense_id":"`+sent+`","paid_on":"2026-01-02"}`, 201, nil)
 
 			// Two of sam's, one of them locked.
-			a.want("many", sam, "PATCH", "/expenses_expense?title=neq.x", `{"comment":"x"}`, 409, refused("wrong_status", `expenses:expense: "status" is "approved"`))
+			a.want("many", sam, "PATCH", "/expenses_expense?title=neq.x", `{"comment":"x"}`, 409, refused("wrong_status", `expenses:expense: "status" is "approved", and "change" of expenses:expense allows only "draft"`))
 			a.want("none changed", sam, "GET", "/expenses_expense?comment=not.is.null", "", 200, []string{"[]"})
 			a.want("the draft alone", sam, "PATCH", at(draft), `{"comment":"x"}`, 204, nil)
 
@@ -600,7 +604,8 @@ func TestHTTPStatus(t *testing.T) {
 	})
 
 	t.Run("inspections", func(t *testing.T) {
-		plain, roles := bundletest.App("inspections")
+		plain, _ := bundletest.App("inspections")
+		roles := []byte(`{"format":"scalars-roles/1","roles":{"own":{"*":{"read":"all","add":"all","change":"own"}}}}`)
 		// A unique title besides, as an upsert needs something to find a row by
 		// that the API may write.
 		var b struct {
@@ -628,28 +633,43 @@ func TestHTTPStatus(t *testing.T) {
 		onApp(t, raw, roles, prepare, func(t *testing.T, a *app) {
 			const finish = `{"status":"finished"}`
 			old := a.add(a.ann, "inspections_template", `{"name":"old","archived":true}`)
-			a.want("an archived template", a.ann, "POST", "/inspections_inspection", `{"title":"x","template_id":"`+old+`"}`, 409, refused("wrong_status", `inspections:template: "archived" is "true"`))
+			a.want("an archived template", a.ann, "POST", "/inspections_inspection", `{"title":"x","template_id":"`+old+`"}`, 409, refused("wrong_status", `inspections:template: "archived" is "true", and "add" of inspections:inspection allows only "false"`))
 			id := a.add(a.ann, "inspections_inspection", `{"title":"one"}`)
 			this, answer := "/inspections_inspection?id=eq."+id, `{"inspection_id":"`+id+`","question":"ok?"}`
 			a.add(a.ann, "inspections_answer", answer)
-			a.want("too early", a.ann, "PATCH", this, finish, 409, refused("not_ready", `inspections:inspection: "status" is "draft"`))
+			a.want("too early", a.ann, "PATCH", this, finish, 409, refused("not_ready", `inspections:inspection: "status" is "draft", and "finished" needs "result" of every inspections:answer below to be one of "ok", "problem", "not_applicable"`))
 			a.want("the answer", a.ann, "PATCH", "/inspections_answer?inspection_id=eq."+id, `{"result":"ok"}`, 204, nil)
-			a.want("at another level", a.ann, "POST", "/rpc/finish_strictly", `{"inspection":"`+id+`"}`, 500, refused("needs_read_committed", `inspections:inspection: "status"`))
+			a.want("at another level", a.ann, "POST", "/rpc/finish_strictly", `{"inspection":"`+id+`"}`, 500, refused("needs_read_committed", `inspections:inspection: "status" can become "finished" only in a transaction that is READ COMMITTED`))
 			a.want("finish", a.ann, "PATCH", this, finish, 204, nil)
 			a.want("since when", a.ann, "GET", this+"&finished_at=not.is.null&select=status", "", 200, []string{`[{"status":"finished"}]`})
-			locked := refused("wrong_status", `inspections:inspection: "status" is "finished"`)
-			a.want("a change", a.ann, "PATCH", this, `{"place":"x"}`, 409, locked)
-			a.want("one more answer", a.ann, "POST", "/inspections_answer", answer, 409, locked)
-			a.want("another answer", a.ann, "PATCH", "/inspections_answer?inspection_id=eq."+id, `{"result":"problem"}`, 409, locked)
+			locked := func(key, of string) []string {
+				return refused("wrong_status", `inspections:inspection: "status" is "finished", and "`+key+`" of inspections:`+of+` allows only "draft"`)
+			}
+			a.want("a change", a.ann, "PATCH", this, `{"place":"x"}`, 409, locked("change", "inspection"))
+			a.want("one more answer", a.ann, "POST", "/inspections_answer", answer, 409, locked("add", "answer"))
+			a.want("another answer", a.ann, "PATCH", "/inspections_answer?inspection_id=eq."+id, `{"result":"problem"}`, 409, locked("change", "answer"))
 
 			a.add(a.ann, "inspections_inspection", `{"title":"two"}`)
-			upsert := func(what, title string, status int, parts []string) {
+			upsert := func(what, token, title, more string, status int, parts ...string) {
 				t.Helper()
-				a.want(what, a.ann, "POST", "/inspections_inspection?on_conflict=workspace_id,title", `{"title":"`+title+`","place":"there"}`, status, parts, "Prefer", "resolution=merge-duplicates")
+				a.want(what, token, "POST", "/inspections_inspection?on_conflict=workspace_id,title", `{"title":"`+title+`","place":"there"`+more+`}`, status, parts, "Prefer", "resolution=merge-duplicates")
 			}
-			upsert("an upsert into a draft", "two", 200, nil)
-			upsert("an upsert into a finished one", "one", 409, locked)
-			a.want("which changed", a.ann, "GET", "/inspections_inspection?place=eq.there&select=title", "", 200, []string{`[{"title":"two"}]`})
+			upsert("an upsert into a draft", a.ann, "two", "", 200)
+			upsert("an upsert into a finished one", a.ann, "one", "", 409, locked("change", "inspection")...)
+			// Every field of the body is written in both cases, so each needs both rights.
+			const once = `,"template_id":null`
+			upsert("a field that is given once", a.ann, "two", once, 403, "42501")
+			upsert("the same with a new row", a.ann, "three", once, 403, "42501")
+			// Ann's rows aren't sam's to change: PATCH passes them by, an upsert fails,
+			// and doesn't say that one of them is locked.
+			sam := a.join("sam", "own")
+			a.want("a PATCH of somebody else's", sam, "PATCH", "/inspections_inspection?title=in.(one,two)", `{"place":"sam's"}`, 204, nil)
+			for _, title := range []string{"one", "two"} {
+				upsert("an upsert into somebody else's "+title, sam, title, "", 403, "42501", "row-level security")
+			}
+			upsert("sam's own, new", sam, "sam's", "", 201)
+			upsert("sam's own, there", sam, "sam's", "", 200)
+			a.want("which changed", a.ann, "GET", "/inspections_inspection?place=eq.there&title=neq.sam's&select=title", "", 200, []string{`[{"title":"two"}]`})
 		})
 	})
 }

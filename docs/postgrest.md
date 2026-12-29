@@ -146,8 +146,12 @@ What doesn't work:
 
 - **Add-or-change in one request** (`Prefer: resolution=merge-duplicates`) by `id` is
   refused with `42501`, as nobody may write `id` or `workspace_id` of a row that
-  is there. Send a `POST`, or a `PATCH` for one that exists. It works by a `unique` field that may be changed, without
-  an `id`: `?on_conflict=workspace_id,code`. A row that is there is then bound as in a `PATCH`.
+  is there. Send a `POST`, or a `PATCH` for one that exists. It can work by a `unique` field,
+  without an `id`: `?on_conflict=workspace_id,code`. Two things to know:
+  - Postgres wants the right to write every field of the body both in a new row and in one that is there. With one field
+    that has `set`, such as `"set": "once"`, the whole request is refused (`42501`), also when the row is new.
+  - A row that is there but isn't the person's to change is refused too (`42501`), where a `PATCH` skips it. One that a
+    [rule on a status](access.md#rules-on-a-status) locks gives `wrong_status`, as in a `PATCH`.
 - **A field called `limit`, `offset`, `columns` or `on_conflict` as a filter is
   ignored without a word**, also in a `DELETE`. `order`, `select`, `and` and
   `or` give 400. Write `and=(limit.eq.5)`. `scalars-db check` warns of such

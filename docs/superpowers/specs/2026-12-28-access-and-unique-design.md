@@ -155,8 +155,8 @@ What the check taught that nobody had asked for: a setting for a first value was
 files, were not part of it.
 
 **Since 2026-12-29** the first three rows of the table and these triggers are written too, as rules on a status
-(`2026-12-29-status-rules-design.md`). Two things differ: an inspection without answers can be finished, and editing a
-rejected expense takes two requests. The test now has 152 cases, also from the triggers; 143 come out the same.
+(`2026-12-29-status-rules-design.md`). The test now has 152 cases, also from the
+triggers; 143 come out the same. The other nine are marked there, each with why.
 
 `attack` tries `own`, `created_by` and `set`, and notices each when it is broken on purpose.
 

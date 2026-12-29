@@ -98,7 +98,6 @@ may not fit, and later would refuse the rows an app adds while a backfill runs. 
 - Optional, for later: adding several rows at once whose fields differ needs `?columns=` and
   `Prefer: missing=default` (`docs/postgrest.md`). The gateway or a small client library could
   add both by itself, so that nobody has to know.
-- Known: a setting of a field that scalars doesn't have, such as `min`, is ignored without a word.
 
 **Rules on a status (2026-12-29):** `add`, `change`, `delete`, `then` on a model; `moves`, `needs`, `matches`, `since` on a
 field. For users `docs/access.md`, "Rules on a status"; why in `docs/superpowers/specs/2026-12-29-status-rules-design.md`; the
@@ -116,7 +115,8 @@ plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.
 - Decided while building: under a locked parent nothing of a row changes by a request, its own status neither; a `then` is bound neither by `moves` nor by
   the linked row's `change`; a `then` that could undo what a `needs` asks for is refused.
 - Not said by the settings, seen in the three apps: at least one row below; what compares two fields of a row; editing a
-  rejected expense in the request that makes it a draft; a reply that moves its ticket by who wrote it.
+  rejected expense in the request that makes it a draft; a reply that moves its ticket by who wrote it; copying the
+  template's questions into a new inspection.
 - Known: `attack` can't try `needs_read_committed`, as it is one transaction, and sees only that the function changed. It tries one
   allowed and one forbidden value for each condition, and warns of what it can't try.
 - Known: two approvers at the same instant can get `40P01` when the status is part of a `unique`.
@@ -149,7 +149,8 @@ A test whose URL is unset is skipped. Each test makes its own database and
 drops it. CI runs the same against `postgres:16` and `postgres:18`.
 
 Fault injection and known issues: `docs/resilience/README.md`,
-`scripts/stress.sh`.
+`scripts/stress.sh`. Its last run (2026-12-29) ended in FAIL on two tests of `scalars-backend`, `TestIdlePoolClosed/pg16` and
+`TestHoldServerHangs/pg18`: both measure time while everything runs at once, and pass alone. `--race` wasn't run since the rules on a status.
 
 ## Releasing
 
