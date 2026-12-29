@@ -103,6 +103,9 @@ func SetOf(f *jsonx.Object, d, m, name string, cat *catalog.Catalog) string {
 // startsWithout reports whether a row can be added that doesn't give the field.
 func startsWithout(f *jsonx.Object, d, m, name string, cat *catalog.Catalog) bool {
 	def, _ := getModel(f, d, m).Get(name)
+	if db, _ := fieldDB(def); db != nil && has(db, lastKey) && isMoment(Resolve(f, d, def, cat)) {
+		return true // a new row is a change too
+	}
 	_, ok := DefaultOf(f, d, m, name, cat)
 	return ok || IsNullable(f, d, def, cat)
 }

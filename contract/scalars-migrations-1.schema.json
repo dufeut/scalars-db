@@ -185,7 +185,8 @@
         "since": {
           "description": "On a date_time: since when these fields of the row have one of these values; empty while they do not.",
           "$ref": "#/$defs/conditions"
-        }
+        },
+        "last_change": { "$ref": "#/$defs/lastChange" }
       },
       "additionalProperties": { "type": "string" }
     },
@@ -223,6 +224,10 @@
       "type": "object",
       "minProperties": 1,
       "additionalProperties": { "$ref": "#/$defs/values" }
+    },
+    "lastChange": {
+      "description": "On a date_time: when one of these fields of the row was last changed; on a string: by whom, empty for a program. `any` is every field that the database does not fill in itself. Renames rename in it.",
+      "oneOf": [{ "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/name" } }, { "const": "any" }]
     },
     "values": {
       "description": "Values of an enum, or true and false.",
@@ -498,7 +503,13 @@
               "properties": { "from": { "$ref": "#/$defs/dbRules" }, "to": { "$ref": "#/$defs/dbRules" } }
             },
             "else": {
-              "properties": { "from": { "$ref": "#/$defs/dbValue" }, "to": { "$ref": "#/$defs/dbValue" } }
+              "if": { "properties": { "key": { "const": "last_change" } } },
+              "then": {
+                "properties": { "from": { "$ref": "#/$defs/lastChange" }, "to": { "$ref": "#/$defs/lastChange" } }
+              },
+              "else": {
+                "properties": { "from": { "$ref": "#/$defs/dbValue" }, "to": { "$ref": "#/$defs/dbValue" } }
+              }
             }
           }
         }

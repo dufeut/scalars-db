@@ -309,6 +309,14 @@ func ParseStep(o *jsonx.Object) (Step, error) {
 					*side.dst, *side.set = v, true
 					continue
 				}
+				if s.Target.Field != "" && s.Key == lastKey {
+					if _, isList := readNames(v); !isList && v != any(lastAny) {
+						r.fail(side.k, "a list of fields, or \"any\"")
+						break
+					}
+					*side.dst, *side.set = v, true
+					continue
+				}
 				str, isStr := v.(string)
 				if !isStr {
 					r.fail(side.k, "a string")

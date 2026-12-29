@@ -136,6 +136,11 @@ func TestStatusMatchesSchema(t *testing.T) {
 		{"field", "matches", `{"a":["b"]}`, false},
 		{"field", "since", conditions, true},
 		{"field", "since", `"status"`, false},
+		{"field", "last_change", `["title","body"]`, true},
+		{"field", "last_change", `"any"`, true},
+		{"field", "last_change", `"all"`, false},
+		{"field", "last_change", `[]`, false},
+		{"field", "last_change", `[["a","b"]]`, false},
 		{"field", "set", `{"a":["b"]}`, false},
 	} {
 		model := `{"$db":{"` + c.key + `":` + c.value + `}}`

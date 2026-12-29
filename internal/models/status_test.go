@@ -420,6 +420,80 @@ func TestThenUnderNeeds(t *testing.T) {
 	}
 }
 
+const pages = `{"$db":{"access":"workspace"},"wiki":{
+	"page":{
+		"title":"string",
+		"body":"text",
+		"position":"int32",
+		"links":{"type":"link","to":"page","many":true},
+		"updated_at":{"type":"date_time","$db":{"set":"never","last_change":["title","body"]}},
+		"updated_by":{"type":"string","nullable":true,"$db":{"set":"never","last_change":["title","body"]}},
+		"touched_at":{"type":"date_time","nullable":true,"$db":{"set":"never","last_change":"any"}}
+	}
+}}`
+
+func TestLastChange(t *testing.T) {
+	text2 := []string{"title", "body"}
+	want := []LastChange{{"updated_at", false, text2}, {"updated_by", true, text2}, {"touched_at", false, nil}}
+	if err := CheckDB(obj(t, pages), catalog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusOf(t, pages, "wiki", "page").Last; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v", got)
+	}
+	for name, f := range map[string]string{
+		"without access":    `{"d":{"m":{"a":"string","at":{"type":"date_time","$db":{"last_change":["a"]}}}}}`,
+		"in a shared model": `{"$db":{"access":"workspace"},"d":{"m":{"$db":{"access":"shared"},"a":"string","at":{"type":"date_time","$db":{"last_change":"any"}}}}}`,
+		"a link to one":     changed(t, pages, `["title","body"]`, `["up"]`, `"position":"int32"`, `"up":{"type":"link","to":"page","nullable":true}`),
+	} {
+		if err := CheckDB(obj(t, f), catalog.Default()); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	const at, by = `"updated_at":{"type":"date_time","$db":{"set":"never","last_change":["title","body"]}}`, `"updated_by":{"type":"string","nullable":true,"$db":{"set":"never","last_change":["title","body"]}}`
+	for _, c := range []struct{ old, new, say string }{
+		{at, `"updated_at":{"type":"date","nullable":true,"$db":{"set":"never","last_change":["title"]}}`, `only a date_time or a string can have it`},
+		{by, `"updated_by":{"type":"string","$db":{"set":"never","last_change":["title"]}}`, `must be nullable`},
+		{at, `"updated_at":{"type":"date_time","$db":{"last_change":["title"]}}`, `needs "set": "never"`},
+		{at, `"updated_at":{"type":"date_time","$db":{"set":"never","default":"now","last_change":["title"]}}`, `can't have a "default"`},
+		{at, `"updated_at":{"type":"date_time","nullable":true,"$db":{"set":"never","since":{"ok":[true]},"last_change":["title"]}},"ok":"boolean"`, `can't have a "since"`},
+		{by, `"updated_by":{"type":"string","nullable":true,"$db":{"set":"never","person":"member","last_change":["title"]}}`, `can't have a "person"`},
+		{at, `"updated_at":{"type":"date_time","$db":{"set":"never","last_change":["nope"]}}`, `there is no field "nope"`},
+		{at, `"updated_at":{"type":"date_time","$db":{"set":"never","last_change":["links"]}}`, `"links" is a link to many`},
+		{at, `"updated_at":{"type":"date_time","$db":{"set":"never","last_change":["updated_at"]}}`, `"updated_at" is filled in by the database`},
+		{at, `"updated_at":{"type":"date_time","$db":{"set":"never","last_change":["touched_at"]}}`, `"touched_at" is filled in by the database`},
+		{at, `"updated_at":{"type":"date_time","$db":{"set":"never","last_change":["title","title"]}}`, `"title" is twice in it`},
+		{at, `"updated_at":{"type":"date_time","$db":{"set":"never","last_change":[]}}`, `it must be a list of fields, or "any"`},
+		{at, `"updated_at":{"type":"date_time","$db":{"set":"never","last_change":"all"}}`, `it must be a list of fields, or "any"`},
+	} {
+		err := CheckDB(obj(t, changed(t, pages, c.old, c.new)), catalog.Default())
+		var e *errs.Error
+		if !errors.As(err, &e) || e.Code != errs.UnsupportedSetting || !strings.Contains(e.Message, c.say) || !strings.HasPrefix(e.Message, "wiki:page.updated_") {
+			t.Errorf("%s: got %v, want %s", c.new, err, c.say)
+		}
+	}
+	if err := CheckDB(obj(t, `{"d":{"m":{"a":"string","by":{"type":"string","nullable":true,"$db":{"last_change":["a"]}}}}}`), catalog.Default()); err == nil || !strings.Contains(err.Error(), "nobody is known") {
+		t.Errorf("a person without access: %v", err)
+	}
+
+	rename := `{"kind":"rename_field","domain":"wiki","model":"page","from":%q,"to":%q,"rewrites":[]%s}`
+	before := text(t, obj(t, pages))
+	got, err := ApplyStep(obj(t, pages), step(t, fmt.Sprintf(rename, "body", "content", "")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := text(t, got); strings.Count(s, `["title","content"]`) != 2 || strings.Contains(s, `"body"`) {
+		t.Errorf("renamed: %s", s)
+	}
+	back, err := ApplyStep(got, step(t, fmt.Sprintf(rename, "content", "body", `,"reversed":true`)))
+	if err != nil || text(t, back) != before {
+		t.Errorf("back: %v, %s", err, text(t, back))
+	}
+	f := obj(t, pages)
+	_, err = ApplyStep(f, Step{Kind: "remove_field", Domain: "wiki", Model: "page", Name: "body", Definition: "text"})
+	wantInvalid(t, err, `"wiki:page.updated_at" uses it in "last_change"; change that first`)
+}
+
 // Between two steps a setting may not fit; it then counts as none.
 func TestStatusBetweenSteps(t *testing.T) {
 	f := changed(t, expenses, `["draft","submitted","approved","rejected"]`, `["draft","sent","approved","rejected"]`)
@@ -455,6 +529,7 @@ func TestSetDBStatus(t *testing.T) {
 		{field, "needs", `{"a":{"x.y":["b"]}}`, `{"a":{"d:x.y":["b"]}}`},
 		{field, "matches", `"l.a"`, `"l.b"`},
 		{field, "since", `{"s":["a"]}`, `{"s":["b"]}`},
+		{field, "last_change", `["a","b"]`, `"any"`},
 	} {
 		file := func(v string) string {
 			switch {
@@ -482,6 +557,7 @@ func TestSetDBStatus(t *testing.T) {
 		set(model, "add", `"to":["a"]`), set(model, "add", `"to":"never"`), set(model, "then", `"to":"f"`),
 		set(model, "delete", `"to":"sometimes"`), set(model, "delete", `"to":true`),
 		set(field, "moves", `"to":"a"`), set(field, "needs", `"to":["a"]`), set(field, "since", `"to":"s"`),
+		set(field, "last_change", `"to":"all"`), set(field, "last_change", `"to":[]`), set(field, "last_change", `"to":[["a","b"]]`),
 	} {
 		_, err := ParseStep(obj(t, s))
 		var e *errs.Error

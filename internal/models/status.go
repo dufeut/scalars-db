@@ -19,13 +19,16 @@ const (
 	needsKey   = "needs"
 	matchesKey = "matches"
 	sinceKey   = "since"
+	lastKey    = "last_change"
+
+	lastAny = "any"
 
 	deleteNever = "never"
 	others      = "others"
 	createdBy   = "created_by"
 )
 
-var statusFieldKeys = []string{movesKey, needsKey, matchesKey, sinceKey}
+var statusFieldKeys = []string{movesKey, needsKey, matchesKey, sinceKey, lastKey}
 
 // Condition is one field that must have one of Values.
 type Condition struct {
@@ -44,6 +47,15 @@ type StatusRules struct {
 	Needs               []Need
 	Matches             []Match
 	Since               []Since
+	Last                []LastChange
+}
+
+// LastChange says that Field is when, or if Who by whom, one of Fields was last
+// changed; nil is any field of the row that the database doesn't fill in.
+type LastChange struct {
+	Field  string
+	Who    bool
+	Fields []string
 }
 
 // Then gives the status of a linked row the value of a field of a new row.
@@ -156,6 +168,11 @@ func readStatus(f *jsonx.Object, d, m string, cat *catalog.Catalog) (rules *Stat
 				rules.Since = append(rules.Since, since...)
 			}
 		}
+		if v, ok := fdb.Get(lastKey); ok {
+			if last, why := r.lastChange(name, def, v); fits(at, lastKey, why) {
+				rules.Last = append(rules.Last, last)
+			}
+		}
 	}
 	return rules, refused, nil
 }
@@ -169,7 +186,8 @@ type statusReader struct {
 	cat   *catalog.Catalog
 }
 
-// whyNone is why the model has no rules on a status, but for since. They bind
+// whyNone is why the model has no rules on a status, but for since and
+// last_change. They bind
 // who comes through the API and may change rows, so nobody in other models.
 func (r *statusReader) whyNone() string {
 	switch {
@@ -652,6 +670,77 @@ func (r *statusReader) since(name string, def, v any) ([]Since, string) {
 	return out, ""
 }
 
+func (r *statusReader) lastChange(name string, def, v any) (LastChange, string) {
+	c := LastChange{Field: name}
+	if !IsTable(r.model) {
+		return c, "the model has no table"
+	}
+	to, inWorkspace := Resolve(r.f, r.d, def, r.cat), AccessOf(r.f, r.d, r.m) == AccessWorkspace
+	switch {
+	case isText(to):
+		c.Who = true
+		if !inWorkspace {
+			return c, fmt.Sprintf("nobody is known in a model without access %q, so it can only be a date_time", AccessWorkspace)
+		}
+		if !IsNullable(r.f, r.d, def, r.cat) {
+			return c, "the field must be nullable, as a program that changes a row is nobody"
+		}
+	case !isMoment(to):
+		return c, "only a date_time or a string can have it"
+	}
+	db, _ := fieldDB(def)
+	for _, key := range []string{defaultKey, sinceKey, personKey} {
+		if db != nil && has(db, key) {
+			return c, fmt.Sprintf("it can't have a %q beside it", key)
+		}
+	}
+	if inWorkspace {
+		if why := r.whyNotSet(name, SetNever, "as the database fills it in"); why != "" {
+			return c, why
+		}
+	}
+	if v == any(lastAny) {
+		return c, ""
+	}
+	fields, ok := readNames(v)
+	if !ok {
+		return c, fmt.Sprintf("it must be a list of fields, or %q", lastAny)
+	}
+	for i, n := range fields {
+		of, there := r.model.Get(n)
+		if !there || isMeta(n) {
+			return c, fmt.Sprintf("there is no field %q", n)
+		}
+		if slices.Contains(fields[:i], n) {
+			return c, fmt.Sprintf("%q is twice in it", n)
+		}
+		if to := Resolve(r.f, r.d, of, r.cat); to.Kind == Link && to.Many {
+			return c, fmt.Sprintf("%q is a link to many, which isn't in the row", n)
+		}
+		if db, _ := fieldDB(of); db != nil && (has(db, lastKey) || has(db, sinceKey)) {
+			return c, fmt.Sprintf("%q is filled in by the database", n)
+		}
+	}
+	c.Fields = fields
+	return c, ""
+}
+
+func isMoment(r Resolved) bool { return r.Kind == Plain && r.Type.Name == "date_time" }
+
+// readNames reads a list of at least one name.
+func readNames(v any) ([]string, bool) {
+	list, _ := v.([]any)
+	out := make([]string, len(list))
+	for i, e := range list {
+		s, ok := e.(string)
+		if !ok {
+			return nil, false
+		}
+		out[i] = s
+	}
+	return out, len(out) > 0
+}
+
 // statusPlace is where a setting on a status is; field is "" for a model's.
 type statusPlace struct{ domain, model, field, key string }
 
@@ -732,6 +821,13 @@ func eachStatusName(f *jsonx.Object, see func(statusPlace, ref) ref) error {
 			}
 			if err := keys(statusPlace{d, m, name, sinceKey}, mustGet(db, sinceKey), path); err != nil {
 				return err
+			}
+			if names, ok := readNames(mustGet(db, lastKey)); ok {
+				to := make([]any, len(names)) // a new list, as a step may hold this one
+				for i, n := range names {
+					to[i] = see(statusPlace{d, m, name, lastKey}, ref{d, m, n}).field
+				}
+				db.Set(lastKey, to)
 			}
 			if s, ok := mustGet(db, matchesKey).(string); ok {
 				db.Set(matchesKey, path(statusPlace{d, m, name, matchesKey}, s, nil))
