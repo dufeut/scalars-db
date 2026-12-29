@@ -1,10 +1,9 @@
 # Access rules, unique fields and model settings: design
 
-Date: 2026-12-28. Status: `scalars` 0.12.0 and `unique` are built. **The part about
-access was revised on 2026-12-28 after research
-(`docs/research/2026-12-28-multi-tenant-access.md` and `2026-12-28-access-contract.md`)
-and waits for the owner's last review.** What changed is listed under "Revision". Nothing
-of access is built.
+Date: 2026-12-28. Status: `scalars` 0.12.0 and `unique` are built. Access is built in
+`scalars-db` as described here, with `docs/access.md` and `docs/postgrest.md`. **"Revision 2"
+changes its JSON, waits for the owner's review, and is not built.** Where the two differ,
+Revision 2 counts.
 
 Three repositories change: `scalars` (emails, kinds of models, files with `$db`),
 `scalars-gui` (Studio: the settings) and `scalars-db` (everything in the database).
@@ -36,6 +35,104 @@ After the research, asked for by the owner:
 11. **Orgs, workspaces and members are tables of the platform, not models of the author's**, the
     same in every app. So a central service can fill them later, and no rule changes.
 
+## Revision 2: the JSON, held against real apps
+
+Before Studio gets an interface for it, the JSON was compared with every rule of the 13 apps in
+`backend-template`. Who is in a workspace and what a role may do can be written. This can't:
+
+| The apps need | How often |
+| --- | --- |
+| only one's own rows: members delete what they made, admins anything | 36 of 45 rules for deleting |
+| a field that is given once and then fixed, such as a reply's ticket | about 20 models |
+| what depends on a status: delete an inspection only while it is a draft | about 10 models |
+| what depends on the linked row: nobody decides on their own expense; a customer sees the replies to their own ticket | 2 apps |
+
+The first two are added now. Nothing is released with access, so nobody's files break.
+
+### Whose rows: the roles file
+
+A line's value is one of the short words, as before, or an object. **The object replaces the list.**
+
+```json
+"agent": {
+  "crm:*": "read",
+  "desk:*": { "read": "all", "add": "all", "change": "all", "delete": "own" }
+}
+```
+
+- The values are `all` and `own`. An action that is left out isn't allowed. `add` is only `all`.
+- `own` is what the person themselves added. Decided by the owner on 2026-12-28: always who
+  created the row. A model that names another field, such as who a ticket is assigned to, can
+  come later without breaking this.
+- `change` and `delete` can't reach further than `read`: `"read": "own", "change": "all"` is refused.
+- Of several roles, the widest counts for each action.
+- Whoever hands out roles needs `all` to give `all`; with `own` one can only give `own`.
+- `$members` and `$workspace` know only `all`.
+
+### Who added a row: `created_by`
+
+Each table with `access: workspace` gets a column `created_by`, beside `workspace_id`. Postgres fills
+it from the token's `sub`; nobody can send or change it, and the API shows it. It is empty for rows
+that a program of the owner's adds, so those are nobody's own. It isn't a link: it stays when the
+person leaves. A field of the author's with that name is refused.
+
+### Given once: a setting of the field
+
+`"$db": { "set": "once" }`, on any field of a model that the API can write. The words are those of the
+app builder in `backend-template`:
+
+| `set` | When adding | Later |
+| --- | --- | --- |
+| left out | yes | yes |
+| `once` | yes | no |
+| `later` | no, it gets its default | yes |
+| `never` | no | no: only the database or a program of the owner's |
+
+It holds for every role, also `owner`, so it belongs to the model and not to the roles. A required
+field without a default can't be `later` or `never`. Changing it needs a migration, which only
+changes rights and touches no rows.
+
+### Rows of the whole org: `access: org`
+
+A fourth choice for a model, beside `workspace`, `shared` and `private`. It needs no new idea: the
+workspace of a request already says which org it is.
+
+| `access` | Whose rows | Example |
+| --- | --- | --- |
+| `workspace` (default) | one workspace's | tickets, invoices |
+| `org` | the org's; all its workspaces see the same | price list, products |
+| `shared` | everybody's, nobody changes them | countries |
+| `private` | nobody's through the API | keys |
+
+- The table gets `org_id` in place of `workspace_id`. The wall is the org.
+- Roles are those the person has in the workspace of the request. **`*` and `domain:*` give no
+  right to such a model; it must be named**, as with `$members`. Otherwise `"*": "full"` in one small
+  workspace would change the rows of all the others.
+- A row of a workspace can link to one of its own org. The other way round is refused, as it would
+  show one workspace's row to the others. `unique` counts within the org.
+- `person: member` means a member of the org there.
+
+**Reserved now, built when an app needs it.** None of the 13 apps has such data, and one of
+their rules is that nothing crosses workspaces. Until then `apply` refuses the word with a message
+that says so. Adding it later changes no existing row. Between workspaces and organizations nothing
+else is planned: no groups of workspaces, no org inside an org.
+
+### Not now, on purpose
+
+- **What depends on a status.** It is about how work moves on, holds for all roles, and grows easily
+  into a language of its own. It gets a design of its own, in the model and not in the roles.
+- **What depends on the linked row.** `others` ("not my own") was considered and doesn't solve it: a
+  decision about an expense is a row of its own, so the rule is about whose expense it is.
+
+Both need a function of the author's until then, or a program.
+
+### How we know that it is enough
+
+Before Studio: the access of `tickets`, `expenses` and `inspections` is written in this JSON, as
+models and a roles file, applied and attacked. These have the hardest rules. What can't be written is
+listed here, rule by rule. `attack` must learn `own`, `created_by` and `set`, each with a hole made on
+purpose that it notices.
+
 ## Goals
 
 - One choice per model says who may reach it. Leaving it out is safe.
@@ -55,8 +152,7 @@ After the research, asked for by the owner:
   tickets") or per field. The first two are prepared, see "Roles".
 - History of changes, except to members and roles. Limits on requests, backups,
   single sign-on per customer, invitations by email.
-- Data that all workspaces of an org share (`access: org`). It can come later without
-  changing existing rows.
+- Data that all workspaces of an org share: designed in Revision 2 (`access: org`), not built.
 - A central service for orgs. How it would write is in the contract; only `local` is built.
 - Libraries or plug-ins for gateways, several identity providers for one app.
 - Running PostgREST or creating passwords.
@@ -190,8 +286,8 @@ The author keeps it in a file beside the bundle:
     scalars-db roles <file> --db <url>            apply it
     scalars-db roles <file> --db <url> --check    show what would change
 
-- `read`; `write` is read, add and change; `full` is also delete. Or a list, such as
-  `["read", "add"]` for somebody who reports but never edits. `none` takes away what a wider
+- `read`; `write` is read, add and change; `full` is also delete. Or an object
+  (Revision 2), for somebody who reports but never edits. `none` takes away what a wider
   line gives. `change` and `delete` need `read`: Postgres changes only rows one may see.
 - The closest line counts: `sales:invoice`, then `sales:*`, then `*`.
 - `$members` is who may add people and hand out roles, `$workspace` who may change its name.
@@ -207,10 +303,7 @@ The author keeps it in a file beside the bundle:
 - Renaming a model renames it here in the same transaction. The file has to follow;
   until then `roles` refuses the old name.
 
-**"Only my own rows" is prepared.** It will be written `"sales:customer": "write own"`.
-Until it is built, `roles` refuses the word `own` with a message that says so. To whom a
-row belongs is decided with the first app that needs it. It becomes one more condition
-in the rule for the roles; the wall stays as it is.
+**"Only my own rows"**: see Revision 2.
 
 **Handing out roles in a workspace** needs the right on `$members`, and then:
 
