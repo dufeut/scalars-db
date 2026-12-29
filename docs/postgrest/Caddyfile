@@ -1,0 +1,13 @@
+# Stands before PostgREST: docs/postgrest.md. From the environment:
+#   SITE_ADDRESS  the API's name, such as api.example.com; Caddy gets a certificate
+#   POSTGREST     where PostgREST is, which nobody else may reach
+{$SITE_ADDRESS:localhost} {
+	# A workspace sent twice becomes "a,b", which is no id, so it is refused.
+	# PostgREST alone would take the first without a word.
+	request_header X-Workspace-Id "{http.request.header.X-Workspace-Id}"
+
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy {$POSTGREST:postgrest:3000}
+}

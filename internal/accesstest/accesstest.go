@@ -51,7 +51,7 @@ func New(t *testing.T, envVar string) (pool, admin *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	pool, admin = testdb.NewOwned(t, envVar, Owner)
-	sql, err := access.RolesSQL(User, Owner, "")
+	sql, err := access.RolesSQL(User, Owner, Iss)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -984,44 +984,46 @@ func TestPlanRollbackPartialRefused(t *testing.T) {
 // making a table virtual drops it, so it needs ConfirmDestroy.
 func TestVirtualModels(t *testing.T) {
 	for _, url := range []string{url16, url18} {
-		pool := testdb.New(t, url)
-		const form = `"form": {"$kind": "virtual", "mail": "email", "note": "string"}`
-		add := js(t, `{"kind": "add_model", "domain": "app", "name": "form", "definition": {"$kind": "virtual", "mail": "email", "note": "string"}, "index": 1}`)
-		remove := js(t, `{"kind": "remove_model", "domain": "app", "name": "form", "definition": {"$kind": "virtual", "mail": "email", "note": "string"}, "index": 1}`)
-		none := func(up, down []any) map[string]any {
-			return map[string]any{"up": lists(len(up)), "down": lists(len(down))}
-		}
-		rev := func(up, down []any, snapshot string) map[string]any {
-			return map[string]any{"up": up, "down": down, "risk": none(up, down), "snapshot": js(t, snapshot)}
-		}
-		raw := genesis(t, "virtual",
-			rev([]any{js(t, `{"kind": "add_domain", "name": "app", "contents": {"m": {"x": "string"}}}`)},
-				[]any{js(t, `{"kind": "remove_domain", "name": "app", "contents": {"m": {"x": "string"}}}`)},
-				`{"app": {"m": {"x": "string"}}}`),
-			rev([]any{add}, []any{remove}, `{"app": {"m": {"x": "string"}, `+form+`}}`),
-			rev([]any{js(t, `{"kind": "set_model_kind", "domain": "app", "model": "m", "from": "table", "to": "virtual"}`)},
-				[]any{js(t, `{"kind": "set_model_kind", "domain": "app", "model": "m", "from": "virtual", "to": "table"}`)},
-				`{"app": {"m": {"$kind": "virtual", "x": "string"}, `+form+`}}`))
-		before := 0
-		mustRun(t, pool, apply(raw, intp(1)))
-		before = userTables(t, pool)
-		mustRun(t, pool, apply(raw, intp(2)))
-		if got := versions(rows(t, pool)); len(got) != 2 || userTables(t, pool) != before {
-			t.Fatalf("history %v, %d tables, want 2 and %d", got, userTables(t, pool), before)
-		}
-		job := apply(raw, nil)
-		job.ConfirmDestroy = false
-		if _, err := run(t, pool, job); codeOf(err) != scalarsdb.DestructiveNotConfirmed {
-			t.Fatalf("want destructive_not_confirmed, got %v", err)
-		}
-		mustRun(t, pool, apply(raw, nil))
-		if tableExists(t, pool, "app_m") {
-			t.Fatal("the table of a virtual model is still there")
-		}
-		mustRun(t, pool, scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: raw, To: intp(1), ConfirmDestroy: true})
-		if got := versions(rows(t, pool)); len(got) != 1 || !tableExists(t, pool, "app_m") {
-			t.Fatalf("after the rollback: history %v", got)
-		}
+		t.Run(url, func(t *testing.T) {
+			pool := testdb.New(t, url)
+			const form = `"form": {"$kind": "virtual", "mail": "email", "note": "string"}`
+			add := js(t, `{"kind": "add_model", "domain": "app", "name": "form", "definition": {"$kind": "virtual", "mail": "email", "note": "string"}, "index": 1}`)
+			remove := js(t, `{"kind": "remove_model", "domain": "app", "name": "form", "definition": {"$kind": "virtual", "mail": "email", "note": "string"}, "index": 1}`)
+			none := func(up, down []any) map[string]any {
+				return map[string]any{"up": lists(len(up)), "down": lists(len(down))}
+			}
+			rev := func(up, down []any, snapshot string) map[string]any {
+				return map[string]any{"up": up, "down": down, "risk": none(up, down), "snapshot": js(t, snapshot)}
+			}
+			raw := genesis(t, "virtual",
+				rev([]any{js(t, `{"kind": "add_domain", "name": "app", "contents": {"m": {"x": "string"}}}`)},
+					[]any{js(t, `{"kind": "remove_domain", "name": "app", "contents": {"m": {"x": "string"}}}`)},
+					`{"app": {"m": {"x": "string"}}}`),
+				rev([]any{add}, []any{remove}, `{"app": {"m": {"x": "string"}, `+form+`}}`),
+				rev([]any{js(t, `{"kind": "set_model_kind", "domain": "app", "model": "m", "from": "table", "to": "virtual"}`)},
+					[]any{js(t, `{"kind": "set_model_kind", "domain": "app", "model": "m", "from": "virtual", "to": "table"}`)},
+					`{"app": {"m": {"$kind": "virtual", "x": "string"}, `+form+`}}`))
+			before := 0
+			mustRun(t, pool, apply(raw, intp(1)))
+			before = userTables(t, pool)
+			mustRun(t, pool, apply(raw, intp(2)))
+			if got := versions(rows(t, pool)); len(got) != 2 || userTables(t, pool) != before {
+				t.Fatalf("history %v, %d tables, want 2 and %d", got, userTables(t, pool), before)
+			}
+			job := apply(raw, nil)
+			job.ConfirmDestroy = false
+			if _, err := run(t, pool, job); codeOf(err) != scalarsdb.DestructiveNotConfirmed {
+				t.Fatalf("want destructive_not_confirmed, got %v", err)
+			}
+			mustRun(t, pool, apply(raw, nil))
+			if tableExists(t, pool, "app_m") {
+				t.Fatal("the table of a virtual model is still there")
+			}
+			mustRun(t, pool, scalarsdb.Job{Action: scalarsdb.Rollback, Bundle: raw, To: intp(1), ConfirmDestroy: true})
+			if got := versions(rows(t, pool)); len(got) != 1 || !tableExists(t, pool, "app_m") {
+				t.Fatalf("after the rollback: history %v", got)
+			}
+		})
 	}
 }
 

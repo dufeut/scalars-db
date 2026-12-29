@@ -23,14 +23,21 @@ jobs:
         run: go mod tidy -diff
       - run: go vet ./...
       - run: go vet -tags=integration ./...
+      - run: go vet -tags=http ./...
       - run: go build ./cmd/scalars-db
       - run: go test ./...
 
   integration:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: # a test skips the server that has no address
+          - { postgres: 16, url: SCALARS_DB_TEST_URL }
+          - { postgres: 18, url: SCALARS_DB_TEST_URL_18 }
     services:
-      pg16:
-        image: postgres:16
+      postgres:
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -40,7 +47,20 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-      pg18:
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: ${{ matrix.url }}="$URL" go test -tags=integration ./...
+        env:
+          URL: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres
+
+  # The files of docs/postgrest, with PostgREST and Caddy.
+  http:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
         image: postgres:18
         env:
           POSTGRES_PASSWORD: postgres
@@ -56,7 +76,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
-      - run: go test -tags=integration ./...
+      - run: go test -tags=http -run '^TestHTTP' .
         env:
-          SCALARS_DB_TEST_URL: postgres://postgres:postgres@localhost:${{ job.services.pg16.ports['5432'] }}/postgres
-          SCALARS_DB_TEST_URL_18: postgres://postgres:postgres@localhost:${{ job.services.pg18.ports['5432'] }}/postgres
+          SCALARS_DB_TEST_URL_18: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports['5432'] }}/postgres
