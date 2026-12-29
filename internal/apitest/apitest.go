@@ -147,7 +147,9 @@ func (b *Bench) KeySet(kids ...string) string {
 
 // Keys writes the file of keys, without telling PostgREST.
 func (b *Bench) Keys(kids ...string) {
-	if err := os.WriteFile(filepath.Join(b.dir, "jwks.json"), []byte(b.KeySet(kids...)), 0o644); err != nil {
+	file := filepath.Join(b.dir, "jwks.json")
+	_ = os.Remove(file) // on Linux it is root's once keys.sh wrote it, so it can't be written over
+	if err := os.WriteFile(file, []byte(b.KeySet(kids...)), 0o644); err != nil {
 		b.t.Fatal(err)
 	}
 }
