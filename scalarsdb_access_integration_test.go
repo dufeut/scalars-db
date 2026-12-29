@@ -186,10 +186,65 @@ func TestAccessNeedsEmptyTables(t *testing.T) {
 	})
 }
 
-func TestAPIRolesSQLRunsTwice(t *testing.T) {
+func apiRoles(t *testing.T, user, issuer string) string {
+	t.Helper()
+	sql, err := scalarsdb.APIRolesSQL(user, at.Owner, issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sql
+}
+
+// A provider's tokens name no role, so the API engine takes their issuer as
+// one: it must do what the signed-in role may, and no more.
+func TestAPIRolesForAnIssuer(t *testing.T) {
+	ctx := context.Background()
+	const user = "scalars_test_issued"
+	const issuer = `https://"it's".test`
 	onBoth(t, func(t *testing.T, env string) {
-		_, admin := at.New(t, env)
-		exec(t, admin, scalarsdb.APIRolesSQL(at.User, at.Owner))
+		_, server := at.New(t, env) // outlives the database below
+		t.Cleanup(func() {
+			for _, r := range []string{issuer, user, user + "_anon"} {
+				_, _ = server.Exec(ctx, `DROP ROLE IF EXISTS `+pgx.Identifier{r}.Sanitize())
+			}
+		})
+		t.Run("", func(t *testing.T) {
+			pool, admin := at.New(t, env)
+			limit := func(role string) (s string) {
+				t.Helper()
+				if err := admin.QueryRow(ctx, `SELECT coalesce(array_to_string(rolconfig, ','), '') FROM pg_roles WHERE rolname = $1 AND NOT rolcanlogin`, role).Scan(&s); err != nil {
+					t.Fatal(role, err)
+				}
+				return s
+			}
+			exec(t, admin, apiRoles(t, user, issuer))
+			for _, r := range []string{user, issuer} {
+				if got := limit(r); got != "statement_timeout=10s" {
+					t.Errorf("%s: %q", r, got)
+				}
+			}
+			exec(t, admin, `ALTER ROLE `+user+` SET statement_timeout = '3s'`)
+			exec(t, admin, apiRoles(t, user, issuer))
+			if got := limit(user); got != "statement_timeout=3s" {
+				t.Errorf("the owner's own limit is gone: %q", got)
+			}
+
+			job := deskJob(intp(1))
+			job.UserRole = user
+			mustRun(t, pool, job)
+			if res := attackDesk(t, pool, 1); len(res.Findings) > 0 {
+				t.Error(show(res.Findings))
+			}
+			// Now everything as the issuer's role; what compares the rules with
+			// those for that name says "anybody", and is not about it.
+			exec(t, admin, `GRANT `+pgx.Identifier{issuer}.Sanitize()+` TO `+at.Owner+` WITH INHERIT FALSE`)
+			exec(t, pool, `UPDATE scalars_api.settings SET user_role = $1`, issuer)
+			for _, f := range attackDesk(t, pool, 1).Findings {
+				if f.Role != "anybody" {
+					t.Errorf("%+v", f)
+				}
+			}
+		})
 	})
 }
 

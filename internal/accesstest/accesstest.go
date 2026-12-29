@@ -51,7 +51,11 @@ func New(t *testing.T, envVar string) (pool, admin *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	pool, admin = testdb.NewOwned(t, envVar, Owner)
-	if _, err := admin.Exec(ctx, access.RolesSQL(User, Owner)); err != nil {
+	sql, err := access.RolesSQL(User, Owner, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.Exec(ctx, sql); err != nil {
 		t.Fatalf("api-roles: %v", err)
 	}
 	return pool, admin
@@ -65,6 +69,7 @@ func Claims(sub string) string {
 // Request is what the API engine sets for a transaction.
 type Request struct {
 	Claims, Headers string // "" for not set
+	Role            string // "" for User
 }
 
 // By is a request of the person sub in a workspace, "" for none.
@@ -92,7 +97,11 @@ func (r Request) Set(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `SELECT set_config('request.jwt.claims', $1, true), set_config('request.headers', $2, true)`, r.Claims, r.Headers); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `SET LOCAL ROLE `+User)
+	role := r.Role
+	if role == "" {
+		role = User
+	}
+	_, err := tx.Exec(ctx, `SET LOCAL ROLE `+pgx.Identifier{role}.Sanitize())
 	return err
 }
 

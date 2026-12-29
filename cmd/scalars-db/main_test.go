@@ -174,6 +174,18 @@ func TestAPIRoles(t *testing.T) {
 	if code := run([]string{"api-roles", "--user-role", "x"}, &out, &errOut, none); code != 2 {
 		t.Errorf("without an owner: exit %d", code)
 	}
+	out.Reset()
+	if code := run([]string{"api-roles", "--user-role", "x", "--owner", "o", "--issuer", "https://id.test"}, &out, &errOut, none); code != 0 || !strings.Contains(out.String(), `CREATE ROLE "https://id.test" NOLOGIN`) || !strings.Contains(out.String(), `GRANT "x", "x_anon", "https://id.test" TO "x_login"`) {
+		t.Errorf("with an issuer: exit %d\n%s", code, out.String())
+	}
+	// Postgres would cut a longer name, and another issuer's could then be the same.
+	for _, long := range [][]string{{"--user-role", "x", "--issuer", "https://" + strings.Repeat("a", 56)}, {"--user-role", strings.Repeat("a", 58)}} {
+		out.Reset()
+		errOut.Reset()
+		if code := run(append([]string{"api-roles", "--owner", "o"}, long...), &out, &errOut, none); code == 0 || out.Len() > 0 || !strings.Contains(errOut.String(), "63") {
+			t.Errorf("%v: exit %d, %q, %q", long, code, out.String(), errOut.String())
+		}
+	}
 }
 
 func TestAttackNeedsRoles(t *testing.T) {

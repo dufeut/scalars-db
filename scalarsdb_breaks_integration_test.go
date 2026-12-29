@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	scalarsdb "github.com/dufeut/scalars-db"
-	"github.com/dufeut/scalars-db/internal/access"
 	at "github.com/dufeut/scalars-db/internal/accesstest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -101,7 +100,7 @@ func TestBreakBypass(t *testing.T) {
 		})
 		t.Run("", func(t *testing.T) {
 			pool, admin := at.New(t, env)
-			exec(t, admin, access.RolesSQL(role, at.Owner))
+			exec(t, admin, apiRoles(t, role, ""))
 			job := deskJob(intp(1))
 			job.UserRole = role
 			mustRun(t, pool, job)

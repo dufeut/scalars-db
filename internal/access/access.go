@@ -137,27 +137,51 @@ func Ready(ctx context.Context, q Querier, s Settings) error {
 }
 
 // RolesSQL is what somebody with the server's own login runs once in each
-// database: roles belong to the server, so scalars-db never makes them.
-func RolesSQL(user, owner string) string {
+// database: roles belong to the server, so scalars-db never makes them. With an
+// issuer it also makes a role of that name, which may do what user may.
+func RolesSQL(user, owner, issuer string) (string, error) {
+	for _, name := range []string{user + "_login", owner, issuer} {
+		if len(name) > 63 { // Postgres would cut it, and take another's
+			return "", errs.New(errs.APIRoleMissing, "the role %q would be longer than the 63 bytes that Postgres allows; choose a shorter one, or for an issuer a gateway whose tokens say \"role\": %q", name, user)
+		}
+	}
 	id := func(s string) string { return pgx.Identifier{s}.Sanitize() }
 	lit := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
-	return fmt.Sprintf(`-- Run this once in the app's database, with a login that may make roles.
+	anon, login := user+"_anon", user+"_login"
+	made := func(role string) string {
+		return fmt.Sprintf("  IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = %s) THEN\n    CREATE ROLE %s NOLOGIN;\n  END IF;\n", lit(role), id(role))
+	}
+	// Of the role that the token names, so of each.
+	limited := func(role string) string {
+		return fmt.Sprintf(`  IF NOT EXISTS (SELECT FROM pg_catalog.pg_db_role_setting s, pg_catalog.unnest(s.setconfig) c
+    WHERE s.setrole = %s::regrole AND pg_catalog.starts_with(c, 'statement_timeout=')) THEN
+    ALTER ROLE %s SET statement_timeout = '10s';
+  END IF;
+`, lit(id(role)), id(role))
+	}
+	members, create, limit := id(user)+", "+id(anon), made(user)+made(anon), limited(user)
+	issued := ""
+	if issuer != "" {
+		members += ", " + id(issuer)
+		create += made(issuer)
+		limit += limited(issuer)
+		issued = fmt.Sprintf("-- Tokens of this issuer name no role; the API engine takes their issuer as one.\nGRANT %s TO %s;\n", id(user), id(issuer))
+	}
+	return `-- Run this once in the app's database, with a login that may make roles.
 -- It can run again.
 
 -- The signed-in role, and one without any rights for who isn't signed in.
 DO $do$ BEGIN
-  IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = %[3]s) THEN
-    CREATE ROLE %[1]s NOLOGIN;
-  END IF;
-  IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = %[4]s) THEN
-    CREATE ROLE %[5]s NOLOGIN;
-  END IF;
-END $do$;
+` + create + `END $do$;
+` + issued + `
+-- No request may take longer. Another limit that you set stays.
+DO $do$ BEGIN
+` + limit + fmt.Sprintf(`END $do$;
 
 -- Nobody but the owner gets temporary tables, or functions that aren't theirs.
 DO $do$ BEGIN
   EXECUTE pg_catalog.format('REVOKE TEMPORARY, CREATE ON DATABASE %%I FROM PUBLIC', pg_catalog.current_database());
-  EXECUTE pg_catalog.format('GRANT TEMPORARY, CREATE ON DATABASE %%I TO %%I', pg_catalog.current_database(), %[6]s);
+  EXECUTE pg_catalog.format('GRANT TEMPORARY, CREATE ON DATABASE %%I TO %%I', pg_catalog.current_database(), %[3]s);
 END $do$;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 -- The owner may act as the signed-in role, for the command attack.
@@ -168,9 +192,9 @@ ALTER DEFAULT PRIVILEGES FOR ROLE %[2]s REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 
 -- The login of the API engine. Whoever has its password can claim to be
 -- anybody, so it is as secret as the owner's. Choose one, then run:
---   CREATE ROLE %[7]s LOGIN NOINHERIT PASSWORD '...';
---   GRANT %[1]s, %[5]s TO %[7]s;
-`, id(user), id(owner), lit(user), lit(user+"_anon"), id(user+"_anon"), lit(owner), id(user+"_login"))
+--   CREATE ROLE %[4]s LOGIN NOINHERIT PASSWORD '...';
+--   GRANT %[5]s TO %[4]s;
+`, id(user), id(owner), lit(owner), id(login), members), nil
 }
 
 func wrap(what string, err error) error {

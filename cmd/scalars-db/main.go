@@ -152,14 +152,18 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 
 	var owner string
 	roles := &cobra.Command{
-		Use:   "api-roles --user-role <name> --owner <login>",
+		Use:   "api-roles --user-role <name> --owner <login> [--issuer <url>]",
 		Short: "Print the SQL that prepares a server and a database for access rules; needs no database",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if o.userRole == "" || owner == "" {
 				return errors.New("api-roles needs --user-role, a name for the signed-in role, and --owner, the login that applies")
 			}
-			fmt.Fprint(stdout, scalarsdb.APIRolesSQL(o.userRole, owner))
+			sql, err := scalarsdb.APIRolesSQL(o.userRole, owner, o.issuer)
+			if err != nil {
+				return err
+			}
+			fmt.Fprint(stdout, sql)
 			return nil
 		},
 	}

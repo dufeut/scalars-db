@@ -16,9 +16,13 @@ import (
 
 // APIRolesSQL is the SQL to run once in the database of a project with access
 // rules, with a login that may make roles. userRole is the signed-in role and
-// owner the login that applies. Roles belong to the server, so Run never makes
-// them.
-func APIRolesSQL(userRole, owner string) string { return access.RolesSQL(userRole, owner) }
+// owner the login that applies. issuer, when not "", also becomes a role that may
+// do the same: for tokens of a sign-in service, which name no role, the API
+// engine takes the issuer as one. Roles belong to the server, so Run never
+// makes them.
+func APIRolesSQL(userRole, owner, issuer string) (string, error) {
+	return access.RolesSQL(userRole, owner, issuer)
+}
 
 // Error is a failure with a stable Code, optionally tied to a version and a
 // step. Use errors.As to read it.
