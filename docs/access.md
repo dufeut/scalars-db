@@ -167,8 +167,13 @@ From requests:
 | `choose_workspace` | 400 | send `X-Workspace-Id` with an id |
 | `not_allowed_in_workspace` | 403 | not a member, or there is no such workspace |
 | `not_allowed` | 403 | a member, whose roles don't allow this |
+| Postgres's `42501` | 403 | a field was sent that `set` doesn't allow now, or `id`, `workspace_id` or `created_by`; or a link was added to a record that isn't theirs to change |
 | `unknown_role` | 400 | the role isn't in the roles file; run `roles` |
 | `org_needs_owner` | 409 | make somebody else an owner first |
+
+Changing or deleting rows that aren't one's own is no error: 0 rows are touched, as
+if they weren't there. A record and its links (`many`) need two statements when
+somebody may change only their own.
 
 From the commands:
 

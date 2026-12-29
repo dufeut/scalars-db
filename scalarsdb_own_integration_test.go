@@ -304,6 +304,59 @@ func TestDriftKnowsOwnRows(t *testing.T) {
 	}
 }
 
+// Rights stay with a column, not with its name: a field that takes the name of
+// another in one version must not take over its rights.
+func TestSetWhenANameIsTaken(t *testing.T) {
+	const f = `"domain":"d","model":"m",`
+	const start = `{"m":{"a":{"type":"string","nullable":true,"$db":{"set":"once"}},"b":{"type":"string","nullable":true}}}`
+	const plain = `{"type":"string","nullable":true}`
+	const once = `{"type":"string","nullable":true,"$db":{"set":"once"}}`
+	first := [2]string{"[" + fmt.Sprintf(ownProject, "to") + `,{"kind":"add_domain","name":"d","contents":` + start + `}]`,
+		`[{"kind":"remove_domain","name":"d","contents":` + start + `},` + fmt.Sprintf(ownProject, "from") + "]"}
+	setA := `{"kind":"set_db","target":{"level":"field","domain":"d","model":"m","field":"a"},"key":"set",`
+	for name, second := range map[string][2]string{
+		"by another field": {
+			`[{"kind":"remove_field",` + f + `"name":"a","definition":` + once + `,"index":0},{"kind":"rename_field",` + f + `"from":"b","to":"a","rewrites":[]},` + setA + `"to":"once"},{"kind":"add_field",` + f + `"name":"b","definition":` + plain + `,"index":1}]`,
+			`[{"kind":"remove_field",` + f + `"name":"b","definition":` + plain + `,"index":1},` + setA + `"from":"once"},{"kind":"rename_field",` + f + `"from":"a","to":"b","rewrites":[],"reversed":true},{"kind":"add_field",` + f + `"name":"a","definition":` + once + `,"index":0}]`},
+		"by itself, made again": {
+			`[{"kind":"remove_field",` + f + `"name":"b","definition":` + plain + `,"index":1},{"kind":"add_field",` + f + `"name":"b","definition":{"type":"text","nullable":true},"index":1}]`,
+			`[{"kind":"remove_field",` + f + `"name":"b","definition":{"type":"text","nullable":true},"index":1},{"kind":"add_field",` + f + `"name":"b","definition":` + plain + `,"index":1}]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := bundletest.Make("own", first, second)
+			onBoth(t, func(t *testing.T, env string) {
+				pool, _ := at.New(t, env)
+				mustRun(t, pool, ownJob(raw, intp(1)))
+				ws, err := at.By("boss", "").One(pool, `SELECT workspace_id FROM scalars_access.create_org('A')`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				look := func(when string) {
+					t.Helper()
+					boss := at.By("boss", ws)
+					if _, err := boss.Exec(pool, `INSERT INTO d_m (a, b) VALUES ('x', 'x')`); err != nil {
+						t.Errorf("%s: add: %v", when, err)
+					}
+					if _, err := boss.Exec(pool, `UPDATE d_m SET a = 'y'`); at.Code(err) != refusedRight {
+						t.Errorf("%s: change what is given once: %v", when, err)
+					}
+					if _, err := boss.Exec(pool, `UPDATE d_m SET b = 'y'`); err != nil {
+						t.Errorf("%s: change the other: %v", when, err)
+					}
+					noDrift(t, pool, raw)
+				}
+				look("before")
+				mustRun(t, pool, ownJob(raw, nil))
+				look("after")
+				back := ownJob(raw, intp(1))
+				back.Action = scalarsdb.Rollback
+				mustRun(t, pool, back)
+				look("back")
+			})
+		})
+	}
+}
+
 // Rules of a join table name the record's table, which must not hold up what
 // happens to it.
 func TestRecordOfAJoinTableGoes(t *testing.T) {

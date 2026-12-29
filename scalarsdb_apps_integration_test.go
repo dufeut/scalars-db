@@ -22,7 +22,8 @@ const (
 	noDefault = "there are no default values"
 )
 
-// appCase is one rule of an app as it is in backend-template: how many rows
+// appCase is one rule of an app as its permission files in backend-template
+// have it, without what its triggers refuse besides, which is in the design: how many rows
 // somebody reaches with a statement, 0 for refused or none. Where it can't be
 // written, but is why and now is what happens instead.
 type appCase struct {
@@ -134,6 +135,7 @@ INSERT INTO tickets_reply (workspace_id, id, ticket_id, body, internal, created_
 		{r, "member", `UPDATE tickets_reply SET body = 'y'`, 1, "", 0},
 		{r, "admin", `UPDATE tickets_reply SET body = 'y'`, 1, "", 0},
 		{r, "owner", `UPDATE tickets_reply SET body = 'y'`, 0, ownerFree, 3},
+		{r, "owner", `DELETE FROM tickets_reply`, 3, "", 0},
 		{r, "owner", `UPDATE tickets_reply SET internal = false`, 0, "", 0},
 		{r, "owner", `UPDATE tickets_reply SET ticket_id = #10`, 0, "", 0},
 		{r, "member", `DELETE FROM tickets_reply`, 1, "", 0},

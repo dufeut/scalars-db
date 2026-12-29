@@ -112,7 +112,7 @@ func (p *planner) rules() []Statement {
 		}
 		open = true
 		if o := p.origins[t.Key]; o != nil {
-			if sameRules(o.table, t) {
+			if sameRules(o.table, t) && o.sameColumns() {
 				continue
 			}
 			for _, sql := range dropRules(t) {
@@ -201,6 +201,12 @@ func sameRules(a, b *physical.Table) bool {
 	return a.Access == b.Access && a.Model == b.Model && slices.EqualFunc(a.Columns, b.Columns, func(x, y *physical.Column) bool {
 		return x.Key == y.Key && x.Name == y.Name && x.Set == y.Set
 	})
+}
+
+// sameColumns: whether each column is still the one that had its name. Rights
+// stay with a column, so one that takes over a name brings others.
+func (o *origin) sameColumns() bool {
+	return !slices.ContainsFunc(o.table.Columns, func(c *physical.Column) bool { return o.cols[c.Key] != physical.Quote(c.Name) })
 }
 
 // modelAccess is the rows of scalars_api.models, as SQL.
