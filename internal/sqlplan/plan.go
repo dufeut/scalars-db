@@ -128,6 +128,7 @@ type planner struct {
 	down        bool                      // the plan is of a rollback
 	enums       map[string]*enumType      // by their keys of now
 	grown       map[string][]string       // enum key from before → the values it needs on the way down
+	newEnums    []*enumType               // those that the revision makes, in order
 	remade      map[*physical.Column]bool // columns of first or last whose type is made again
 	built       *physical.Schema          // of the models file builtOf: the next step starts from it
 	builtOf     *jsonx.Object
@@ -155,7 +156,7 @@ func (p *planner) base(base *jsonx.Object) ([]Segment, error) {
 	if err != nil {
 		return nil, err
 	}
-	return appendSegments(p.defaults(segs), Segment{Statements: p.rules()}), nil
+	return p.made(appendSegments(p.defaults(segs), Segment{Statements: p.rules()})), nil
 }
 
 // steps plans the steps one by one, but a run of plain adds as one step: that
@@ -195,7 +196,7 @@ func (p *planner) steps(ctx context.Context, start *jsonx.Object, steps []models
 	}
 	p.enumRows()
 	out = appendSegments(nil, append([]Segment{{Statements: p.grow()}}, p.defaults(out)...)...)
-	return appendSegments(out, Segment{Statements: p.shrink()}, Segment{Statements: p.rules()}), nil
+	return p.made(appendSegments(out, Segment{Statements: p.shrink()}, Segment{Statements: p.rules()})), nil
 }
 
 // plainAdd reports a step that only adds, with no rows to fill.

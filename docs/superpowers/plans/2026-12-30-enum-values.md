@@ -37,14 +37,14 @@ A plan down never uses `ADD VALUE`.
 **Produces:** `Outside.Gone []string`: the values that go, in the old order; empty for a limit. `runner.outside` answers
 `enum_value_removed` when it is set.
 
-- [ ] Failing tests. Unit: `["x","y"]` to `["x"]` with access gives `DROP CONSTRAINT`, then `ADD CONSTRAINT ... CHECK ("a" = ANY (ARRAY['x']))`, one
+- [x] Failing tests. Unit: `["x","y"]` to `["x"]` with access gives `DROP CONSTRAINT`, then `ADD CONSTRAINT ... CHECK ("a" = ANY (ARRAY['x']))`, one
   count with `Gone: ["y"]`, not destructive; the case in `TestGoldenDesk` that expects a refusal expects this. Out and back in one revision: no count finds rows
   that have `y`. Integration, a status with `default`, `moves` and a `then`: a version adds `returned`; rolled back with 2 rows, then 1 row (both messages word
   for word, database unchanged), then none; `noDrift`, and `attack` finds nothing. The same by a new version instead of a rollback.
-- [ ] Run `go test ./internal/sqlplan` and the new integration tests. Expected: FAIL with `enum_value_removed` from the planner.
-- [ ] Take the loop over columns out of `enums`; fill `Gone` from the column as it was before the revision (`planner.firstOf`); word the message as in the spec:
-  one value `takes "a" out of f in d:m, but 1 row has it; change that row first`, several `takes "a", "b" out of ..., but 2 rows have them; change those rows first`.
-- [ ] Run them again. Expected: PASS. Commit `feat: take a value out of an enum kept as text`.
+- [x] Run `go test ./internal/sqlplan` and the new integration tests. Expected: FAIL with `enum_value_removed` from the planner.
+- [x] Take the loop over columns out of `enums`; fill `Gone` from the column as it was before the revision (`planner.firstOf`); word the message as in the spec:
+  one value `takes "a" out of f in d:m, but 1 row has it; change that row first`, several `takes "a", "b" out of ..., but 2 rows have one of them; change those rows first`.
+- [x] Run them again. Expected: PASS. Commit `feat: take a value out of an enum kept as text`.
 
 ### Task 2: Enum types (without access rules)
 
@@ -58,14 +58,14 @@ modify `internal/sqlplan/diff.go`, `internal/sqlplan/plan.go`, `run_rollback.go`
   with `Enum == e.Key` drop its default, `ALTER COLUMN ... TYPE ... USING c::text::type`, set the default that is in the database by then, `DROP TYPE`. Each `ALTER` has its `Rewrite`.
 - `(p *planner) shrink() []Statement`: `rebuild` for each type of `p.last` that has values the models don't, and the counts for them. `steps` puts it after `defaults` and before `rules`.
 
-- [ ] Failing unit tests: the statements in that order; two columns in two tables; up only `ADD VALUE` for a value that is only added; down a rebuild with both sets of values
+- [x] Failing unit tests: the statements in that order; two columns in two tables; up only `ADD VALUE` for a value that is only added; down a rebuild with both sets of values
   in the step that adds one; `b` out in step 1 and back in step 3 gives no rebuild and no count; a rename of field, model and domain beside it uses the new names in the SQL and the old ones in the count;
   a copy that gets its own shorter list is counted.
-- [ ] Failing integration tests on both servers, one for each line of the Review Focus, and: rows keep their values, nullable stays NULL, unique and index are still there, refused with rows, `noDrift` after each,
+- [x] Failing integration tests on both servers, one for each line of the Review Focus, and: rows keep their values, nullable stays NULL, unique and index are still there, refused with rows, `noDrift` after each,
   up and down twice. "a new word of an enum" in `scalarsdb_default_integration_test.go` goes down again too.
-- [ ] Run both. Expected: FAIL with `enum_value_removed` from the planner.
-- [ ] Implement. `TestEnumValueRemoved` becomes a test of the plan.
-- [ ] Run `go test ./...`, `go vet ./...`, `gofmt -l .` and all integration tests, split over processes. Expected: PASS, and no golden file changed.
+- [x] Run both. Expected: FAIL with `enum_value_removed` from the planner.
+- [x] Implement. `TestEnumValueRemoved` becomes a test of the plan.
+- [x] Run `go test ./...`, `go vet ./...`, `gofmt -l .` and all integration tests, split over processes. Expected: PASS, and no golden file changed.
   Commit `feat: take a value out of an enum type`.
 
 ### Task 3: Docs and handoff
@@ -73,14 +73,14 @@ modify `internal/sqlplan/diff.go`, `internal/sqlplan/plan.go`, `run_rollback.go`
 **Files:** `README.md` (a short part "Values of an enum", with the limits of the spec), `CHANGELOG.md` (Unreleased), `docs/HANDOFF.md` (the deferred note on copies is closed),
 `docs/superpowers/specs/2026-12-29-trial-gaps-design.md` (its line points to the new design).
 
-- [ ] Write them. Run the HTTP tests. Commit `docs: values taken out of an enum`.
-- [ ] A review of the whole branch by a fresh reviewer; fix what matters, each with a test that failed first.
-- [ ] Merge into `main`, push, wait for CI, delete the branch.
+- [x] Write them. Run the HTTP tests. Commit `docs: values taken out of an enum`.
+- [x] A review of the whole branch by a fresh reviewer; fix what matters, each with a test that failed first.
+- [x] Merge into `main`, push, wait for CI, delete the branch.
 
 ### Task 4: The other repos
 
-- [ ] `scalars-backend`: take the new scalars-db; a test that a run with such rows fails with `enum_value_removed` and changes nothing; all suites; push `main`.
-- [ ] `scalars-gui`: words for `enum_value_removed` beside those for `outside_limits` in `apps/web/components/studio/database/database-model.ts`, with the server's
+- [x] `scalars-backend`: take the new scalars-db; a test that a run with such rows fails with `enum_value_removed` and changes nothing; all suites; push `main`.
+- [x] `scalars-gui`: words for `enum_value_removed` beside those for `outside_limits` in `apps/web/components/studio/database/database-model.ts`, with the server's
   message shown (`DETAILED`); test first; handoff; all checks; push `main`.
-- [ ] Run the change test of the trial app again, with the refusal expected while rows have the value, and version 1's checks, `drift` and `roles` after the rollback.
+- [x] Run the change test of the trial app again, with the refusal expected while rows have the value, and version 1's checks, `drift` and `roles` after the rollback.
   Its results stay on this computer.

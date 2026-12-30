@@ -189,8 +189,9 @@ A version can add values to an enum and take them out.
 - With access rules an enum is text with a check, and only the check changes. Without them it is an enum type, which
   Postgres can't take a value out of: the type is made again, and the tables that use it are rewritten while the app waits. `plan` says which.
   A rollback that brings a value back does the same.
-- A view that shows such a column, a trigger that names it (`UPDATE OF`) or a column of your own with that type stops this (`sql_failed`).
-  Drop it first and make it again after. If a trigger of your own reads the row, reconnect the app afterwards: a connection
+- What you made on such a column stops this (`sql_failed`): a view, a trigger that names it (`UPDATE OF` or `WHEN`), a check, a
+  generated column, an index with a `WHERE` on it, or a column or function of your own that uses the type.
+  Drop it first and make it again after. A comment on the type, or a grant, is gone afterwards. If a trigger of your own reads the row, reconnect the app afterwards: a connection
   remembers the old type.
 - Values inside `jsonb` are neither counted nor checked by the database.
 

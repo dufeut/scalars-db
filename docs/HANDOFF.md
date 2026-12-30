@@ -71,8 +71,11 @@ hand, remove the link first.
 - An enum type (`internal/sqlplan/enums.go`) only gets values while the steps are planned. `shrink` makes it again at the end, without what the
   models don't have. A plan down never says `ADD VALUE` for a type that was there: Postgres refuses the value in that transaction. `grow` makes the type again first.
 - A type made again has its old name and another id. Functions on its tables fail in open connections until they are written again
-  (`typesRemade`); the author's own need the app to reconnect.
-- Known, deferred: a revision down that both adds and removes values of one type rewrites its tables twice.
+  (`typesRemade`, and `grow` for backfills of a rollback); the author's own need the app to reconnect.
+- A type that a revision makes gets all its values at once (`made`), for Postgres 16. A backfill whose value goes in a later step is counted as `Outside.Filled`.
+- `TestEnumWays` goes random ways and compares.
+- Known, deferred: a revision down that both adds and removes values of one type rewrites its tables twice; two fields that swap names are
+  named by their new names in a refusal; from an enum to a text, to an enum without the row's value and on to a text, in one revision, gives `sql_failed`, as before.
 
 **Access by workspace (2026-12-28):** for users `docs/access.md`; for other parts
 of the platform `contract/scalars-access-1.md`; why in the design of that day.

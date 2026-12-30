@@ -618,20 +618,32 @@ func (r *runner) outside(ctx context.Context, u *unit) error {
 		if n == 1 {
 			rows, them = "1 row has", "that row"
 		}
+		if len(o.Filled) > 0 {
+			many := fmt.Sprintf("%d rows", n)
+			if n == 1 {
+				many = "1 row"
+			}
+			return coded(errs.EnumValueRemoved, u.version, "revision %d would leave %s with a value that %s in %s no longer has: its own backfill gives %s; change the backfill; nothing of the revision was applied", u.version, many, o.Field, o.Model, quoted(o.Filled))
+		}
 		if len(o.Gone) > 0 {
-			gone := make([]string, len(o.Gone)) // words of the models, not of the rows
-			for i, v := range o.Gone {
-				gone[i] = strconv.Quote(v)
-			}
 			it := "it"
-			if len(gone) > 1 {
-				it = "them"
+			if len(o.Gone) > 1 {
+				it = "one of them"
 			}
-			return coded(errs.EnumValueRemoved, u.version, "revision %d takes %s out of %s in %s, but %s %s; change %s first; nothing of the revision was applied", u.version, strings.Join(gone, ", "), o.Field, o.Model, rows, it, them)
+			return coded(errs.EnumValueRemoved, u.version, "revision %d takes %s out of %s in %s, but %s %s; change %s first; nothing of the revision was applied", u.version, quoted(o.Gone), o.Field, o.Model, rows, it, them)
 		}
 		return coded(errs.OutsideLimits, u.version, "revision %d limits %s in %s, but %s a value outside that; change %s first; nothing of the revision was applied", u.version, o.Field, o.Model, rows, them)
 	}
 	return nil
+}
+
+// quoted are words of the models, not of the rows, for a message.
+func quoted(words []string) string {
+	out := make([]string, len(words))
+	for i, w := range words {
+		out[i] = strconv.Quote(w)
+	}
+	return strings.Join(out, ", ")
 }
 
 // duplicates refuses a revision, in either direction, that makes fields unique
@@ -713,7 +725,7 @@ func stmtErr(ctx context.Context, version int, st sqlplan.Statement, err error) 
 	}
 	if errors.As(err, &pg) && pg.Code == "22P02" && st.TakesOut {
 		return &errs.Error{Code: errs.EnumValueRemoved, Version: version, Err: err,
-			Message: fmt.Sprintf("revision %d: a row got a value that the revision takes out of an enum while it ran; change it and run again: %s", version, st.SQL)}
+			Message: fmt.Sprintf("revision %d: a row has a value that the revision takes out of an enum; change it and run again: %s", version, st.SQL)}
 	}
 	if failCode(err) == errs.TableLocked {
 		return &errs.Error{Code: errs.TableLocked, Version: version, Err: err,

@@ -20,6 +20,9 @@ type Outside struct {
 	// Gone are the values that the revision takes out of an enum, in their old
 	// order: then what is counted is the rows that have one. nil for a limit.
 	Gone []string
+	// Filled are values that the revision's own backfill gives an enum which
+	// hasn't them at the end: the backfill is wrong then, not a row.
+	Filled []string
 
 	check *first // the check, when the revision writes it: rows are not judged by one that is over
 }
@@ -43,7 +46,7 @@ func (d *differ) outside() {
 			if v.never {
 				continue // an empty value breaks no check
 			}
-			d.p.outside = append(d.p.outside, Outside{Model: at.Key, Field: ac.Key, Args: v.args, Gone: d.p.gone(at, ac), check: f,
+			d.p.outside = append(d.p.outside, Outside{Model: at.Key, Field: ac.Key, Args: v.args, Gone: d.p.gone(at, ac), Filled: d.p.filledOut(ac, v), check: f,
 				SQL: fmt.Sprintf("SELECT count(*) FROM (SELECT %s AS %s FROM %s) v WHERE (%s) IS FALSE", numbered(v), physical.Quote(ac.Name), o.name, ac.Check)})
 		}
 	}

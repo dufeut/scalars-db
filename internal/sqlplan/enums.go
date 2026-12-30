@@ -16,6 +16,24 @@ type enumType struct {
 	values []string       // by now
 }
 
+// typeMark stands for the values of the n-th type that the revision makes: they
+// are known at its end (made).
+func typeMark(n int) string { return fmt.Sprintf("\x01%d\x01", n) }
+
+// made gives each type that the revision makes all the values it gets in it. One
+// added later couldn't be used in the same transaction on Postgres 16, and the
+// step that makes the type may convert rows that have it already.
+func (p *planner) made(segs []Segment) []Segment {
+	for n, e := range p.newEnums {
+		for _, seg := range segs {
+			for i := range seg.Statements {
+				seg.Statements[i].SQL = strings.Replace(seg.Statements[i].SQL, typeMark(n), enumValues(e.values), 1)
+			}
+		}
+	}
+	return segs
+}
+
 // oldEnum is the name of a type while the one that replaces it is made.
 const oldEnum = "scalars_old_enum"
 
@@ -47,8 +65,9 @@ func (d *differ) enums() {
 	d.p.enums = now
 	for _, ae := range d.a.Enums {
 		if d.b.Enum(ae.Key) == nil {
-			d.add("CREATE TYPE %s AS ENUM (%s)", physical.QName(ae.Schema, ae.Name), enumValues(ae.Values))
+			d.add("CREATE TYPE %s AS ENUM (%s)", physical.QName(ae.Schema, ae.Name), typeMark(len(d.p.newEnums)))
 			now[ae.Key] = &enumType{nil, slices.Clone(ae.Values)}
+			d.p.newEnums = append(d.p.newEnums, now[ae.Key])
 		}
 	}
 	for _, ae := range d.a.Enums {
@@ -61,7 +80,10 @@ func (d *differ) enums() {
 				continue
 			}
 			e.values = append(e.values, v)
-			if d.p.down && e.was != nil {
+			if e.was == nil {
+				continue // it is made with it
+			}
+			if d.p.down {
 				d.p.grown[e.was.Key] = e.values
 				continue
 			}
@@ -73,7 +95,9 @@ func (d *differ) enums() {
 // grow starts a plan down: it makes the types that get values again, with the
 // old and the new ones. A rollback is one transaction, and Postgres doesn't let
 // it use a value that it added to a type, not even as a default. It does for a
-// type that it made.
+// type that it made with them. The rules on a status are written again at once:
+// a backfill may run them, and a connection that ran them before looks for the
+// old type.
 func (p *planner) grow() []Statement {
 	var out []Statement
 	if p.first == nil {
@@ -82,6 +106,19 @@ func (p *planner) grow() []Statement {
 	for _, e := range p.first.Enums {
 		if values := p.grown[e.Key]; values != nil {
 			out = append(out, p.rebuild(p.first, e, values, tq)...)
+		}
+	}
+	for _, t := range p.first.Tables {
+		if !slices.ContainsFunc(t.Columns, func(c *physical.Column) bool { return p.remade[c] }) {
+			continue
+		}
+		triggers := statusTriggers(p.first, t, StatusSchema)
+		again := dropStatus(t, triggers)
+		for _, g := range triggers {
+			again = append(again, g.create...)
+		}
+		for _, sql := range again {
+			out = append(out, Statement{SQL: sql})
 		}
 	}
 	return out
@@ -153,11 +190,12 @@ func (p *planner) enumRows() {
 			if c.Enum == "" || o == nil {
 				continue
 			}
-			gone, v := p.gone(t, c), o.vals[c.Key]
-			if len(gone) == 0 || v.never || v.sql == "" {
+			v := o.vals[c.Key]
+			gone, filled := p.gone(t, c), p.filledOut(c, v)
+			if len(gone)+len(filled) == 0 || v.never || v.sql == "" {
 				continue
 			}
-			p.outside = append(p.outside, Outside{Model: t.Key, Field: c.Key, Args: v.args, Gone: gone,
+			p.outside = append(p.outside, Outside{Model: t.Key, Field: c.Key, Args: v.args, Gone: gone, Filled: filled,
 				SQL: fmt.Sprintf("SELECT count(*) FROM (SELECT %s AS c FROM %s) v WHERE (c::text = ANY (ARRAY[%s]::text[])) IS FALSE",
 					numbered(v), o.name, enumValues(p.last.Enum(c.Enum).Values))})
 		}
@@ -178,6 +216,21 @@ func (p *planner) gone(t *physical.Table, c *physical.Column) (out []string) {
 	for _, v := range valuesOf(p.first, oc) {
 		if !slices.Contains(now, v) {
 			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// filledOut are the values that the revision's own backfills give the enum column
+// c, whose rows then hold v, and that it hasn't at the end.
+func (p *planner) filledOut(c *physical.Column, v value) (out []string) {
+	now := valuesOf(p.last, c)
+	if now == nil {
+		return nil
+	}
+	for _, a := range v.args {
+		if s, ok := a.(string); ok && !slices.Contains(now, s) && !slices.Contains(out, s) {
+			out = append(out, s)
 		}
 	}
 	return out

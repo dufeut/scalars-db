@@ -4,11 +4,15 @@ package scalarsdb_test
 
 import (
 	"context"
+	"fmt"
+	"math/rand"
 	"strings"
 	"testing"
 
 	scalarsdb "github.com/dufeut/scalars-db"
 	at "github.com/dufeut/scalars-db/internal/accesstest"
+	"github.com/dufeut/scalars-db/internal/bundletest"
+	"github.com/dufeut/scalars-db/internal/testdb"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -241,7 +245,7 @@ func TestEnumValueWhileRunning(t *testing.T) {
 				exec(t, pool, `INSERT INTO d_m (id, s, nick) VALUES (`+v7+`, 'b', 'y')`)
 			}
 		}
-		if _, err := run(t, pool, job); codeOf(err) != scalarsdb.EnumValueRemoved || !strings.Contains(err.Error(), "while it ran") {
+		if _, err := run(t, pool, job); codeOf(err) != scalarsdb.EnumValueRemoved || !strings.Contains(err.Error(), "a row has a value") {
 			t.Fatalf("got %v", err)
 		}
 		exec(t, pool, `UPDATE d_m SET s = 'a'`)
@@ -272,6 +276,158 @@ func TestEnumTypeInUse(t *testing.T) {
 				}
 				exec(t, pool, c[1])
 				mustRun(t, pool, apply(raw, nil))
+			})
+		})
+	}
+}
+
+// Found by the review. A rollback over two versions, whose first backfill makes the
+// connection remember the function of a since, with the type that then goes.
+func TestEnumTypeAndSinceInOneRollback(t *testing.T) {
+	const abz, az, null = `"a","b","z"`, `"a","z"`, `{"type":"string","nullable":true}`
+	out := change("s", enumField(abz, ""), enumField(az, ""), "")
+	in := change("s", enumField(az, ""), enumField(abz, ""), "")
+	loose := func(f string) string { return change(f, `"string"`, null, "") }
+	tight := func(f string) string { return change(f, null, `"string"`, `,"backfill":"x"`) }
+	models := `{"m":{"s":` + enumField(abz, "") + `,"at":{"type":"date_time","nullable":true,"$db":{"since":{"s":["z"]}}},"p":"string","q":"string"}}`
+	raw := bundletest.Make("def", [2]string{steps(addD(models)), steps(dropD(models))}, [2]string{steps(loose("p"), out), steps(in, tight("p"))}, [2]string{steps(loose("q")), steps(tight("q"))})
+	eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
+		mustRun(t, pool, apply(raw, nil))
+		exec(t, pool, `INSERT INTO d_m (id, s) VALUES (`+v7+`, 'z')`)
+		mustRun(t, pool, rollback(raw, 1))
+		noDrift(t, pool, raw)
+		if n := count(t, pool, `SELECT count(*) FROM d_m WHERE p = 'x' AND q = 'x' AND at IS NOT NULL`); n != 1 {
+			t.Error("the row isn't as it should be")
+		}
+	})
+}
+
+// Found by the review. A backfill gives a value that a later step takes out: that is
+// refused before anything runs, also where the revision adds the field.
+func TestEnumBackfillThatGoes(t *testing.T) {
+	const ab, a = `"a","b"`, `"a"`
+	const nullable = `,"nullable":true`
+	other := `{"m":{"o":"string"}}`
+	fill := field("add", "s", enumField(ab, ""), `,"backfill":"b"`)
+	for name, c := range map[string]struct{ models, up, down string }{
+		"a new field": {other, steps(fill, change("s", enumField(ab, ""), enumField(a, ""), "")), steps(field("remove", "s", enumField(a, ""), ""))},
+		"one that had no value": {`{"m":{"o":"string","s":` + enumField(a, nullable) + `}}`,
+			steps(change("s", enumField(a, nullable), enumField(ab, ""), `,"backfill":"b"`), change("s", enumField(ab, ""), enumField(a, ""), "")),
+			steps(change("s", enumField(a, ""), enumField(a, nullable), ""))},
+	} {
+		for form, raw := range map[string][]byte{"a type": upDown(c.models, c.up, c.down), "text": inWorkspaces(c.models, [2]string{c.up, c.down})} {
+			t.Run(name+", "+form, func(t *testing.T) {
+				onBoth(t, func(t *testing.T, env string) {
+					s, job := statusDB{}, ownJob(raw, nil)
+					if form == "text" {
+						s = newStatusDB(t, env, raw, intp(1))
+						s.owner(`INSERT INTO d_m (workspace_id, id, o, created_by) VALUES ($ws, #10, 'x', 'own')`)
+					} else {
+						s.pool, job = testdb.New(t, env), apply(raw, nil)
+						mustRun(t, s.pool, apply(raw, intp(1)))
+						exec(t, s.pool, `INSERT INTO d_m (id, o) VALUES (`+v7+`, 'x')`)
+					}
+					refused(t, s.pool, job, `SELECT string_agg(m::text, '|') FROM d_m m`, `revision 2 would leave 1 row with a value that s in d:m no longer has: its own backfill gives "b"; change the backfill`)
+					exec(t, s.pool, `DELETE FROM d_m`)
+					mustRun(t, s.pool, job)
+					noDrift(t, s.pool, raw)
+				})
+			})
+		}
+	}
+}
+
+// Found by the review. A type that a revision makes has all the values it gets there:
+// Postgres 16 lets nothing use one added later in the same transaction, and a row may
+// have it already.
+func TestEnumTypeMadeAndGrown(t *testing.T) {
+	const ab, a = `"a","b"`, `"a"`
+	def := func(v string) string { return `,"$db":{"default":"` + v + `"}` }
+	raw := upDown(`{"m":{"s":`+enumField(ab, def("b"))+`}}`,
+		steps(setDef("s", `"b"`, `"a"`), change("s", enumField(ab, def("a")), enumField(a, def("a")), ""), change("s", enumField(a, def("a")), `{"type":"string"`+def("a")+`}`, "")),
+		steps(change("s", `{"type":"string"`+def("a")+`}`, enumField(a, def("a")), ""), change("s", enumField(a, def("a")), enumField(ab, def("a")), ""), setDef("s", `"a"`, `"b"`)))
+	own := func(v string) string { return `{"type":"m.s","values":[` + v + `]}` }
+	copied := upDown(`{"m":{"s":`+enumField(`"a","b","c"`, "")+`,"t":"m.s"}}`,
+		steps(field("add", "nick", `"string"`, `,"backfill":"x"`), change("t", `"m.s"`, own(a), ""), change("t", own(a), own(ab), "")),
+		steps(change("t", own(ab), `"m.s"`, ""), field("remove", "nick", `"string"`, "")))
+	eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
+		mustRun(t, pool, apply(raw, nil))
+		gives(t, pool, "d_m", "s", "a")
+		mustRun(t, pool, rollback(raw, 1))
+		gives(t, pool, "d_m", "s", "b")
+		noDrift(t, pool, raw)
+	})
+	eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
+		mustRun(t, pool, apply(copied, intp(1)))
+		exec(t, pool, `INSERT INTO d_m (id, s, t) VALUES (`+v7+`, 'c', 'b')`)
+		mustRun(t, pool, apply(copied, nil))
+		noDrift(t, pool, copied)
+		mustRun(t, pool, rollback(copied, 1))
+		noDrift(t, pool, copied)
+	})
+}
+
+// Random ways of a field, and a copy of it, through enums and texts, up and down: a
+// revision is refused only when a row has a value that isn't there at its end, then
+// changes nothing, and else keeps every value.
+func TestEnumWays(t *testing.T) {
+	const words = "abcd"
+	for seed := range int64(24) {
+		r := rand.New(rand.NewSource(seed))
+		list := func() string { // one to four of the words, in any order
+			var out []string
+			for _, i := range r.Perm(len(words))[:1+r.Intn(len(words))] {
+				out = append(out, `"`+words[i:i+1]+`"`)
+			}
+			return strings.Join(out, ",")
+		}
+		first := list()
+		defs := []string{enumField(first, "")}
+		var up, down []string
+		for n := 1 + r.Intn(4); len(up) < n; {
+			next := enumField(list(), "")
+			if len(up) == n-1 && r.Intn(4) == 0 { // last: see "Known" in the handoff
+				next = `"string"`
+			}
+			if last := defs[len(defs)-1]; next != last {
+				up, down = append(up, change("s", last, next, "")), append([]string{change("s", next, last, "")}, down...)
+				defs = append(defs, next)
+			}
+		}
+		raw := upDown(`{"m":{"s":`+defs[0]+`,"n":"int32"},"o":{"t":"m.s","n":"int32"}}`, steps(up...), steps(down...))
+		has := strings.Split(strings.ReplaceAll(first, `"`, ""), ",")
+		s, c, end := has[r.Intn(len(has))], has[r.Intn(len(has))], defs[len(defs)-1]
+		fits := func(v string) bool { return end == `"string"` || strings.Contains(end, `"`+v+`"`) }
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
+				const rows = `SELECT (SELECT s::text || n FROM d_m) || (SELECT t::text || n FROM d_o)`
+				mustRun(t, pool, apply(raw, intp(1)))
+				exec(t, pool, `INSERT INTO d_m (id, s, n) VALUES (`+v7+`, '`+s+`', 1)`)
+				exec(t, pool, `INSERT INTO d_o (id, t, n) VALUES (`+v7+`, '`+c+`', 2)`)
+				want := s + "1" + c + "2"
+				if !fits(s) || !fits(c) {
+					refused(t, pool, apply(raw, nil), rows, "but 1 row has ")
+					if ok := strings.IndexFunc(first, func(r rune) bool { return strings.ContainsRune(words, r) && fits(string(r)) }); ok >= 0 {
+						v := first[ok : ok+1]
+						exec(t, pool, `UPDATE d_m SET s = '`+v+`'`)
+						exec(t, pool, `UPDATE d_o SET t = '`+v+`'`)
+						want = v + "1" + v + "2"
+					} else {
+						return
+					}
+				}
+				for range 2 {
+					mustRun(t, pool, apply(raw, nil))
+					noDrift(t, pool, raw)
+					if got := one(t, pool, rows); got != want {
+						t.Fatalf("up: %s, want %s", got, want)
+					}
+					mustRun(t, pool, rollback(raw, 1))
+					noDrift(t, pool, raw)
+					if got := one(t, pool, rows); got != want {
+						t.Fatalf("down: %s, want %s", got, want)
+					}
+				}
 			})
 		})
 	}
