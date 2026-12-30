@@ -31,13 +31,14 @@ type world struct {
 	next   map[string]string              // what the try sets in the row, or may
 	gone   bool                           // the row that was there is deleted first, for the one that is added
 	ids    int
-	crowd  bool // there are more rows of t in ws
-	wide   bool // sql changes something outside ws
+	added  map[string]bool // tables that sql adds a row to in ws
+	crowd  bool            // there are more rows of t in ws
+	wide   bool            // sql changes something outside ws
 }
 
 func (a *attack) world(p *person, t *physical.Table, ws string) *world {
 	return &world{a: a, p: p, t: t, ws: ws, row: map[string]string{}, states: map[string]map[string]string{}, twins: map[string]map[string]string{},
-		used: map[string]bool{}, there: map[string][]map[string]string{}}
+		used: map[string]bool{}, there: map[string][]map[string]string{}, added: map[string]bool{}}
 }
 
 // statuses are the values of an enum or a boolean; with access rules an enum is a text.
@@ -189,6 +190,18 @@ func (w *world) elsewhere() string {
 	return b1
 }
 
+// emptied is sql with gone, which deletes rows that hold those of t. It comes
+// last: a trigger of the author's binds the owner too, and may let a row reach a
+// status only while it has rows below. Rows that sql adds must stay, though.
+func (w *world) emptied(gone string) string {
+	for key := range w.a.holders(w.t) {
+		if w.added[key] {
+			return gone + w.sql
+		}
+	}
+	return w.sql + gone
+}
+
 // place makes the row that is there as it should be.
 func (w *world) place() {
 	if len(w.row) > 0 {
@@ -328,6 +341,7 @@ func (w *world) another(t *physical.Table, ws, id string, state map[string]strin
 	}
 	w.add("INSERT INTO " + tableName(t) + " (" + strings.Join(cols, ", ") + ") VALUES (" + strings.Join(vals, ", ") + ")")
 	w.crowd = w.crowd || t == w.t && ws == w.ws
+	w.added[t.Key] = w.added[t.Key] || ws == w.ws
 	w.wide = w.wide || ws != w.ws || !inWorkspace(t)
 	return id, nil
 }

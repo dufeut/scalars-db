@@ -299,7 +299,7 @@ func (s *trier) adding() {
 			}
 			cols, vals = append(cols, column(t, k)), append(vals, v)
 		}
-		s.do(try{action: "add", what: "adding" + what, before: empty + w.sql, sql: inserting(t, cols, vals), check: check, missing: missing}, w, s.may.add, code)
+		s.do(try{action: "add", what: "adding" + what, before: w.emptied(empty), sql: inserting(t, cols, vals), check: check, missing: missing}, w, s.may.add, code)
 	}
 	for i, c := range rules.Add {
 		w, ok := a.fresh(s.p, t, s.ws, &rules.Add[i])
@@ -824,7 +824,7 @@ func (s *trier) deleting() {
 			return
 		}
 		w.place()
-		s.do(try{action: "delete", what: "deleting" + what, before: held + w.sql + s.yours(), sql: "DELETE FROM " + tableName(s.t) + s.where(w)}, w, s.can(s.may.delete, "delete"), code)
+		s.do(try{action: "delete", what: "deleting" + what, before: w.emptied(held) + s.yours(), sql: "DELETE FROM " + tableName(s.t) + s.where(w)}, w, s.can(s.may.delete, "delete"), code)
 	}
 	if len(rules.Delete) > 0 {
 		try(twinned, nil, true, "")

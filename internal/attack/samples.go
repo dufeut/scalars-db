@@ -239,16 +239,7 @@ func (a *attack) dependents(t *physical.Table, ws string) string {
 	if ws == none || !inWorkspace(t) {
 		return ""
 	}
-	needs := map[string]bool{t.Key: true}
-	for range a.order { // until nothing is added
-		for _, o := range a.order {
-			for _, fk := range o.ForeignKeys {
-				if needs[fk.RefTable] {
-					needs[o.Key] = true
-				}
-			}
-		}
-	}
+	needs := a.holders(t)
 	var b, loose strings.Builder
 	for i := len(a.order) - 1; i >= 0; i-- {
 		o := a.order[i]
@@ -266,6 +257,21 @@ func (a *attack) dependents(t *physical.Table, ws string) string {
 		}
 	}
 	return loose.String() + b.String()
+}
+
+// holders are the keys of t and of every table with a row that needs one of these.
+func (a *attack) holders(t *physical.Table) map[string]bool {
+	needs := map[string]bool{t.Key: true}
+	for range a.order { // until nothing is added
+		for _, o := range a.order {
+			for _, fk := range o.ForeignKeys {
+				if needs[fk.RefTable] {
+					needs[o.Key] = true
+				}
+			}
+		}
+	}
+	return needs
 }
 
 // sample finds a value for each column of t that has none of its own.

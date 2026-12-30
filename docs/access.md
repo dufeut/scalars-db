@@ -230,10 +230,11 @@ The settings are for what many apps need. The rest is an ordinary trigger of you
 at least one answer, which `needs` doesn't:
 
 ```sql
-CREATE FUNCTION inspection_has_answers() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE FUNCTION inspection_has_answers() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF NEW.status = 'finished' AND OLD.status <> 'finished'
-    AND NOT EXISTS (SELECT FROM public.app_answer WHERE inspection_id = NEW.id) THEN
+    AND NOT EXISTS (SELECT FROM public.app_answer WHERE workspace_id = NEW.workspace_id AND inspection_id = NEW.id) THEN
     RAISE EXCEPTION USING ERRCODE = 'PT409', MESSAGE = 'not_ready', DETAIL = 'an inspection needs an answer';
   END IF;
   RETURN NEW;
@@ -242,6 +243,9 @@ END $$;
 CREATE TRIGGER z_has_answers BEFORE UPDATE ON app_inspection
   FOR EACH ROW EXECUTE FUNCTION inspection_has_answers();
 ```
+
+It is `SECURITY DEFINER` so that it counts all answers. With the rights of the person who asks, somebody who reads only their own rows
+couldn't finish an inspection that others answered.
 
 **A trigger that changes the linked row must lock it first.** The rules hold that row so that its status stays, and
 two people at once would each wait for the other: one gets `40P01` (deadlock). So a first trigger, whose name sorts
@@ -271,7 +275,7 @@ CREATE TRIGGER z_touch_inspection AFTER INSERT OR UPDATE ON app_answer
   FOR EACH ROW EXECUTE FUNCTION answer_touches_inspection();
 ```
 
-Both need `SECURITY DEFINER`: nobody may write `answered_at` through the API, and the lock finds no row for a person who may not
+These two need `SECURITY DEFINER` as well: nobody may write `answered_at` through the API, and the lock finds no row for a person who may not
 change inspections. Such a function passes all rules, so it must name the workspace itself. The example is for a link that is
 `"set": "once"`. If the link can change, lock the old and the new row, in the order of their ids.
 
@@ -282,6 +286,11 @@ change inspections. Such a function passes all rules, so it must name the worksp
   before them, such as `a_...`, changes there is checked as if the person had sent it. For a lock on the linked row only
   a name before them will do.
 - It binds every login, a program of yours too. Unless it is `SECURITY DEFINER`, it reads other tables with the rights of the person who asks.
+- **Write a trigger, not a `CHECK`.** `drift` and `attack` both report a constraint on a model's table that isn't in the
+  models, and end with exit 1.
+- A trigger that adds rows for the person, without `SECURITY DEFINER`, leaves out `workspace_id` and `created_by`, as nobody may write them. A
+  program with the owner's login, and `attack`, then get `sign_in`, as there is no request to take them from. For people only, add
+  `WHEN (row_security_active('public.app_inspection'))`, with the table of the trigger, before `EXECUTE`; the program adds those rows itself.
 - The functions of the settings are in the schema `scalars_rules`, which is made again as needed: put nothing of yours there.
   `apply`, `rollback` and `drift` leave your triggers alone. So when a field is renamed, change your function too.
 - Leave columns out of the `CREATE TRIGGER` line (`UPDATE OF`, `WHEN`): Postgres would then refuse to drop them in a

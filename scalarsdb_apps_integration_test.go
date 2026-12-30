@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -370,6 +371,29 @@ func TestStatusPagePeriod(t *testing.T) {
 		s.try("all", wrongStatus, closing+"#10", `DELETE FROM app_expense WHERE id = #21`)
 		s.try("all", wrongMove, closing+"#10", `UPDATE app_period SET status = 'open' WHERE id = #10`)
 		noDrift(t, s.pool, raw)
+	})
+}
+
+// The page tells authors to write these triggers, and they bind the owner's login
+// too, with which attack makes its rows. It must still try all that it tries without them.
+func TestAttackWithTriggersOfThePage(t *testing.T) {
+	raw, _, triggers := statusPage(t)
+	onBoth(t, func(t *testing.T, env string) {
+		plain, _ := at.New(t, env)
+		mustRun(t, plain, ownJob(raw, nil))
+		want := attackStatus(t, plain, raw, statusRoles, "")
+		pool, _ := at.New(t, env)
+		mustRun(t, pool, ownJob(raw, nil))
+		for _, sql := range triggers {
+			exec(t, pool, sql)
+		}
+		got := attackStatus(t, pool, raw, statusRoles, "")
+		if len(got.Findings) > 0 {
+			t.Errorf("found\n%s", show(got.Findings))
+		}
+		if got.Tried != want.Tried || !slices.Equal(got.Warnings, want.Warnings) {
+			t.Errorf("%d tries and warnings %q, without the triggers %d and %q", got.Tried, got.Warnings, want.Tried, want.Warnings)
+		}
 	})
 }
 
