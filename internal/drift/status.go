@@ -34,7 +34,7 @@ func realRules(def string) string {
 // schema of their own, and compares both schemas. It leaves the savepoint
 // scalars_db_status open and the functions there: the triggers of the temporary
 // tables need them. They name no temporary table, so their text is the real one.
-func compareStatus(ctx context.Context, tx pgx.Tx, s *physical.Schema) ([]Difference, error) {
+func compareStatus(ctx context.Context, tx pgx.Tx, s *physical.Schema, user string) ([]Difference, error) {
 	have, err := describe(ctx, tx, []string{sqlplan.StatusSchema})
 	if err != nil {
 		return nil, err
@@ -42,7 +42,7 @@ func compareStatus(ctx context.Context, tx pgx.Tx, s *physical.Schema) ([]Differ
 	sql := []string{"SAVEPOINT scalars_db_status"}
 	for _, t := range s.Tables {
 		functions, _ := sqlplan.TempStatus(s, t, freshRules)
-		sql = append(sql, functions...)
+		sql = append(append(sql, functions...), sqlplan.LinkedSQL(s, t, freshRules, user)...)
 	}
 	if len(sql) > 1 {
 		sql = slices.Insert(sql, 1, "CREATE SCHEMA "+freshRules, "REVOKE ALL ON SCHEMA "+freshRules+" FROM PUBLIC")

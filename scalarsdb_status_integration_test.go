@@ -1217,7 +1217,7 @@ func TestStatusOddNames(t *testing.T) {
 				exec(t, s.pool, `ALTER TABLE `+q(tb.Name)+` ENABLE ROW LEVEL SECURITY`)
 			}
 			for _, tb := range sc.Tables {
-				for _, sql := range append(sqlplan.Rules(tb, nil, at.User), sqlplan.StatusSQL(sc, tb, "scalars_rules")...) {
+				for _, sql := range append(sqlplan.Rules(tb, nil, at.User, ""), sqlplan.StatusSQL(sc, tb, "scalars_rules")...) {
 					exec(t, s.pool, sql)
 				}
 			}

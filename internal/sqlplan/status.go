@@ -13,7 +13,7 @@ import (
 	"github.com/dufeut/scalars-db/internal/physical"
 )
 
-// StatusSchema holds the functions of the rules on a status. Nobody else may use it.
+// StatusSchema holds the functions of the rules on a status and of linked rows. Nobody else may use it.
 const StatusSchema = "scalars_rules"
 
 // The triggers of one table run in the order of their names. since comes after
@@ -31,7 +31,8 @@ type statusTrigger struct {
 }
 
 // StatusSQL is the functions, in schema, and the triggers that keep table t of s
-// to what a status allows; none for a table without such rules.
+// to what a status allows, and its links to what a person sees; none for a table
+// without either.
 func StatusSQL(s *physical.Schema, t *physical.Table, schema string) []string {
 	var out []string
 	for _, g := range statusTriggers(s, t, schema) {
@@ -53,9 +54,11 @@ func TempStatus(s *physical.Schema, t *physical.Table, schema string) (functions
 }
 
 func statusTriggers(s *physical.Schema, t *physical.Table, schema string) []statusTrigger {
-	if t.Status == nil {
-		return nil
-	}
+	return triggersAt(s, t, schema, anyTable, sameKey)
+}
+
+// triggersAt is statusTriggers at some point of a revision: see statusWriter.links.
+func triggersAt(s *physical.Schema, t *physical.Table, schema string, there func(*physical.Table) bool, keyOf func(*physical.Table) string) []statusTrigger {
 	w := &statusWriter{s: s, t: t}
 	var out []statusTrigger
 	add := func(name, events, when, rights, body string) {
@@ -65,10 +68,7 @@ func statusTriggers(s *physical.Schema, t *physical.Table, schema string) []stat
 		_, what, _ := strings.Cut(strings.TrimPrefix(name, "scalars_"), "_")
 		// By its key a table has one name, however its own is cut.
 		f := physical.QName(schema, physical.Ident(t.Key+" "+what))
-		quote := "$rules$"
-		for n := 1; strings.Contains(body, quote); n++ {
-			quote = "$rules" + strconv.Itoa(n) + "$"
-		}
+		quote := dollars(body)
 		out = append(out, statusTrigger{name, f, []string{
 			fmt.Sprintf("CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql%s SET search_path = pg_catalog, pg_temp AS %s\n%s%s", f, rights, quote, body, quote),
 			fmt.Sprintf("REVOKE ALL ON FUNCTION %s() FROM PUBLIC", f),
@@ -78,12 +78,26 @@ func statusTriggers(s *physical.Schema, t *physical.Table, schema string) []stat
 	// Whoever row rules bind is bound here too, and nobody else: not the owner's
 	// login, nor what Postgres itself does for a link, nor a then.
 	bound := fmt.Sprintf(" WHEN (pg_catalog.row_security_active(%s::pg_catalog.regclass))", text(fullName(t)))
-	add(rulesTrigger, "BEFORE UPDATE OR DELETE", bound, " SECURITY DEFINER", w.rules())
-	add(sinceTrigger, "BEFORE INSERT OR UPDATE", "", "", w.since())
+	if t.Status != nil {
+		add(rulesTrigger, "BEFORE UPDATE OR DELETE", bound, " SECURITY DEFINER", w.rules())
+		add(sinceTrigger, "BEFORE INSERT OR UPDATE", "", "", w.since())
+	}
+	add(linksTrigger, "BEFORE INSERT OR UPDATE", bound, " SECURITY DEFINER", w.links(there, keyOf))
 	// Not before: Postgres looks at the right to add only then, so a status would
 	// be told to somebody without it.
-	add(addedTrigger, "AFTER INSERT", bound, " SECURITY DEFINER", w.added())
+	if t.Status != nil {
+		add(addedTrigger, "AFTER INSERT", bound, " SECURITY DEFINER", w.added())
+	}
 	return out
+}
+
+// dollars is a quote that isn't in body.
+func dollars(body string) string {
+	quote := "$rules$"
+	for n := 1; strings.Contains(body, quote); n++ {
+		quote = "$rules" + strconv.Itoa(n) + "$"
+	}
+	return quote
 }
 
 // fullName is the quoted name of a table for a place without a search_path.

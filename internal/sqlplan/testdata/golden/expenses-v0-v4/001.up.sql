@@ -111,6 +111,18 @@ BEGIN
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."expenses:decision rules"() FROM PUBLIC;
 CREATE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON "public"."expenses_decision" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_decision"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:decision rules"();
+CREATE FUNCTION "scalars_rules"."expenses:decision links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+BEGIN
+  IF NEW."expense_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."expense_id" IS DISTINCT FROM OLD."expense_id") AND scalars_api.reads_linked('expenses:expense')
+    AND NOT EXISTS (SELECT FROM "public"."expenses_expense" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."expense_id" AND p."created_by" = scalars_api.sub())
+    AND NOT EXISTS (SELECT FROM "scalars_rules"."expenses:expense linked"() x WHERE x = NEW."expense_id")
+  THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "expenses_decision"';
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."expenses:decision links"() FROM PUBLIC;
+CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."expenses_decision" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_decision"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:decision links"();
 CREATE FUNCTION "scalars_rules"."expenses:decision added"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
@@ -167,6 +179,18 @@ BEGIN
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."expenses:payment rules"() FROM PUBLIC;
 CREATE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON "public"."expenses_payment" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_payment"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:payment rules"();
+CREATE FUNCTION "scalars_rules"."expenses:payment links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+BEGIN
+  IF NEW."expense_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."expense_id" IS DISTINCT FROM OLD."expense_id") AND scalars_api.reads_linked('expenses:expense')
+    AND NOT EXISTS (SELECT FROM "public"."expenses_expense" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."expense_id" AND p."created_by" = scalars_api.sub())
+    AND NOT EXISTS (SELECT FROM "scalars_rules"."expenses:expense linked"() x WHERE x = NEW."expense_id")
+  THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "expenses_payment"';
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."expenses:payment links"() FROM PUBLIC;
+CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."expenses_payment" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_payment"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:payment links"();
 CREATE FUNCTION "scalars_rules"."expenses:payment added"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
@@ -180,9 +204,36 @@ BEGIN
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."expenses:payment added"() FROM PUBLIC;
 CREATE TRIGGER scalars_3_added AFTER INSERT ON "public"."expenses_payment" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_payment"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:payment added"();
+CREATE OR REPLACE FUNCTION "scalars_rules"."expenses:expense linked"() RETURNS SETOF uuid LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+#variable_conflict use_variable
+DECLARE
+  here uuid;
+  me text;
+  mine text[];
+BEGIN
+  IF NOT scalars_api.reads_linked('expenses:expense') THEN
+    RETURN;
+  END IF;
+  here := scalars_api.workspace();
+  me := scalars_api.sub();
+  SELECT m.roles INTO mine FROM scalars_access.members m WHERE m.workspace_id = here AND m.user_id = me;
+  IF scalars_api.allows(mine, 'expenses:decision', 'read', true) THEN
+    RETURN QUERY SELECT x."expense_id"::pg_catalog.uuid FROM "public"."expenses_decision" x WHERE x."workspace_id" = here AND x."expense_id" IS NOT NULL;
+  ELSIF scalars_api.allows(mine, 'expenses:decision', 'read', false) THEN
+    RETURN QUERY SELECT x."expense_id"::pg_catalog.uuid FROM "public"."expenses_decision" x WHERE x."workspace_id" = here AND x."expense_id" IS NOT NULL AND x."created_by" = me;
+  END IF;
+  IF scalars_api.allows(mine, 'expenses:payment', 'read', true) THEN
+    RETURN QUERY SELECT x."expense_id"::pg_catalog.uuid FROM "public"."expenses_payment" x WHERE x."workspace_id" = here AND x."expense_id" IS NOT NULL;
+  ELSIF scalars_api.allows(mine, 'expenses:payment', 'read', false) THEN
+    RETURN QUERY SELECT x."expense_id"::pg_catalog.uuid FROM "public"."expenses_payment" x WHERE x."workspace_id" = here AND x."expense_id" IS NOT NULL AND x."created_by" = me;
+  END IF;
+END
+$rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."expenses:expense linked"() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION "scalars_rules"."expenses:expense linked"() TO "app_user";
 REVOKE ALL ON "expenses_expense" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_wall ON "expenses_expense" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
-CREATE POLICY scalars_read ON "expenses_expense" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('expenses:expense', 'read')) AND ((SELECT scalars_api.all_rows('expenses:expense', 'read')) OR "created_by" = (SELECT scalars_api.sub())));
+CREATE POLICY scalars_read ON "expenses_expense" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('expenses:expense', 'read')) AND ((SELECT scalars_api.all_rows('expenses:expense', 'read')) OR "created_by" = (SELECT scalars_api.sub()) OR "id" IN (SELECT "scalars_rules"."expenses:expense linked"())));
 CREATE POLICY scalars_add ON "expenses_expense" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('expenses:expense', 'add')));
 CREATE POLICY scalars_change ON "expenses_expense" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('expenses:expense', 'change')) AND ((SELECT scalars_api.all_rows('expenses:expense', 'change')) OR "created_by" = (SELECT scalars_api.sub())));
 CREATE POLICY scalars_delete ON "expenses_expense" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('expenses:expense', 'delete')) AND ((SELECT scalars_api.all_rows('expenses:expense', 'delete')) OR "created_by" = (SELECT scalars_api.sub())));

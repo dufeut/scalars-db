@@ -16,12 +16,12 @@ var RuleNames = []string{"scalars_wall", "scalars_read", "scalars_add", "scalars
 // switched on, its rules and the signed-in role its rights. Nobody else has
 // any afterwards. record is the table whose rows t's belong to, when t is a
 // join table: links are for whoever the record is for. Without it nobody has
-// links of their own.
+// links of their own. linked is LinkedFunction of t, "" for none.
 //
 // The wall is restrictive: other rules can't open it. What is in brackets
 // runs once for a statement, not for each row. No rule names an author's
 // field, so none keeps a field from being changed or dropped.
-func Rules(t, record *physical.Table, role string) []string {
+func Rules(t, record *physical.Table, role, linked string) []string {
 	name, user := tq(t), physical.Quote(role)
 	out := []string{fmt.Sprintf("REVOKE ALL ON %s FROM PUBLIC, %s", name, user)}
 	add := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
@@ -47,7 +47,11 @@ func Rules(t, record *physical.Table, role string) []string {
 			case slices.Contains(t.Own, action): // the models say so, for every role
 				whose = " AND " + mine
 			case action != "add": // whoever adds a row makes it their own
-				whose = fmt.Sprintf(" AND ((SELECT scalars_api.all_rows(%s, '%s')) OR %s)", lit(t.Model), action, mine)
+				through := ""
+				if action == "read" && linked != "" {
+					through = fmt.Sprintf(" OR %s IN (SELECT %s())", physical.Quote(t.Column("id").Name), linked)
+				}
+				whose = fmt.Sprintf(" AND ((SELECT scalars_api.all_rows(%s, '%s')) OR %s%s)", lit(t.Model), action, mine, through)
 			}
 			add("CREATE POLICY %s ON %s FOR %s TO %s %s (%s = (SELECT scalars_api.can(%s, '%s'))%s)", rule, name, command, user, clause, ws, lit(t.Model), action, whose)
 		}
@@ -105,7 +109,20 @@ func (p *planner) rules() []Statement {
 	if p.last == nil {
 		return nil
 	}
-	out := p.status()
+	out, dropSchema := p.status()
+	create, drop := p.linkedFunctions()
+	for _, sql := range create {
+		out = append(out, Statement{SQL: sql})
+	}
+	out = append(out, p.accessRules()...)
+	for _, sql := range append(drop, dropSchema...) {
+		out = append(out, Statement{SQL: sql})
+	}
+	return out
+}
+
+func (p *planner) accessRules() []Statement {
+	var out []Statement
 	add := func(format string, args ...any) {
 		out = append(out, Statement{SQL: fmt.Sprintf(format, args...)})
 	}
@@ -118,14 +135,14 @@ func (p *planner) rules() []Statement {
 		}
 		open = true
 		if o := p.origins[t.Key]; o != nil {
-			if sameRules(o.table, t) && o.sameColumns() {
+			if sameRules(o.table, t) && o.sameColumns() && (LinkedFunction(p.first, o.table, StatusSchema) == "") == (LinkedFunction(p.last, t, StatusSchema) == "") {
 				continue
 			}
 			for _, sql := range dropRules(t) {
 				add("%s", sql)
 			}
 		}
-		for _, sql := range Rules(t, p.last.Table(t.Model), p.role) {
+		for _, sql := range Rules(t, p.last.Table(t.Model), p.role, LinkedFunction(p.last, t, StatusSchema)) {
 			add("%s", sql)
 		}
 	}

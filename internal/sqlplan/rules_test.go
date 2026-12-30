@@ -60,11 +60,11 @@ func TestRules(t *testing.T) {
 		},
 		"ops:secret": {`REVOKE ALL ON "ops_secret" FROM PUBLIC, "app""user"`},
 	} {
-		if got := strings.Join(sqlplan.Rules(s.Table(key), s.Table(s.Table(key).Model), `app"user`), "\n"); got != strings.Join(want, "\n") {
+		if got := strings.Join(sqlplan.Rules(s.Table(key), s.Table(s.Table(key).Model), `app"user`, ""), "\n"); got != strings.Join(want, "\n") {
 			t.Errorf("%s:\n%s\nwant\n%s", key, got, strings.Join(want, "\n"))
 		}
 	}
-	if got := strings.Join(sqlplan.Rules(s.Table("crm:empty"), nil, "u"), "\n"); strings.Contains(got, "UPDATE (") || !strings.Contains(got, `INSERT ("id")`) {
+	if got := strings.Join(sqlplan.Rules(s.Table("crm:empty"), nil, "u", ""), "\n"); strings.Contains(got, "UPDATE (") || !strings.Contains(got, `INSERT ("id")`) {
 		t.Errorf("a model without fields: %s", got)
 	}
 }
@@ -80,7 +80,7 @@ func TestRulesWithSet(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		all := sqlplan.Rules(s.Table("d:m"), nil, "u")
+		all := sqlplan.Rules(s.Table("d:m"), nil, "u", "")
 		return all[len(all)-1]
 	}
 	const once, later, never = `"once":{"type":"string","$db":{"set":"once"}}`, `"later":{"type":"string","nullable":true,"$db":{"set":"later"}}`, `"never":{"type":"string","nullable":true,"$db":{"set":"never"}}`
@@ -114,7 +114,7 @@ func TestRulesOfOwnRows(t *testing.T) {
 			t.Errorf("no %s in\n%s", want, up)
 		}
 	}
-	if strings.Contains(up, "scalars_rules") {
+	if strings.Contains(up, "scalars_1_rules") {
 		t.Errorf("a rule on a status, and nobody asked for one:\n%s", up)
 	}
 	down := textOf(t, raw, 2, true)
@@ -127,12 +127,13 @@ const accessOn = `{"kind":"set_db","target":{"level":"project"},"key":"access","
 const accessOff = `{"kind":"set_db","target":{"level":"project"},"key":"access","from":"workspace"}`
 
 // Two models and two domains, then steps, forth and back.
-func renaming(up, down string) []byte {
+func renaming(up, down string) []byte { return renamingMore([2]string{up, down}) }
+
+func renamingMore(more ...[2]string) []byte {
 	const c = `{"a":{"n":"string"},"b":{"n":"string"}}`
-	return bundletest.Make("p",
-		[2]string{`[` + accessOn + `,{"kind":"add_domain","name":"d","contents":` + c + `},{"kind":"add_domain","name":"e","contents":` + c + `}]`,
-			`[{"kind":"remove_domain","name":"e","contents":` + c + `},{"kind":"remove_domain","name":"d","contents":` + c + `},` + accessOff + `]`},
-		[2]string{up, down})
+	return bundletest.Make("p", append([][2]string{
+		{`[` + accessOn + `,{"kind":"add_domain","name":"d","contents":` + c + `},{"kind":"add_domain","name":"e","contents":` + c + `}]`,
+			`[{"kind":"remove_domain","name":"e","contents":` + c + `},{"kind":"remove_domain","name":"d","contents":` + c + `},` + accessOff + `]`}}, more...)...)
 }
 
 func TestRulesFollowARename(t *testing.T) {

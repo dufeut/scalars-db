@@ -124,6 +124,7 @@ type planner struct {
 	firsts      map[colKey]*first         // the last place of each default
 	checks      map[colKey]*first         // the last place of each check that isn't in its ADD COLUMN
 	written     map[string]*writtenStatus // the rules on a status in the database, by table key
+	linked      map[string][]string       // the functions of linked rows in the database, by table key before the revision
 	last        *physical.Schema          // after the last diff
 	down        bool                      // the plan is of a rollback
 	enums       map[string]*enumType      // by their keys of now

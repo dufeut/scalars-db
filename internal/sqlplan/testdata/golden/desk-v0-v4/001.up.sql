@@ -92,13 +92,100 @@ CREATE INDEX "crm_contact_customer_id_idx" ON "crm_contact" ("workspace_id", "cu
 CREATE INDEX "desk_ticket_customer_id_idx" ON "desk_ticket" ("workspace_id", "customer_id");
 CREATE INDEX "desk_ticket_assignee_idx" ON "desk_ticket" ("workspace_id", "assignee");
 CREATE INDEX "desk_ticket_tags_tag_id_idx" ON "desk_ticket_tags" ("workspace_id", "tag_id");
+CREATE SCHEMA IF NOT EXISTS "scalars_rules";
+REVOKE ALL ON SCHEMA "scalars_rules" FROM PUBLIC;
+CREATE FUNCTION "scalars_rules"."crm:contact links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+BEGIN
+  IF NEW."customer_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."customer_id" IS DISTINCT FROM OLD."customer_id") AND scalars_api.reads_linked('crm:customer')
+    AND NOT EXISTS (SELECT FROM "public"."crm_customer" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."customer_id" AND p."created_by" = scalars_api.sub())
+    AND NOT EXISTS (SELECT FROM "scalars_rules"."crm:customer linked"() x WHERE x = NEW."customer_id")
+  THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "crm_contact"';
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."crm:contact links"() FROM PUBLIC;
+CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."crm_contact" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."crm_contact"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."crm:contact links"();
+CREATE FUNCTION "scalars_rules"."desk:ticket links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+BEGIN
+  IF NEW."customer_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."customer_id" IS DISTINCT FROM OLD."customer_id") AND scalars_api.reads_linked('crm:customer')
+    AND NOT EXISTS (SELECT FROM "public"."crm_customer" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."customer_id" AND p."created_by" = scalars_api.sub())
+    AND NOT EXISTS (SELECT FROM "scalars_rules"."crm:customer linked"() x WHERE x = NEW."customer_id")
+  THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "desk_ticket"';
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."desk:ticket links"() FROM PUBLIC;
+CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."desk_ticket" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."desk_ticket"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."desk:ticket links"();
+CREATE FUNCTION "scalars_rules"."desk:ticket.tags links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+BEGIN
+  IF NEW."tag_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."tag_id" IS DISTINCT FROM OLD."tag_id") AND scalars_api.reads_linked('desk:tag')
+    AND NOT EXISTS (SELECT FROM "public"."desk_tag" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."tag_id" AND p."created_by" = scalars_api.sub())
+    AND NOT EXISTS (SELECT FROM "scalars_rules"."desk:tag linked"() x WHERE x = NEW."tag_id")
+  THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "desk_ticket_tags"';
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."desk:ticket.tags links"() FROM PUBLIC;
+CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."desk_ticket_tags" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."desk_ticket_tags"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."desk:ticket.tags links"();
+CREATE OR REPLACE FUNCTION "scalars_rules"."crm:customer linked"() RETURNS SETOF uuid LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+#variable_conflict use_variable
+DECLARE
+  here uuid;
+  me text;
+  mine text[];
+BEGIN
+  IF NOT scalars_api.reads_linked('crm:customer') THEN
+    RETURN;
+  END IF;
+  here := scalars_api.workspace();
+  me := scalars_api.sub();
+  SELECT m.roles INTO mine FROM scalars_access.members m WHERE m.workspace_id = here AND m.user_id = me;
+  IF scalars_api.allows(mine, 'crm:contact', 'read', true) THEN
+    RETURN QUERY SELECT x."customer_id"::pg_catalog.uuid FROM "public"."crm_contact" x WHERE x."workspace_id" = here AND x."customer_id" IS NOT NULL;
+  ELSIF scalars_api.allows(mine, 'crm:contact', 'read', false) THEN
+    RETURN QUERY SELECT x."customer_id"::pg_catalog.uuid FROM "public"."crm_contact" x WHERE x."workspace_id" = here AND x."customer_id" IS NOT NULL AND x."created_by" = me;
+  END IF;
+  IF scalars_api.allows(mine, 'desk:ticket', 'read', true) THEN
+    RETURN QUERY SELECT x."customer_id"::pg_catalog.uuid FROM "public"."desk_ticket" x WHERE x."workspace_id" = here AND x."customer_id" IS NOT NULL;
+  ELSIF scalars_api.allows(mine, 'desk:ticket', 'read', false) THEN
+    RETURN QUERY SELECT x."customer_id"::pg_catalog.uuid FROM "public"."desk_ticket" x WHERE x."workspace_id" = here AND x."customer_id" IS NOT NULL AND x."created_by" = me;
+  END IF;
+END
+$rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."crm:customer linked"() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION "scalars_rules"."crm:customer linked"() TO "app_user";
+CREATE OR REPLACE FUNCTION "scalars_rules"."desk:tag linked"() RETURNS SETOF uuid LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+#variable_conflict use_variable
+DECLARE
+  here uuid;
+  me text;
+  mine text[];
+BEGIN
+  IF NOT scalars_api.reads_linked('desk:tag') THEN
+    RETURN;
+  END IF;
+  here := scalars_api.workspace();
+  me := scalars_api.sub();
+  SELECT m.roles INTO mine FROM scalars_access.members m WHERE m.workspace_id = here AND m.user_id = me;
+  IF scalars_api.allows(mine, 'desk:ticket', 'read', true) THEN
+    RETURN QUERY SELECT x."tag_id"::pg_catalog.uuid FROM "public"."desk_ticket_tags" x WHERE x."workspace_id" = here AND x."tag_id" IS NOT NULL;
+  ELSIF scalars_api.allows(mine, 'desk:ticket', 'read', false) THEN
+    RETURN QUERY SELECT x."tag_id"::pg_catalog.uuid FROM "public"."desk_ticket_tags" x WHERE x."workspace_id" = here AND x."tag_id" IS NOT NULL AND EXISTS (SELECT FROM "public"."desk_ticket" p WHERE p."workspace_id" = here AND p."id" = x."ticket_id" AND p."created_by" = me);
+  END IF;
+END
+$rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."desk:tag linked"() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION "scalars_rules"."desk:tag linked"() TO "app_user";
 REVOKE ALL ON "ref_nation" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_read ON "ref_nation" FOR SELECT TO "app_user" USING ((SELECT scalars_api.sub()) IS NOT NULL);
 GRANT SELECT ON "ref_nation" TO "app_user";
 REVOKE ALL ON "ops_vault" FROM PUBLIC, "app_user";
 REVOKE ALL ON "crm_customer" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_wall ON "crm_customer" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
-CREATE POLICY scalars_read ON "crm_customer" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'read')) AND ((SELECT scalars_api.all_rows('crm:customer', 'read')) OR "created_by" = (SELECT scalars_api.sub())));
+CREATE POLICY scalars_read ON "crm_customer" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'read')) AND ((SELECT scalars_api.all_rows('crm:customer', 'read')) OR "created_by" = (SELECT scalars_api.sub()) OR "id" IN (SELECT "scalars_rules"."crm:customer linked"())));
 CREATE POLICY scalars_add ON "crm_customer" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'add')));
 CREATE POLICY scalars_change ON "crm_customer" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'change')) AND ((SELECT scalars_api.all_rows('crm:customer', 'change')) OR "created_by" = (SELECT scalars_api.sub())));
 CREATE POLICY scalars_delete ON "crm_customer" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('crm:customer', 'delete')) AND ((SELECT scalars_api.all_rows('crm:customer', 'delete')) OR "created_by" = (SELECT scalars_api.sub())));
@@ -131,7 +218,7 @@ CREATE POLICY scalars_delete ON "desk_ticket_tags" FOR DELETE TO "app_user" USIN
 GRANT SELECT, DELETE, INSERT ("ticket_id", "tag_id") ON "desk_ticket_tags" TO "app_user";
 REVOKE ALL ON "desk_tag" FROM PUBLIC, "app_user";
 CREATE POLICY scalars_wall ON "desk_tag" AS RESTRICTIVE TO PUBLIC USING ("workspace_id" = (SELECT scalars_api.workspace()));
-CREATE POLICY scalars_read ON "desk_tag" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:tag', 'read')) AND ((SELECT scalars_api.all_rows('desk:tag', 'read')) OR "created_by" = (SELECT scalars_api.sub())));
+CREATE POLICY scalars_read ON "desk_tag" FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:tag', 'read')) AND ((SELECT scalars_api.all_rows('desk:tag', 'read')) OR "created_by" = (SELECT scalars_api.sub()) OR "id" IN (SELECT "scalars_rules"."desk:tag linked"())));
 CREATE POLICY scalars_add ON "desk_tag" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('desk:tag', 'add')));
 CREATE POLICY scalars_change ON "desk_tag" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:tag', 'change')) AND ((SELECT scalars_api.all_rows('desk:tag', 'change')) OR "created_by" = (SELECT scalars_api.sub())));
 CREATE POLICY scalars_delete ON "desk_tag" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('desk:tag', 'delete')) AND ((SELECT scalars_api.all_rows('desk:tag', 'delete')) OR "created_by" = (SELECT scalars_api.sub())));

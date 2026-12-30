@@ -41,7 +41,7 @@ type fill struct {
 func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, error) {
 	if p.origins == nil {
 		p.origins, p.holding, p.first, p.dropped = originsOf(before), holdingOf(before), before, map[*physical.Column]bool{}
-		p.written = writtenIn(before)
+		p.written, p.linked = writtenIn(before), p.linkedIn(before)
 		p.enums, p.grown, p.remade = enumsOf(before), map[string][]string{}, map[*physical.Column]bool{}
 	}
 	p.holding = p.holding.follow(h) // the keys of after, as in d.b
@@ -74,6 +74,7 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 	d.outside()
 	d.duplicates()
 	d.firsts()
+	d.keepLinked()
 	d.keepStatus()
 	// A new enum value cannot be used in the transaction that adds it, so
 	// the ADD VALUEs commit first, in a segment nothing is merged into.

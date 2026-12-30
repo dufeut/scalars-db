@@ -58,7 +58,7 @@ func dropStatus(t *physical.Table, triggers []statusTrigger) []string {
 // status ends a revision: it writes the rules on a status of each table where
 // they aren't what the database has by now. All that go are dropped first, as
 // two tables may have swapped their names.
-func (p *planner) status() []Statement {
+func (p *planner) status() (out []Statement, dropSchema []string) {
 	var drop, create []string
 	had, has := len(writtenIn(p.first)) > 0, false
 	for _, t := range p.last.Tables {
@@ -80,13 +80,12 @@ func (p *planner) status() []Statement {
 	case has && !had:
 		create = append([]string{"CREATE SCHEMA IF NOT EXISTS " + schema, "REVOKE ALL ON SCHEMA " + schema + " FROM PUBLIC"}, create...)
 	case had && !has:
-		drop = append(drop, "DROP SCHEMA "+schema)
+		dropSchema = []string{"DROP SCHEMA " + schema} // last, as it isn't empty yet
 	}
-	var out []Statement
 	for _, sql := range append(drop, create...) {
 		out = append(out, Statement{SQL: sql})
 	}
-	return out
+	return out, dropSchema
 }
 
 // typesRemade tells a type of a column that has its old name but is another
@@ -123,7 +122,7 @@ func (d *differ) keepStatus() {
 			}
 		}
 		old.Status = d.followStatus(bt, &old, w.rules)
-		next := &writtenStatus{old.Status, statusTriggers(d.a, &old, StatusSchema), columnTypes(&old)}
+		next := &writtenStatus{old.Status, triggersAt(d.a, &old, StatusSchema, d.p.hadLinked, d.p.firstKey), columnTypes(&old)}
 		now[at.Key] = next
 		if w.same(next.triggers, next.types) {
 			continue
@@ -155,6 +154,9 @@ func (p *planner) isTime(c *physical.Column) bool {
 // those that can't be said with the columns from before that are left. bt is
 // the table before the step, with the keys of after.
 func (d *differ) followStatus(bt, at *physical.Table, was *models.StatusRules) *models.StatusRules {
+	if was == nil { // it only has links
+		return nil
+	}
 	out := &models.StatusRules{Never: was.Never}
 	column := func(t *physical.Table, key string) (string, bool) {
 		key = d.h.column(t.Key, key)

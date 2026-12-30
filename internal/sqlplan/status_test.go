@@ -81,17 +81,18 @@ func TestStatusSQL(t *testing.T) {
 		s := schemaOf(t, `{"$db":{"access":"workspace"},"`+name+`":`+models+`}`)
 		golden(t, "status", name+".sql", statusText(s))
 		for _, tb := range s.Tables {
-			if got := strings.Join(sqlplan.StatusSQL(s, tb, "elsewhere"), "\n"); strings.Contains(got, "scalars_rules") {
+			// But for the functions of linked rows, which are the real ones.
+			if got := strings.Join(sqlplan.StatusSQL(s, tb, "elsewhere"), "\n"); strings.Contains(strings.ReplaceAll(got, `FROM "scalars_rules"."`, ""), "scalars_rules") {
 				t.Errorf("%s names the schema by itself:\n%s", tb.Key, got)
 			}
 		}
 	}
-	if got := statusText(schemaOf(t, `{"$db":{"access":"workspace"},"d":{"a":{"state":{"type":"enum","values":["x"]},"of":{"type":"link","to":"a","many":true}}}}`)); got != "" {
+	if got := statusText(schemaOf(t, `{"$db":{"access":"workspace"},"d":{"a":{"state":{"type":"enum","values":["x"]}}}}`)); got != "" {
 		t.Errorf("without a rule: %s", got)
 	}
 	for _, v := range []int{1, 2, 3, 4} {
-		if got := textOf(t, bundletest.Desk(), v, false); strings.Contains(got, "scalars_rules") {
-			t.Errorf("version %d names the schema of the rules", v)
+		if got := textOf(t, bundletest.Desk(), v, false); strings.Contains(got, "scalars_1_rules") {
+			t.Errorf("version %d has rules on a status", v)
 		}
 	}
 }
@@ -148,7 +149,7 @@ func TestNeverDeletedIsNoRight(t *testing.T) {
 	s := schemaOf(t, `{"$db":{"access":"workspace"},"expenses":`+expenses+`}`)
 	for key, can := range map[string]bool{"expenses:expense": true, "expenses:decision": false, "expenses:expense.tags": true} {
 		tb := s.Table(key)
-		all := sqlplan.Rules(tb, s.Table(tb.Model), "u")
+		all := sqlplan.Rules(tb, s.Table(tb.Model), "u", "")
 		if got := strings.Contains(all[len(all)-1], "DELETE"); got != can {
 			t.Errorf("%s: %s", key, all[len(all)-1])
 		}

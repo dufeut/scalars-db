@@ -131,7 +131,7 @@ func Compare(ctx context.Context, tx pgx.Tx, want *physical.Schema, user string)
 			out = append(out, d)
 		}
 	}
-	status, err := compareStatus(ctx, tx, want)
+	status, err := compareStatus(ctx, tx, want, user)
 	if err != nil {
 		return nil, fmt.Errorf("the rules on a status: %w", err)
 	}
@@ -209,7 +209,7 @@ func compareTable(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physica
 	if t.Access != "" {
 		temp := c
 		temp.Schema = "pg_temp"
-		sql += ";\nALTER TABLE " + physical.QName(temp.Schema, temp.Name) + " ENABLE ROW LEVEL SECURITY;\n" + strings.Join(sqlplan.Rules(&temp, record, user), ";\n")
+		sql += ";\nALTER TABLE " + physical.QName(temp.Schema, temp.Name) + " ENABLE ROW LEVEL SECURITY;\n" + strings.Join(sqlplan.Rules(&temp, record, user, sqlplan.LinkedFunction(s, t, freshRules)), ";\n")
 	}
 	_, triggers := sqlplan.TempStatus(s, t, freshRules)
 	for _, g := range triggers {
@@ -230,8 +230,11 @@ func compareTable(ctx context.Context, tx pgx.Tx, s *physical.Schema, t *physica
 		want = append(want, rs...)
 	}
 	for i := range want {
-		if want[i].kind == Trigger {
+		switch want[i].kind {
+		case Trigger:
 			want[i].def = realRules(want[i].def)
+		case Rule: // which has no text of the author's
+			want[i].def = strings.ReplaceAll(want[i].def, freshRules+".", sqlplan.StatusSchema+".")
 		}
 	}
 	// Also gives back the temporary table's locks.
