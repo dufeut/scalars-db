@@ -139,6 +139,9 @@ plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.
 
 **Next:**
 
+0. A trial with a real app's rules (2026-12-29) found four gaps, to be closed before new features, each after the owner's yes: `owner`
+   isn't bound by `own`; `min` takes a text of spaces; a link to `many` has no `on_delete: restrict`, so a linked row can be deleted
+   from a finished record; `attack` and `drift` always fail when the signed-in role reaches a view of the author's.
 1. Studio carries these settings since 2026-12-29; `contract/db-cases.json` holds both to the same verdicts. A new rule needs cases there.
 2. Whose the linked row is, beyond `"others"`: who asked sees the public replies to their own ticket.
 3. Studio's side of access; `api-gateway`. More ideas: `docs/research/2026-12-29-ideas-to-take.md`.
