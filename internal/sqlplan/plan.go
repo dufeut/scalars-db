@@ -39,6 +39,9 @@ type Statement struct {
 	// MustBeEmpty is a table, quoted, that this statement locks: if it has
 	// rows then, the transaction must not go on. "" for most statements.
 	MustBeEmpty string
+	// TakesOut: it converts an enum column to a type that may have fewer
+	// values, so a row stops it that got one of the others while the run was on.
+	TakesOut bool
 
 	first *first // set until the plan is whole: the default or check that this is for, which may be over by then
 }
@@ -122,6 +125,10 @@ type planner struct {
 	checks      map[colKey]*first         // the last place of each check that isn't in its ADD COLUMN
 	written     map[string]*writtenStatus // the rules on a status in the database, by table key
 	last        *physical.Schema          // after the last diff
+	down        bool                      // the plan is of a rollback
+	enums       map[string]*enumType      // by their keys of now
+	grown       map[string][]string       // enum key from before → the values it needs on the way down
+	remade      map[*physical.Column]bool // columns of first or last whose type is made again
 	built       *physical.Schema          // of the models file builtOf: the next step starts from it
 	builtOf     *jsonx.Object
 }
@@ -186,7 +193,9 @@ func (p *planner) steps(ctx context.Context, start *jsonx.Object, steps []models
 		state = next
 		i += n
 	}
-	return appendSegments(p.defaults(out), Segment{Statements: p.rules()}), nil
+	p.enumRows()
+	out = appendSegments(nil, append([]Segment{{Statements: p.grow()}}, p.defaults(out)...)...)
+	return appendSegments(out, Segment{Statements: p.shrink()}, Segment{Statements: p.rules()}), nil
 }
 
 // plainAdd reports a step that only adds, with no rows to fill.
@@ -280,7 +289,7 @@ func appendSegments(out []Segment, segs ...Segment) []Segment {
 // bundle plans Base from empty. role is the signed-in role that access rules
 // are for. It stops with ctx's error when ctx ends.
 func PlanRevision(ctx context.Context, b *bundle.Bundle, version int, down bool, cat *catalog.Catalog, role string) (*RevisionPlan, error) {
-	p := &planner{cat: cat, role: role}
+	p := &planner{cat: cat, role: role, down: down}
 	if b.Baseline != nil && version == b.Baseline.Version {
 		if down {
 			return nil, errs.New(errs.RollbackBeyondBundle, "version %d is the bundle's baseline; it cannot be rolled back", version)

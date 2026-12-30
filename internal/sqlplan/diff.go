@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dufeut/scalars-db/internal/errs"
 	"github.com/dufeut/scalars-db/internal/physical"
 )
 
@@ -43,6 +42,7 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 	if p.origins == nil {
 		p.origins, p.holding, p.first, p.dropped = originsOf(before), holdingOf(before), before, map[*physical.Column]bool{}
 		p.written = writtenIn(before)
+		p.enums, p.grown, p.remade = enumsOf(before), map[string][]string{}, map[*physical.Column]bool{}
 	}
 	p.holding = p.holding.follow(h) // the keys of after, as in d.b
 	d := &differ{p: p, b: h.remap(before), a: after, h: h, from: p.origins, droppedFK: map[string]bool{}, touched: map[string]bool{}, was: map[string]*writtenStatus{}}
@@ -54,9 +54,7 @@ func (p *planner) diff(before, after *physical.Schema, h *hint) ([]Segment, erro
 	}
 	d.accessChanges()
 	d.schemas()
-	if err := d.enums(); err != nil {
-		return nil, err
-	}
+	d.enums()
 	d.dropConstraints()
 	d.renames()
 	d.renameJSONKeys()
@@ -217,45 +215,6 @@ func (d *differ) schemas() {
 			d.add("CREATE SCHEMA IF NOT EXISTS %s", physical.Quote(s))
 		}
 	}
-}
-
-func enumValues(vs []string) string {
-	out := make([]string, len(vs))
-	for i, v := range vs {
-		out[i] = lit(v)
-	}
-	return strings.Join(out, ", ")
-}
-
-func (d *differ) enums() error {
-	removed := func(name string, before, after []string) error {
-		for _, v := range before {
-			if !slices.Contains(after, v) {
-				return errs.New(errs.EnumValueRemoved, "enum %s: removing the value %q is not supported; migrate the rows by hand", name, v)
-			}
-		}
-		return nil
-	}
-	for _, ae := range d.a.Enums {
-		if d.b.Enum(ae.Key) == nil {
-			d.add("CREATE TYPE %s AS ENUM (%s)", physical.QName(ae.Schema, ae.Name), enumValues(ae.Values))
-		}
-	}
-	for _, ae := range d.a.Enums {
-		be := d.b.Enum(ae.Key)
-		if be == nil {
-			continue
-		}
-		if err := removed(physical.QName(ae.Schema, ae.Name), be.Values, ae.Values); err != nil {
-			return err
-		}
-		for _, v := range ae.Values {
-			if !slices.Contains(be.Values, v) {
-				d.enumAdds = append(d.enumAdds, Statement{SQL: fmt.Sprintf("ALTER TYPE %s ADD VALUE IF NOT EXISTS %s", physical.QName(be.Schema, be.Name), lit(v))})
-			}
-		}
-	}
-	return nil
 }
 
 // columnDef is a column as in CREATE TABLE and ADD COLUMN.

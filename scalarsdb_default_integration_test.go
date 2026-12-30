@@ -208,16 +208,11 @@ func TestDefaultAndTypes(t *testing.T) {
 			thereAndBack(t, upDown(`{"m":{"f":`+c.first+`}}`, c.up, c.down), m, f, c.want)
 		})
 	}
-	t.Run("a new word of an enum", func(t *testing.T) { // which can't go again
+	t.Run("a new word of an enum", func(t *testing.T) {
 		raw := upDown(`{"m":{"f":`+enum(`"a"`, d(`"a"`))+`}}`,
 			steps(change("f", enum(`"a"`, d(`"a"`)), enum(`"a","b"`, d(`"a"`)), ""), setDef("f", `"a"`, `"b"`)),
 			steps(setDef("f", `"b"`, `"a"`), change("f", enum(`"a","b"`, d(`"a"`)), enum(`"a"`, d(`"a"`)), "")))
-		onBoth(t, func(t *testing.T, env string) {
-			pool := testdb.New(t, env)
-			mustRun(t, pool, apply(raw, nil))
-			gives(t, pool, "d_m", "f", "b")
-			noDrift(t, pool, raw)
-		})
+		thereAndBack(t, raw, m, f, [2]string{"a", "b"})
 	})
 }
 

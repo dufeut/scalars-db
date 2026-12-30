@@ -156,7 +156,7 @@ func (r *runner) rollbackUnit(ctx context.Context, u *unit) (RevisionResult, err
 		return RevisionResult{}, err
 	}
 	var stmtFail error
-	// One transaction is safe: a down-direction ADD VALUE only arises when the up step removed an enum value, which is refused.
+	// One transaction is safe: a plan down adds no value to an enum type that was there, it makes the type again.
 	err := r.inTx(ctx, func(tx pgx.Tx) error {
 		for _, seg := range u.plan.Segments {
 			for _, st := range seg.Statements {

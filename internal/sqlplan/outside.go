@@ -2,7 +2,6 @@ package sqlplan
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/dufeut/scalars-db/internal/physical"
@@ -44,27 +43,17 @@ func (d *differ) outside() {
 			if v.never {
 				continue // an empty value breaks no check
 			}
-			sql := v.sql
-			for i := range v.args {
-				sql = strings.Replace(sql, argMark, fmt.Sprintf("$%d", i+1), 1)
-			}
 			d.p.outside = append(d.p.outside, Outside{Model: at.Key, Field: ac.Key, Args: v.args, Gone: d.p.gone(at, ac), check: f,
-				SQL: fmt.Sprintf("SELECT count(*) FROM (SELECT %s AS %s FROM %s) v WHERE (%s) IS FALSE", sql, physical.Quote(ac.Name), o.name, ac.Check)})
+				SQL: fmt.Sprintf("SELECT count(*) FROM (SELECT %s AS %s FROM %s) v WHERE (%s) IS FALSE", numbered(v), physical.Quote(ac.Name), o.name, ac.Check)})
 		}
 	}
 }
 
-// gone are the values that column c of t, an enum now and before the revision,
-// had then and hasn't now.
-func (p *planner) gone(t *physical.Table, c *physical.Column) (out []string) {
-	oc := p.firstOf(t, c)
-	if oc == nil || c.Values == nil {
-		return nil
+// numbered is the SQL of v alone in its query.
+func numbered(v value) string {
+	sql := v.sql
+	for i := range v.args {
+		sql = strings.Replace(sql, argMark, fmt.Sprintf("$%d", i+1), 1)
 	}
-	for _, v := range oc.Values {
-		if !slices.Contains(c.Values, v) {
-			out = append(out, v)
-		}
-	}
-	return out
+	return sql
 }

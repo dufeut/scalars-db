@@ -65,7 +65,7 @@ func (p *planner) status() []Statement {
 		triggers := statusTriggers(p.last, t, StatusSchema)
 		has = has || len(triggers) > 0
 		w := p.written[t.Key]
-		if w != nil && w.same(triggers, w.types) {
+		if w != nil && w.same(triggers, w.types) && !p.typesRemade(t) {
 			continue
 		}
 		if w != nil {
@@ -87,6 +87,12 @@ func (p *planner) status() []Statement {
 		out = append(out, Statement{SQL: sql})
 	}
 	return out
+}
+
+// typesRemade tells a type of a column that has its old name but is another
+// one: see columnTypes.
+func (p *planner) typesRemade(t *physical.Table) bool {
+	return slices.ContainsFunc(t.Columns, func(c *physical.Column) bool { return p.remade[c] || p.remade[p.firstOf(t, c)] })
 }
 
 // keepStatus writes the rules that the tables had before the revision again

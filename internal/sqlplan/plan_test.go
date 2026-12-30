@@ -110,10 +110,6 @@ func TestRenameFieldInEmbeddedColumns(t *testing.T) {
 	}
 }
 
-func TestEnumValueRemoved(t *testing.T) {
-	planErr(t, v2, `[{"kind": "change_field", "domain": "shop", "model": "order", "name": "status", "from": {"type": "enum", "values": ["new", "paid"]}, "to": {"type": "enum", "values": ["new"]}}]`, errs.EnumValueRemoved)
-}
-
 func TestEnumValueAdded(t *testing.T) {
 	sql := sqlplan.Text(plan(t, v2, `[{"kind": "change_field", "domain": "shop", "model": "order", "name": "status", "from": {"type": "enum", "values": ["new", "paid"]}, "to": {"type": "enum", "values": ["new", "paid", "o'k"]}}]`))
 	if sql != `ALTER TYPE "shop"."order_status" ADD VALUE IF NOT EXISTS 'o''k';` {

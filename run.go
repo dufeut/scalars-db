@@ -711,6 +711,10 @@ func stmtErr(ctx context.Context, version int, st sqlplan.Statement, err error) 
 		return &errs.Error{Code: errs.OutsideLimits, Version: version, Err: err,
 			Message: fmt.Sprintf("revision %d: a row got a value outside a new limit while it ran; change it and run again: %s", version, st.SQL)}
 	}
+	if errors.As(err, &pg) && pg.Code == "22P02" && st.TakesOut {
+		return &errs.Error{Code: errs.EnumValueRemoved, Version: version, Err: err,
+			Message: fmt.Sprintf("revision %d: a row got a value that the revision takes out of an enum while it ran; change it and run again: %s", version, st.SQL)}
+	}
 	if failCode(err) == errs.TableLocked {
 		return &errs.Error{Code: errs.TableLocked, Version: version, Err: err,
 			Message: fmt.Sprintf("revision %d gave up waiting for a table or row lock held by other work on the database; run it again: %s", version, st.SQL)}
