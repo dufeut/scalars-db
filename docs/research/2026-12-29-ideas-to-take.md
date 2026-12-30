@@ -13,7 +13,7 @@ the family's principle, an idea needs several apps behind it. Names in the JSON 
 | 1 | Refuse if it changed since it was read | Kubernetes, `resourceVersion` | 2: expenses (the amount), wiki (editing a page) |
 | 2 | Nobody decides on their own | Frappe, self-approval | 1: expenses, but any app with approvals |
 | 3 | Expected answers in a file | OpenFGA, model tests | all: 98 such cases are written in Go for three apps |
-| 4 | A field required because of another | Frappe, `mandatory_depends_on` | 3: inspections, contracts, crm |
+| 4 | A field required because of another. **Built 2026-12-30** as `required_when` and `only_when`, in `$db` | Frappe, `mandatory_depends_on` | 1 needs "required" (inspections), 2 need "only allowed" (contracts, crm) |
 | 5 | Two fields in order | our apps' `CHECK`s | 3: assets, contracts, okrs |
 | 6 | Counts and sums of the rows below | Salesforce, roll-up summary fields | 3 in full (hiring, inspections, stock), 2 in part (work orders, crm) |
 

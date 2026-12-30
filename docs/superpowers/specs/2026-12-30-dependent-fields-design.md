@@ -1,6 +1,11 @@
 # A field that depends on another: `required_when` and `only_when`
 
-Status: approved by the owner on 2026-12-30, with approach 1. Nothing is built yet.
+Status: approved by the owner on 2026-12-30, with approach 1, and built the same day. What turned out otherwise:
+
+- `"given"` on a field that the database empties by itself is refused for `only_when` alone. For `required_when` the need goes with it.
+- `then` is refused by the statuses before it and after it, for `only_when` too.
+- An upsert must also fit as a new row: Postgres checks that one before it looks for the row that is there.
+- `attack` sets these checks aside in its own transaction. It doesn't change the other field in each try.
 
 ## Why
 
