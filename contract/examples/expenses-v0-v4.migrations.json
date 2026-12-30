@@ -6,8 +6,8 @@
   },
   "from": null,
   "to": {
-    "version": 3,
-    "checksum": "5b64cc4b76fb0a957529f27e89195fb36860fb08a7798720fd8d9539eacc5b36"
+    "version": 4,
+    "checksum": "121988fa12ca19c779ecd08878a2c7d8af09c19033d77ec1ffa96fe7ac383f99"
   },
   "base": {},
   "revisions": [
@@ -17,7 +17,7 @@
       "name": "create_expenses",
       "message": "Create expenses",
       "createdAt": "2026-01-01T00:00:48.000Z",
-      "scalarsVersion": "0.13.0",
+      "scalarsVersion": "0.14.0",
       "hasProblems": false,
       "up": [
         {
@@ -1337,7 +1337,7 @@
           }
         }
       },
-      "checksum": "328320a2461f0912def5a6a0d4d882c9eb8d152ef9b2ca06cbcb3e56cf647db6"
+      "checksum": "a843aa37a38b3e6b7434740da5e43543fcd68371797367d153d4bc4dc604ac8b"
     },
     {
       "revision": "002",
@@ -1345,7 +1345,7 @@
       "name": "rename_status_to_state",
       "message": "Rename status to state",
       "createdAt": "2026-01-01T00:00:50.000Z",
-      "scalarsVersion": "0.13.0",
+      "scalarsVersion": "0.14.0",
       "hasProblems": false,
       "up": [
         {
@@ -1546,7 +1546,7 @@
           }
         }
       },
-      "checksum": "cb0368e730555e78f8eb340a6fce1b0e26e336d030fb4b3de2f4773973822ab7"
+      "checksum": "4556db16f9503756d2c05694d689529c4ac088eee17c49698b00ae417d5f7169"
     },
     {
       "revision": "003",
@@ -1554,7 +1554,7 @@
       "name": "rename_expense_to_claim",
       "message": "Rename expense to claim",
       "createdAt": "2026-01-01T00:00:52.000Z",
-      "scalarsVersion": "0.13.0",
+      "scalarsVersion": "0.14.0",
       "hasProblems": false,
       "up": [
         {
@@ -1803,7 +1803,370 @@
           }
         }
       },
-      "checksum": "5b64cc4b76fb0a957529f27e89195fb36860fb08a7798720fd8d9539eacc5b36"
+      "checksum": "2faa3b059fcfa39a2b22347cbc48e9376329593ef624977bda164de505647b19"
+    },
+    {
+      "revision": "004",
+      "version": 4,
+      "name": "only_your_own_with_receipts",
+      "message": "Only your own, with receipts",
+      "createdAt": "2026-01-01T00:00:58.000Z",
+      "scalarsVersion": "0.14.0",
+      "hasProblems": false,
+      "up": [
+        {
+          "kind": "add_model",
+          "domain": "expenses",
+          "name": "file",
+          "definition": {},
+          "index": 3
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "file",
+          "name": "name",
+          "definition": "string",
+          "index": 0
+        },
+        {
+          "kind": "add_field",
+          "domain": "expenses",
+          "model": "claim",
+          "name": "receipts",
+          "definition": {
+            "type": "link",
+            "to": "file",
+            "many": true,
+            "$db": {
+              "on_delete": "restrict"
+            }
+          },
+          "index": 8
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "claim"
+          },
+          "key": "change",
+          "from": {
+            "state": [
+              "draft"
+            ]
+          },
+          "to": {
+            "state": [
+              "draft"
+            ],
+            "created_by": "own"
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "claim"
+          },
+          "key": "delete",
+          "from": {
+            "state": [
+              "draft",
+              "rejected"
+            ]
+          },
+          "to": {
+            "state": [
+              "draft",
+              "rejected"
+            ],
+            "created_by": "own"
+          }
+        }
+      ],
+      "down": [
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "claim"
+          },
+          "key": "delete",
+          "from": {
+            "state": [
+              "draft",
+              "rejected"
+            ],
+            "created_by": "own"
+          },
+          "to": {
+            "state": [
+              "draft",
+              "rejected"
+            ]
+          }
+        },
+        {
+          "kind": "set_db",
+          "target": {
+            "level": "model",
+            "domain": "expenses",
+            "model": "claim"
+          },
+          "key": "change",
+          "from": {
+            "state": [
+              "draft"
+            ],
+            "created_by": "own"
+          },
+          "to": {
+            "state": [
+              "draft"
+            ]
+          }
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "claim",
+          "name": "receipts",
+          "definition": {
+            "type": "link",
+            "to": "file",
+            "many": true,
+            "$db": {
+              "on_delete": "restrict"
+            }
+          },
+          "index": 8
+        },
+        {
+          "kind": "remove_field",
+          "domain": "expenses",
+          "model": "file",
+          "name": "name",
+          "definition": "string",
+          "index": 0
+        },
+        {
+          "kind": "remove_model",
+          "domain": "expenses",
+          "name": "file",
+          "definition": {},
+          "index": 3
+        }
+      ],
+      "risk": {
+        "up": [
+          [],
+          [],
+          [],
+          [],
+          []
+        ],
+        "down": [
+          [],
+          [],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ],
+          [
+            "destructive"
+          ]
+        ]
+      },
+      "snapshot": {
+        "$db": {
+          "access": "workspace",
+          "id_default": "uuidv7"
+        },
+        "expenses": {
+          "claim": {
+            "$db": {
+              "change": {
+                "state": [
+                  "draft"
+                ],
+                "created_by": "own"
+              },
+              "delete": {
+                "state": [
+                  "draft",
+                  "rejected"
+                ],
+                "created_by": "own"
+              }
+            },
+            "title": {
+              "type": "string",
+              "min": 1,
+              "max": 200
+            },
+            "spent_on": "date",
+            "category": {
+              "type": "enum",
+              "values": [
+                "travel",
+                "food",
+                "equipment",
+                "other"
+              ],
+              "$db": {
+                "default": "other"
+              }
+            },
+            "amount_cents": {
+              "type": "int64",
+              "gt": 0
+            },
+            "currency": {
+              "type": "currency",
+              "$db": {
+                "default": "USD"
+              }
+            },
+            "comment": {
+              "type": "text",
+              "nullable": true
+            },
+            "state": {
+              "type": "enum",
+              "values": [
+                "draft",
+                "submitted",
+                "approved",
+                "rejected"
+              ],
+              "$db": {
+                "default": "draft",
+                "set": "later",
+                "moves": {
+                  "draft": [
+                    "submitted"
+                  ],
+                  "submitted": [
+                    "draft"
+                  ],
+                  "rejected": [
+                    "draft",
+                    "submitted"
+                  ]
+                }
+              }
+            },
+            "created_at": {
+              "type": "date_time",
+              "$db": {
+                "default": "now",
+                "set": "never"
+              }
+            },
+            "receipts": {
+              "type": "link",
+              "to": "file",
+              "many": true,
+              "$db": {
+                "on_delete": "restrict"
+              }
+            }
+          },
+          "decision": {
+            "$db": {
+              "add": {
+                "expense.state": [
+                  "submitted"
+                ],
+                "expense.created_by": "others"
+              },
+              "then": {
+                "expense.state": "decision"
+              },
+              "delete": "never"
+            },
+            "expense": {
+              "type": "link",
+              "to": "claim",
+              "$db": {
+                "on_delete": "cascade",
+                "set": "once"
+              }
+            },
+            "decision": {
+              "type": "enum",
+              "values": [
+                "approved",
+                "rejected"
+              ],
+              "$db": {
+                "set": "once"
+              }
+            },
+            "amount_cents": {
+              "type": "int64",
+              "$db": {
+                "set": "once",
+                "matches": "expense.amount_cents"
+              }
+            },
+            "comment": {
+              "type": "text",
+              "nullable": true,
+              "$db": {
+                "set": "once"
+              }
+            },
+            "created_at": {
+              "type": "date_time",
+              "$db": {
+                "default": "now",
+                "set": "never"
+              }
+            }
+          },
+          "payment": {
+            "$db": {
+              "add": {
+                "expense.state": [
+                  "approved"
+                ]
+              }
+            },
+            "expense": {
+              "type": "link",
+              "to": "claim",
+              "one": true,
+              "$db": {
+                "set": "once"
+              }
+            },
+            "paid_on": {
+              "type": "date",
+              "$db": {
+                "set": "once"
+              }
+            },
+            "created_at": {
+              "type": "date_time",
+              "$db": {
+                "default": "now",
+                "set": "never"
+              }
+            }
+          },
+          "file": {
+            "name": "string"
+          }
+        }
+      },
+      "checksum": "121988fa12ca19c779ecd08878a2c7d8af09c19033d77ec1ffa96fe7ac383f99"
     }
   ]
 }

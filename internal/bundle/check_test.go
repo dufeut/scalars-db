@@ -100,13 +100,13 @@ func TestCheckSnapshotMismatch(t *testing.T) {
 }
 
 func TestCheckScalarsTooOld(t *testing.T) {
-	raw := strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.13.0"`, `"scalarsVersion": "99.0.0"`, 1)
+	raw := strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.14.0"`, `"scalarsVersion": "99.0.0"`, 1)
 	wantCode(t, checkEdited(t, raw, true), errs.ScalarsTooOld)
-	raw = strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.13.0"`, `"scalarsVersion": "0.9.9"`, 1)
+	raw = strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.14.0"`, `"scalarsVersion": "0.9.9"`, 1)
 	if err := checkEdited(t, raw, true); err != nil {
 		t.Errorf("older scalars must pass: %v", err)
 	}
-	raw = strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.13.0"`, `"scalarsVersion": "latest"`, 1)
+	raw = strings.Replace(sample(t, samples[1]), `"scalarsVersion": "0.14.0"`, `"scalarsVersion": "latest"`, 1)
 	wantCode(t, checkEdited(t, raw, true), errs.InvalidBundle)
 }
 
@@ -308,7 +308,7 @@ func TestCheckRefusesUnknownModelKeys(t *testing.T) {
 
 // "$kind": "table" says the same as no $kind, so both replay to the same models.
 func TestCheckWrittenTableKind(t *testing.T) {
-	const noRisk = `"risk":{"up":[[]],"down":[[]]},"hasProblems":false,"createdAt":"2026-01-01T00:00:00.000Z","scalarsVersion": "0.13.0","checksum":""`
+	const noRisk = `"risk":{"up":[[]],"down":[[]]},"hasProblems":false,"createdAt":"2026-01-01T00:00:00.000Z","scalarsVersion": "0.14.0","checksum":""`
 	bundle := func(written string) string {
 		return `{"format":"scalars-migrations/1","project":{"id":"p","name":"P"},"from":null,"to":{"version":3,"checksum":""},"base":{},"revisions":[
 			{"revision":"001","version":1,"name":"a","message":"a",` + noRisk + `,
@@ -333,7 +333,7 @@ func TestCheckWrittenTableKind(t *testing.T) {
 
 // unique is set, follows a rename and is cleared, up and down.
 func TestCheckUnique(t *testing.T) {
-	const rest = `"risk":{"up":[[]],"down":[[]]},"hasProblems":false,"createdAt":"2026-01-01T00:00:00.000Z","scalarsVersion": "0.13.0","checksum":""`
+	const rest = `"risk":{"up":[[]],"down":[[]]},"hasProblems":false,"createdAt":"2026-01-01T00:00:00.000Z","scalarsVersion": "0.14.0","checksum":""`
 	const set = `{"kind":"set_db","target":{"level":"model","domain":"d","model":"m"},"key":"unique",`
 	raw := `{"format":"scalars-migrations/1","project":{"id":"p","name":"P"},"from":null,"to":{"version":4,"checksum":""},"base":{},"revisions":[
 		{"revision":"001","version":1,"name":"a","message":"a",` + rest + `,

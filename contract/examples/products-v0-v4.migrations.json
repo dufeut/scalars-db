@@ -7,7 +7,7 @@
   "from": null,
   "to": {
     "version": 4,
-    "checksum": "c767ab42fa0b40ed2af418851b08c4cad04bc105eb253fc380be72955ccd8bf3"
+    "checksum": "046a8662beefbd145bfe74bb10e4c675b7696917446a5e3226d3deec3711092c"
   },
   "base": {},
   "revisions": [
@@ -17,7 +17,7 @@
       "name": "create_catalog",
       "message": "Create catalog",
       "createdAt": "2026-01-01T00:00:11.000Z",
-      "scalarsVersion": "0.13.0",
+      "scalarsVersion": "0.14.0",
       "hasProblems": false,
       "up": [
         {
@@ -280,7 +280,7 @@
           }
         }
       },
-      "checksum": "521a58c067f9bce43373ef887a5c442c5a7c8535bc2e740d117a2f96867ced51"
+      "checksum": "a8ad4294ef99e0cbe31420e7674e1bcc229c8409626586c3aa6dca5865953dd3"
     },
     {
       "revision": "002",
@@ -288,7 +288,7 @@
       "name": "rename_title_add_weight",
       "message": "Rename title, add weight",
       "createdAt": "2026-01-01T00:00:14.000Z",
-      "scalarsVersion": "0.13.0",
+      "scalarsVersion": "0.14.0",
       "hasProblems": false,
       "up": [
         {
@@ -390,7 +390,7 @@
           }
         }
       },
-      "checksum": "8babd47679e01036f63d36a248a4c032635818a1cc69ac8af3d3e537be3fbc85"
+      "checksum": "77aad9e0ade6c5ae31d1f1d215418902f35ca26c582860bf4ede8c9e671ac3b2"
     },
     {
       "revision": "003",
@@ -398,7 +398,7 @@
       "name": "stricter",
       "message": "Stricter",
       "createdAt": "2026-01-01T00:00:17.000Z",
-      "scalarsVersion": "0.13.0",
+      "scalarsVersion": "0.14.0",
       "hasProblems": false,
       "up": [
         {
@@ -414,7 +414,8 @@
           "to": {
             "type": "string",
             "min": 1,
-            "max": 40
+            "max": 40,
+            "blank": false
           }
         },
         {
@@ -455,7 +456,8 @@
           "from": {
             "type": "string",
             "min": 1,
-            "max": 40
+            "max": 40,
+            "blank": false
           },
           "to": {
             "type": "string",
@@ -488,7 +490,8 @@
             "name": {
               "type": "string",
               "min": 1,
-              "max": 40
+              "max": 40,
+              "blank": false
             },
             "price": {
               "type": "decimal",
@@ -524,7 +527,7 @@
           }
         }
       },
-      "checksum": "35ba1b914217f17f16fddb23deb23759d76fb4226ff580be080e484cd3a91a6f"
+      "checksum": "4b5d6b95ae74ea40fd9756f505edbf06316fc30f33fcd0dad8d3f32bb8fa9a3d"
     },
     {
       "revision": "004",
@@ -532,7 +535,7 @@
       "name": "looser",
       "message": "Looser",
       "createdAt": "2026-01-01T00:00:20.000Z",
-      "scalarsVersion": "0.13.0",
+      "scalarsVersion": "0.14.0",
       "hasProblems": false,
       "up": [
         {
@@ -543,7 +546,8 @@
           "from": {
             "type": "string",
             "min": 1,
-            "max": 40
+            "max": 40,
+            "blank": false
           },
           "to": {
             "type": "string",
@@ -588,7 +592,8 @@
           "to": {
             "type": "string",
             "min": 1,
-            "max": 40
+            "max": 40,
+            "blank": false
           }
         }
       ],
@@ -649,7 +654,7 @@
           }
         }
       },
-      "checksum": "c767ab42fa0b40ed2af418851b08c4cad04bc105eb253fc380be72955ccd8bf3"
+      "checksum": "046a8662beefbd145bfe74bb10e4c675b7696917446a5e3226d3deec3711092c"
     }
   ]
 }

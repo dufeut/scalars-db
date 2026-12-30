@@ -16,8 +16,9 @@ anything that builds storage from a schema.
   - `shop-checkpoint-v2-v4.migrations.json`: from an empty database, starting
     at the checkpoint v2
   - `invoices-v0-v4.migrations.json`: unique fields, alone and together
-  - `expenses-v0-v3.migrations.json`: access rules and rules on a status, and
-    how they follow a renamed field and model
+  - `expenses-v0-v4.migrations.json`: access rules and rules on a status, how
+    they follow a renamed field and model, rows that only their author changes,
+    and linked rows that are kept
   - `products-v0-v4.migrations.json`: limits on fields, made stricter in v3 and
     looser in v4
 

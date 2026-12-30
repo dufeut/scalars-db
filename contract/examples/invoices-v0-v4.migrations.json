@@ -7,7 +7,7 @@
   "from": null,
   "to": {
     "version": 4,
-    "checksum": "539ea3d09f1188015561d20965f56c6dbebca58a95089f3e6cd90cc088c9829a"
+    "checksum": "794182d3c7adb397ecae7fb96010ba2acbae632b26813f2ebe1ca7542f16bead"
   },
   "base": {},
   "revisions": [
@@ -17,7 +17,7 @@
       "name": "create_sales",
       "message": "Create sales",
       "createdAt": "2026-01-01T00:00:12.000Z",
-      "scalarsVersion": "0.13.0",
+      "scalarsVersion": "0.14.0",
       "hasProblems": false,
       "up": [
         {
@@ -273,7 +273,7 @@
           }
         }
       },
-      "checksum": "01fc6019968f293aa919a8db52dc7efa71c11720c7050d201ebd559da3ad6094"
+      "checksum": "f6a8001b0f16094f5d6d6c191d394b7f34d47cb908825b0398c1ec45a6a181eb"
     },
     {
       "revision": "002",
@@ -281,7 +281,7 @@
       "name": "rename_code_to_reference",
       "message": "Rename code to reference",
       "createdAt": "2026-01-01T00:00:14.000Z",
-      "scalarsVersion": "0.13.0",
+      "scalarsVersion": "0.14.0",
       "hasProblems": false,
       "up": [
         {
@@ -342,7 +342,7 @@
           }
         }
       },
-      "checksum": "607adebf40eba6c54246468368390ff1660a7dc694a8979558edff477b87d20b"
+      "checksum": "1951314e90d62c4fee86cf47d659029d4ef84ec7b57a2e2e9251edeaa8c6a809"
     },
     {
       "revision": "003",
@@ -350,7 +350,7 @@
       "name": "allow_copies",
       "message": "Allow copies",
       "createdAt": "2026-01-01T00:00:17.000Z",
-      "scalarsVersion": "0.13.0",
+      "scalarsVersion": "0.14.0",
       "hasProblems": false,
       "up": [
         {
@@ -481,7 +481,7 @@
           }
         }
       },
-      "checksum": "9b7155b416d5b63d518f87b2a816e76cdcceda9ffa249595dbef79c1a54191ec"
+      "checksum": "1ac81c2755c7e5cc0e81857c129e794d859f72a572d498c80f3f1edb065c2731"
     },
     {
       "revision": "004",
@@ -489,7 +489,7 @@
       "name": "nothing_unique_in_invoices",
       "message": "Nothing unique in invoices",
       "createdAt": "2026-01-01T00:00:19.000Z",
-      "scalarsVersion": "0.13.0",
+      "scalarsVersion": "0.14.0",
       "hasProblems": false,
       "up": [
         {
@@ -569,7 +569,7 @@
           }
         }
       },
-      "checksum": "539ea3d09f1188015561d20965f56c6dbebca58a95089f3e6cd90cc088c9829a"
+      "checksum": "794182d3c7adb397ecae7fb96010ba2acbae632b26813f2ebe1ca7542f16bead"
     }
   ]
 }

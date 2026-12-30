@@ -7,11 +7,11 @@
   "from": null,
   "to": {
     "version": 4,
-    "checksum": "1996dab68ce8bc9d11d358b5c36ccb18585b9e0de3c6b27cc262ce90563aef6f"
+    "checksum": "46aa667e9076588f375d8157a2354064d02e84a39293eaf57307e0d8ee14f4f3"
   },
   "baseline": {
     "version": 2,
-    "checksum": "cb4371c3f89bce38ab9417e95e18bea6f1b80e26013abd2c789580d0edb539f2"
+    "checksum": "5c33a152ca7c7cb688a6d784d291ad51acb631ec745ed364da2e6e0ff09718ac"
   },
   "base": {
     "auth": {
@@ -69,7 +69,7 @@
       "name": "drop_status_add_note",
       "message": "Drop status, add note",
       "createdAt": "2026-01-01T00:00:28.000Z",
-      "scalarsVersion": "0.13.0",
+      "scalarsVersion": "0.14.0",
       "hasProblems": false,
       "up": [
         {
@@ -254,7 +254,7 @@
           "tables": "schema"
         }
       },
-      "checksum": "772471ea747d524aa3eafc2781f3486dac007394480aa5048add21235f08c3a6"
+      "checksum": "d879a5dc29cdbf6ec6c2c81d7fe647f15ea17bf65e56398721004cc4d67db3cb"
     },
     {
       "revision": "004",
@@ -262,7 +262,7 @@
       "name": "restore_v2",
       "message": "Restore v2",
       "createdAt": "2026-01-01T00:00:30.000Z",
-      "scalarsVersion": "0.13.0",
+      "scalarsVersion": "0.14.0",
       "hasProblems": false,
       "up": [
         {
@@ -447,7 +447,7 @@
           "tables": "schema"
         }
       },
-      "checksum": "1996dab68ce8bc9d11d358b5c36ccb18585b9e0de3c6b27cc262ce90563aef6f"
+      "checksum": "46aa667e9076588f375d8157a2354064d02e84a39293eaf57307e0d8ee14f4f3"
     }
   ]
 }
