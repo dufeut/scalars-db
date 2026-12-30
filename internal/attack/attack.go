@@ -107,6 +107,9 @@ func Run(ctx context.Context, tx pgx.Tx, in Input) (*Report, error) {
 	if err := a.inventory(); err != nil {
 		return nil, err
 	}
+	if err := a.apart(); err != nil {
+		return nil, err
+	}
 	if stopped, err := a.fill(); err != nil || stopped {
 		return a.report, err
 	}
@@ -128,6 +131,20 @@ func Run(ctx context.Context, tx pgx.Tx, in Input) (*Report, error) {
 	}
 	slices.Sort(a.report.Notes)
 	return a.report, a.platform()
+}
+
+// apart takes the checks away of fields that depend on others, until the caller
+// rolls back. They say which values go together, for everybody alike, and not
+// who may do what: a try would have to change the one field with the other.
+func (a *attack) apart() error {
+	for _, t := range a.Schema.Tables {
+		for _, d := range t.Depends {
+			if _, err := a.tx.Exec(a.ctx, "ALTER TABLE "+tableName(t)+" DROP CONSTRAINT IF EXISTS "+physical.Quote(d.Name)); err != nil {
+				return fmt.Errorf("attack: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 func (a *attack) find(role, action, table, format string, args ...any) {

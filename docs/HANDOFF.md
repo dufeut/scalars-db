@@ -52,6 +52,16 @@ hand, remove the link first.
   that only UTF-8 has, so `checkServer` refuses other databases. Studio and `scalars-backend` moved to 0.14.0 the same day; the examples are
   Studio's own again: `products-v0-v4` has `blank`, and `expenses-v0-v4` has `"created_by": "own"` and a link to many with `restrict`. With `--skip-scalars` on an older `scalars`, a revision with `blank` fails on the missing function.
 
+**Fields that depend on another (2026-12-30):** README, "Fields that depend on another"; design and plan of that day in `docs/superpowers`.
+
+- `internal/models/depends.go` reads and refuses; `physical.Depend.Fits` is the one place with the SQL of the rule, for the check and for counting.
+- One check for each field. Those that a revision touches go in its first statements and come back in its last (`internal/sqlplan/depends.go`), so
+  between the steps nothing guards them; the others stay. Postgres itself drops a check with a column that is in it, without a word.
+- Counting compares as text: an enum type asked for a value that the same revision adds would be an error.
+- `attack` drops these checks in its own transaction, which is undone: they say what goes together, not who may do what. Its inventory notices a missing one before that.
+- Known, older, not about this: a connection kept open that filled in a column of an enum type fails (`cache lookup failed for type`) when a later
+  run on it fills in the same column after the type was dropped and made again. `pgx` keeps the prepared statement. The command line opens a new connection for each run.
+
 **Unique fields (2026-12-28):** `"$db": {"unique": [...]}` on a model
 (`internal/models/unique.go`; README, "Unique fields").
 

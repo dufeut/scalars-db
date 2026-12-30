@@ -803,3 +803,27 @@ func TestHTTPLastChange(t *testing.T) {
 		a.want("writing the person", sam, "PATCH", "/wiki_page?id=eq."+id, `{"updated_by":"ann"}`, 403, []string{"42501"})
 	})
 }
+
+// Fields that depend on another: PostgREST judges a request as one change.
+func TestHTTPDepends(t *testing.T) {
+	const domain = `"name":"d","contents":{"deal":{"$db":{"unique":["title"]},"title":"string","status":{"type":"enum","values":["open","won","lost"],"$db":{"default":"open"}},
+		"lost_reason":{"type":"text","nullable":true,"blank":false,"$db":{"required_when":{"status":["lost"]},"only_when":{"status":["lost"]}}}}}`
+	const project = `{"kind":"set_db","target":{"level":"project"},"key":"access","%[1]s":"workspace"},{"kind":"set_db","target":{"level":"project"},"key":"id_default","%[1]s":"uuidv7"}`
+	raw := bundletest.Make("deals", [2]string{"[" + fmt.Sprintf(project, "to") + `,{"kind":"add_domain",` + domain + `}]`, `[{"kind":"remove_domain",` + domain + `},` + fmt.Sprintf(project, "from") + "]"})
+	onApp(t, raw, []byte(`{"format":"scalars-roles/1","roles":{"seller":{"*":"full"}}}`), nil, func(t *testing.T, a *app) {
+		give := []string{"Prefer", "return=representation"}
+		no := []string{"23514", "d_deal_lost_reason_depends"}
+		sam := a.join("sam", "seller")
+		one := "/d_deal?id=eq." + a.add(sam, "d_deal", `{"title":"one"}`)
+		a.want("lost without a reason", sam, "PATCH", one, `{"status":"lost"}`, 400, no)
+		a.want("a reason while it is open", sam, "PATCH", one, `{"lost_reason":"price"}`, 400, no)
+		a.want("a reason of spaces", sam, "PATCH", one, `{"status":"lost","lost_reason":"  "}`, 400, []string{"23514", "d_deal_lost_reason_check"})
+		a.want("both", sam, "PATCH", one, `{"status":"lost","lost_reason":"price"}`, 200, []string{`"lost_reason":"price"`}, give...)
+		a.want("open again with its reason", sam, "PATCH", one, `{"status":"open"}`, 400, no)
+		a.want("without it", sam, "PATCH", one, `{"status":"open","lost_reason":null}`, 200, []string{`"lost_reason":null`}, give...)
+		a.want("a new one, lost", sam, "POST", "/d_deal", `{"title":"two","status":"lost"}`, 400, no)
+		merge := []string{"Prefer", "resolution=merge-duplicates,return=representation"}
+		a.want("an upsert with both", sam, "POST", "/d_deal?on_conflict=workspace_id,title", `{"title":"one","status":"lost","lost_reason":"price"}`, 200, []string{`"status":"lost"`}, merge...)
+		a.want("one without the reason that is there", sam, "POST", "/d_deal?on_conflict=workspace_id,title", `{"title":"one","status":"lost"}`, 400, no, merge...)
+	})
+}

@@ -280,6 +280,9 @@ func TempTable(t *physical.Table) string {
 	t = &own
 	name := "pg_temp." + physical.Quote(t.Name)
 	s := fmt.Sprintf("CREATE TEMPORARY TABLE %s (\n  %s\n)", name, d.tableBody(t))
+	for _, x := range t.Depends {
+		s += fmt.Sprintf(";\nALTER TABLE %s ADD CONSTRAINT %s CHECK (%s)", name, physical.Quote(x.Name), x.Check)
+	}
 	for _, x := range t.Indexes {
 		s += fmt.Sprintf(";\nCREATE INDEX %s ON %s (%s)", physical.Quote(x.Name), name, colNames(t, x.Columns))
 	}

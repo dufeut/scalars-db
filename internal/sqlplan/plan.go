@@ -42,6 +42,9 @@ type Statement struct {
 	// TakesOut: it converts an enum column to a type that may have fewer
 	// values, so a row stops it that got one of the others while the run was on.
 	TakesOut bool
+	// Depends: it brings a check of fields that depend on each other, so a row
+	// stops it that got others while the run was on.
+	Depends bool
 
 	first *first // set until the plan is whole: the default or check that this is for, which may be over by then
 }
@@ -157,7 +160,7 @@ func (p *planner) base(base *jsonx.Object) ([]Segment, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.made(appendSegments(p.defaults(segs), Segment{Statements: p.rules()})), nil
+	return p.made(appendSegments(p.defaults(segs), Segment{Statements: p.dependsAfter()}, Segment{Statements: p.rules()})), nil
 }
 
 // steps plans the steps one by one, but a run of plain adds as one step: that
@@ -196,8 +199,10 @@ func (p *planner) steps(ctx context.Context, start *jsonx.Object, steps []models
 		i += n
 	}
 	p.enumRows()
-	out = appendSegments(nil, append([]Segment{{Statements: p.grow()}}, p.defaults(out)...)...)
-	return p.made(appendSegments(out, Segment{Statements: p.shrink()}, Segment{Statements: p.rules()})), nil
+	grow, middle, shrink := p.grow(), p.defaults(out), p.shrink()
+	// Only now is it known which types are made again, and so which checks go.
+	out = appendSegments(nil, append([]Segment{{Statements: p.dependsBefore()}, {Statements: grow}}, middle...)...)
+	return p.made(appendSegments(out, Segment{Statements: shrink}, Segment{Statements: p.dependsAfter()}, Segment{Statements: p.rules()})), nil
 }
 
 // plainAdd reports a step that only adds, with no rows to fill.

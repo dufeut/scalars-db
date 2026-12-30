@@ -564,6 +564,8 @@ func TestSetDBStatus(t *testing.T) {
 		{field, "matches", `"l.a"`, `"l.b"`},
 		{field, "since", `{"s":["a"]}`, `{"s":["b"]}`},
 		{field, "last_change", `["a","b"]`, `"any"`},
+		{field, "required_when", `{"s":["a"]}`, `{"s":["a"],"g":"given"}`},
+		{field, "only_when", `{"g":"given"}`, `{"s":[true]}`},
 	} {
 		file := func(v string) string {
 			switch {
@@ -591,6 +593,7 @@ func TestSetDBStatus(t *testing.T) {
 		set(model, "add", `"to":["a"]`), set(model, "add", `"to":"never"`), set(model, "then", `"to":"f"`),
 		set(model, "delete", `"to":"sometimes"`), set(model, "delete", `"to":true`),
 		set(field, "moves", `"to":"a"`), set(field, "needs", `"to":["a"]`), set(field, "since", `"to":"s"`),
+		set(field, "required_when", `"to":"s"`), set(field, "only_when", `"to":["s"]`), set(model, "only_when", `"to":{"s":["a"]}`),
 		set(field, "last_change", `"to":"all"`), set(field, "last_change", `"to":[]`), set(field, "last_change", `"to":[["a","b"]]`),
 	} {
 		_, err := ParseStep(obj(t, s))

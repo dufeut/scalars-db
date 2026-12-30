@@ -60,7 +60,12 @@ func wantDuplicates(t *testing.T, pool *pgxpool.Pool, job scalarsdb.Job, message
 // value is in the error, the events or the log.
 func wantRefused(t *testing.T, pool *pgxpool.Pool, job scalarsdb.Job, code scalarsdb.Code, message string, secrets ...string) {
 	t.Helper()
-	const all = `SELECT coalesce(md5(string_agg(p::text, '|' ORDER BY id)), '') || count(*) FROM "app_person" p`
+	wantRefusedIn(t, "app_person", pool, job, code, message, secrets...)
+}
+
+func wantRefusedIn(t *testing.T, table string, pool *pgxpool.Pool, job scalarsdb.Job, code scalarsdb.Code, message string, secrets ...string) {
+	t.Helper()
+	all := `SELECT coalesce(md5(string_agg(p::text, '|' ORDER BY id)), '') || count(*) FROM "` + table + `" p`
 	read := func() (s string) {
 		if err := pool.QueryRow(context.Background(), all).Scan(&s); err != nil {
 			t.Fatal(err)

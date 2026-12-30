@@ -186,7 +186,15 @@
           "description": "On a date_time: since when these fields of the row have one of these values; empty while they do not.",
           "$ref": "#/$defs/conditions"
         },
-        "last_change": { "$ref": "#/$defs/lastChange" }
+        "last_change": { "$ref": "#/$defs/lastChange" },
+        "required_when": {
+          "description": "While these fields of the row are so, this one can't be empty.",
+          "$ref": "#/$defs/dependsOn"
+        },
+        "only_when": {
+          "description": "While these fields of the row are not all so, this one must be empty.",
+          "$ref": "#/$defs/dependsOn"
+        }
       },
       "additionalProperties": { "type": "string" }
     },
@@ -231,6 +239,12 @@
       "minProperties": 1,
       "properties": { "created_by": { "const": "own" } },
       "additionalProperties": { "$ref": "#/$defs/values" }
+    },
+    "dependsOn": {
+      "description": "Fields of the row itself, each with the values it may have, or `given`: filled in, whatever with. All must hold. Renames rename in it.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "oneOf": [{ "$ref": "#/$defs/values" }, { "const": "given" }] }
     },
     "lastChange": {
       "description": "On a date_time: when one of these fields of the row was last changed; on a string: by whom, empty for a program. `any` is every field that the database does not fill in itself. Renames rename in it.",
@@ -515,7 +529,13 @@
                 "properties": { "from": { "$ref": "#/$defs/lastChange" }, "to": { "$ref": "#/$defs/lastChange" } }
               },
               "else": {
-                "properties": { "from": { "$ref": "#/$defs/dbValue" }, "to": { "$ref": "#/$defs/dbValue" } }
+                "if": { "properties": { "key": { "enum": ["required_when", "only_when"] } } },
+                "then": {
+                  "properties": { "from": { "$ref": "#/$defs/dependsOn" }, "to": { "$ref": "#/$defs/dependsOn" } }
+                },
+                "else": {
+                  "properties": { "from": { "$ref": "#/$defs/dbValue" }, "to": { "$ref": "#/$defs/dbValue" } }
+                }
               }
             }
           }

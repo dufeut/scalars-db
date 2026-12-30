@@ -224,6 +224,16 @@ What gets past them:
 - **`set_null` on a link unlocks a row**, as an empty link has nothing to check: an expense under a closed period can be changed once
   the period is deleted. Give the period a `delete` too, or the link `"on_delete": "restrict"`.
 
+### A field that a status needs
+
+`required_when` and `only_when` ([README](../README.md#fields-that-depend-on-another)) tie a field to a status of its own row: a sent claim has a date, a lost deal
+its reason. They hold for every login, also the owner's. Two things to know beside the rules on a status:
+
+- **`change` looks at the row as it was.** With `"change": { "status": ["draft"] }`, nobody can send a reason together with the move from
+  `submitted` to `rejected`. Add that status to `change`, or keep the reason on the decision's row. `check` warns of such a move.
+- **`then` changes the status alone.** Where the status before a decision and after it differ in what a field needs, `check` refuses the
+  setting: the decision couldn't be made. Keep the field on the decision: `"reason": { …, "$db": { "required_when": { "decision": ["rejected"] } } }`.
+
 ### What doesn't fit
 
 The settings are for what many apps need. The rest is an ordinary trigger of yours. This one asks for

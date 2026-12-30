@@ -300,7 +300,7 @@ func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 					}
 				}
 				db = db.Clone()
-				for _, key := range append([]string{defaultKey}, statusFieldKeys...) { // checked on their own
+				for _, key := range slices.Concat([]string{defaultKey}, statusFieldKeys, dependsKeys) { // checked on their own
 					db.Delete(key)
 				}
 				if err := checkSettings(db, place, func(k string) []string {
@@ -317,7 +317,12 @@ func CheckDB(f *jsonx.Object, cat *catalog.Catalog) error {
 	if err := CheckAccess(f, cat); err != nil {
 		return err
 	}
-	return eachModel(f, func(d, m string, _ *jsonx.Object) error { return CheckStatus(f, d, m, cat) })
+	return eachModel(f, func(d, m string, _ *jsonx.Object) error {
+		if err := CheckStatus(f, d, m, cat); err != nil {
+			return err
+		}
+		return CheckDepends(f, d, m, cat)
+	})
 }
 
 // eachModel calls do for the models of f, in order, until one gives an error.
