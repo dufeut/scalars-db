@@ -164,6 +164,82 @@ func TestAttackInventory(t *testing.T) {
 	})
 }
 
+// A view that reads with the rights of the person who asks opens nothing. What
+// can be done to it may still run with those of somebody else.
+func TestViewsThatKeepToTheRules(t *testing.T) {
+	const view, all = `CREATE VIEW %s WITH (security_invoker = %s) AS SELECT * FROM crm_customer;`, `GRANT SELECT, INSERT, UPDATE, DELETE ON %s TO `
+	fine := func(name, on, who string) string {
+		return fmt.Sprintf(view, name, on) + fmt.Sprintf(all, name) + who + ";"
+	}
+	const rule = `CREATE RULE r AS ON UPDATE TO %s DO INSTEAD UPDATE crm_customer SET name = NEW.name;`
+	onBoth(t, func(t *testing.T, env string) {
+		pool, admin := at.New(t, env)
+		mustRun(t, pool, deskJob(intp(1)))
+		clean := attackDesk(t, pool, 1)
+		exec(t, pool, fine("v_true", "true", at.User)+fine("v_on", "on", at.User)+fine("v_anon", "true", at.User+"_anon")+fine("v_public", "1", "PUBLIC")+
+			`CREATE TABLE closed (a int); CREATE VIEW v_closed WITH (security_invoker) AS SELECT * FROM closed; GRANT SELECT ON v_closed TO `+at.User)
+		if res := attackDesk(t, pool, 1); len(res.Findings) != len(clean.Findings) {
+			t.Errorf("attack:\n%s", show(res.Findings))
+		}
+		noDrift(t, pool, bundletest.Desk())
+		if _, err := at.By("x", "").Exec(pool, `SELECT FROM v_closed`); at.Code(err) != refusedRight {
+			t.Errorf("a view of a closed table: %v", err)
+		}
+
+		opened := map[string]struct{ do, say string }{
+			"v_plain":   {`CREATE VIEW v_plain AS SELECT * FROM crm_customer; GRANT SELECT ON v_plain TO ` + at.User, "security_invoker = true"},
+			"v_false":   {fine("v_false", "false", at.User), "security_invoker = true"},
+			"v_rule":    {fine("v_rule", "true", at.User) + fmt.Sprintf(rule, "v_rule"), "a rule or trigger"},
+			"v_trigger": {fine("v_trigger", "true", at.User) + `CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS 'BEGIN DELETE FROM crm_customer; RETURN NULL; END'; REVOKE ALL ON FUNCTION tf() FROM PUBLIC; CREATE TRIGGER g INSTEAD OF DELETE ON v_trigger FOR EACH ROW EXECUTE FUNCTION tf()`, "a rule or trigger"},
+			"v_over":    {`CREATE VIEW v_over AS SELECT * FROM crm_customer; GRANT SELECT ON v_over TO ` + at.User + `; CREATE VIEW v_outer WITH (security_invoker) AS SELECT * FROM v_over; GRANT SELECT ON v_outer TO ` + at.User, "security_invoker = true"},
+			"v_theirs":  {fine("v_theirs", "true", at.User) + `ALTER VIEW v_theirs OWNER TO ` + at.User, "belongs to"},
+		}
+		for _, o := range opened {
+			exec(t, admin, o.do)
+		}
+		res := attackDesk(t, pool, 1)
+		found := strings.Join(drift(t, pool, bundletest.Desk()), "\n")
+		for name, o := range opened {
+			ok := false
+			for _, f := range res.Findings {
+				ok = ok || f.Table == name && strings.Contains(f.What, o.say)
+			}
+			if !ok {
+				t.Errorf("attack: %s with %q not found in\n%s", name, o.say, show(res.Findings))
+			}
+			if !strings.Contains(found, name) {
+				t.Errorf("drift: %s not found in\n%s", name, found)
+			}
+		}
+		if n := len(res.Findings) - len(clean.Findings); n != len(opened) {
+			t.Errorf("%d more findings for %d views:\n%s", n, len(opened), show(res.Findings))
+		}
+	})
+}
+
+// Why a rule on such a view counts: it works with the rights of its owner.
+func TestARuleOnAViewGetsPast(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		s := newStatusDB(t, env, keepBundle(true), nil)
+		other, err := at.By("eve", "").One(s.pool, `SELECT workspace_id FROM scalars_access.create_org('B')`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec(t, s.pool, `INSERT INTO d_file (workspace_id, id, name) VALUES ($1, scalars_api.new_id(), 'theirs')`, other)
+		s.owner(`INSERT INTO d_file (workspace_id, id, name) VALUES ($ws, #10, 'mine')`)
+		exec(t, s.pool, `CREATE VIEW v WITH (security_invoker) AS SELECT * FROM d_file; GRANT SELECT, UPDATE ON v TO `+at.User)
+		s.try("boss", 1, `UPDATE v SET name = 'x'`)
+		s.try("boss", 1, `SELECT FROM v`)
+		exec(t, s.pool, `CREATE RULE r AS ON UPDATE TO v DO INSTEAD UPDATE d_file SET name = NEW.name`)
+		if _, err := at.By("boss", s.ws).Exec(s.pool, `UPDATE v SET name = 'x'`); err != nil {
+			t.Fatal(err)
+		}
+		if n := count(t, s.pool, `SELECT count(*) FROM d_file WHERE workspace_id = '`+other+`' AND name = 'x'`); n != 1 {
+			t.Error("the rule kept to the workspace, so it needn't be a finding")
+		}
+	})
+}
+
 func TestAttackRefuses(t *testing.T) {
 	onBoth(t, func(t *testing.T, env string) {
 		pool, _ := at.New(t, env)
