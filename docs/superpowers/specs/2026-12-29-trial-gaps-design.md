@@ -1,6 +1,6 @@
 # Closing the four gaps of the first trial
 
-2026-12-29. **Waits for the owner's approval; nothing is built.**
+2026-12-29. **Approved by the owner on 2026-12-29.**
 
 ## Why
 
@@ -65,6 +65,9 @@ Tried on Postgres 16 and 18, with a person who may see one of two rows:
 | materialized | **2** | finding | finding: it can't have `security_invoker` |
 
 A `SECURITY DEFINER` function that a view uses stays a finding of its own. A view that belongs to the signed-in role too.
+
+**Only a view that just reads.** Found while planning: a rule (`CREATE RULE`) on such a view runs with its owner's rights, and so can the function of an
+`INSTEAD OF` trigger, which nobody needs a right to run. A view with either stays a finding.
 
 Not chosen: a list of names to ignore (it would also hide a view that becomes unsafe later), and a warning in place of a finding (real holes would
 no longer fail CI).
