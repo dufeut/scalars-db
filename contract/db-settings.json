@@ -23,6 +23,8 @@
     "needs": "for a status, conditions on the rows below",
     "matches": "a field of a linked row",
     "since": "conditions on the row itself",
-    "last_change": "fields of the row, or any"
+    "last_change": "fields of the row, or any",
+    "required_when": "conditions on the row itself, or given",
+    "only_when": "conditions on the row itself, or given"
   }
 }

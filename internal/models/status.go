@@ -774,7 +774,8 @@ func (p statusPlace) String() string {
 	return p.domain + ":" + p.model + "." + p.field
 }
 
-// eachStatusName gives see every field that a setting on a status in f names,
+// eachStatusName gives see every field that a setting on a status, or on what
+// a field depends on, in f names,
 // and writes the name that it returns in its place. What a setting calls a
 // field that isn't there, as there may be between two steps, is left alone.
 func eachStatusName(f *jsonx.Object, see func(statusPlace, ref) ref) error {
@@ -845,8 +846,10 @@ func eachStatusName(f *jsonx.Object, see func(statusPlace, ref) ref) error {
 			if err != nil || db == nil {
 				continue
 			}
-			if err := keys(statusPlace{d, m, name, sinceKey}, mustGet(db, sinceKey), path); err != nil {
-				return err
+			for _, key := range append([]string{sinceKey}, dependsKeys...) {
+				if err := keys(statusPlace{d, m, name, key}, mustGet(db, key), path); err != nil {
+					return err
+				}
 			}
 			if names, ok := readNames(mustGet(db, lastKey)); ok {
 				to := make([]any, len(names)) // a new list, as a step may hold this one

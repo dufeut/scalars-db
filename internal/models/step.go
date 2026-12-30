@@ -6,6 +6,7 @@ package models
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/dufeut/scalars-db/internal/errs"
@@ -238,7 +239,7 @@ func objectSetting(t DBTarget, key string) string {
 	case t.Field == "" && key == deleteKey:
 		return "an object, or \"never\""
 	case t.Field == "" && (key == addKey || key == changeKey || key == thenKey),
-		t.Field != "" && (key == movesKey || key == needsKey || key == sinceKey):
+		t.Field != "" && (key == movesKey || key == needsKey || key == sinceKey || slices.Contains(dependsKeys, key)):
 		return "an object"
 	}
 	return ""

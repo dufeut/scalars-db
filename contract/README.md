@@ -81,6 +81,10 @@ Postgres generator are recorded in
     id of who did it, with access `workspace`. A new row counts, a `backfill` doesn't.
   - The three renames also rename in them, in every model of the file, without a rewrite listed; removing a field that
     one of them names is refused. In a `set_db` step they are objects, but for `matches`, `last_change` and `"never"`.
+- `required_when` and `only_when` in the `$db` of a nullable field, for every table: while all conditions hold, the field can't be
+  empty; while they don't all hold, it must be. The conditions are `{ "<field>": [values] }` as above, on enums and booleans of the row itself, which
+  may be empty here and then have none of the values; or `"given"` in place of the list: any nullable field that is filled in. Renames rename in
+  them too, and removing a field that they name is refused.
 - `backfill` on `add_field` and `change_field` is the value for rows that
   already exist. scalars has already checked it against the field's type.
 
