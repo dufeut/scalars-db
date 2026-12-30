@@ -604,7 +604,7 @@ func hasRows(ctx context.Context, q querier, u *unit, table string) (rows bool, 
 
 // outside refuses a revision, in either direction, that limits a field to
 // values that some rows don't have, before it changes anything. The message
-// never holds the values.
+// never holds the values of the rows, but for those that go from an enum.
 func (r *runner) outside(ctx context.Context, u *unit) error {
 	for _, o := range u.plan.Outside {
 		var n int64
@@ -617,6 +617,17 @@ func (r *runner) outside(ctx context.Context, u *unit) error {
 		rows, them := fmt.Sprintf("%d rows have", n), "those rows"
 		if n == 1 {
 			rows, them = "1 row has", "that row"
+		}
+		if len(o.Gone) > 0 {
+			gone := make([]string, len(o.Gone)) // words of the models, not of the rows
+			for i, v := range o.Gone {
+				gone[i] = strconv.Quote(v)
+			}
+			it := "it"
+			if len(gone) > 1 {
+				it = "them"
+			}
+			return coded(errs.EnumValueRemoved, u.version, "revision %d takes %s out of %s in %s, but %s %s; change %s first; nothing of the revision was applied", u.version, strings.Join(gone, ", "), o.Field, o.Model, rows, it, them)
 		}
 		return coded(errs.OutsideLimits, u.version, "revision %d limits %s in %s, but %s a value outside that; change %s first; nothing of the revision was applied", u.version, o.Field, o.Model, rows, them)
 	}

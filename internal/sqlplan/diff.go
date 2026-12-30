@@ -236,19 +236,6 @@ func (d *differ) enums() error {
 		}
 		return nil
 	}
-	for _, at := range d.a.Tables {
-		bt := d.b.Table(at.Key)
-		if bt == nil {
-			continue
-		}
-		for _, ac := range at.Columns {
-			if bc := bt.Column(ac.Key); bc != nil && bc.Values != nil && ac.Values != nil {
-				if err := removed(tq(at)+"."+physical.Quote(ac.Name), bc.Values, ac.Values); err != nil {
-					return err
-				}
-			}
-		}
-	}
 	for _, ae := range d.a.Enums {
 		if d.b.Enum(ae.Key) == nil {
 			d.add("CREATE TYPE %s AS ENUM (%s)", physical.QName(ae.Schema, ae.Name), enumValues(ae.Values))

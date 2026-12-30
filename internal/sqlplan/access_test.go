@@ -8,7 +8,6 @@ import (
 	"github.com/dufeut/scalars-db/internal/bundle"
 	"github.com/dufeut/scalars-db/internal/bundletest"
 	"github.com/dufeut/scalars-db/internal/catalog"
-	"github.com/dufeut/scalars-db/internal/errs"
 	"github.com/dufeut/scalars-db/internal/sqlplan"
 )
 
@@ -28,16 +27,7 @@ func planOf(t *testing.T, raw []byte, version int, down bool) *sqlplan.RevisionP
 func TestGoldenDesk(t *testing.T) {
 	for v := 1; v <= 4; v++ {
 		golden(t, "desk-v0-v4", "00"+string(rune('0'+v))+".up.sql", sqlplan.Text(planOf(t, bundletest.Desk(), v, false).Segments))
-		if v < 4 {
-			golden(t, "desk-v0-v4", "00"+string(rune('0'+v))+".down.sql", sqlplan.Text(planOf(t, bundletest.Desk(), v, true).Segments))
-		}
-	}
-	b, err := bundle.Parse(bundletest.Desk())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sqlplan.PlanRevision(t.Context(), b, 4, true, catalog.Default(), "app_user"); err == nil || !strings.Contains(err.Error(), string(errs.EnumValueRemoved)) {
-		t.Errorf("removing an enum value: %v", err)
+		golden(t, "desk-v0-v4", "00"+string(rune('0'+v))+".down.sql", sqlplan.Text(planOf(t, bundletest.Desk(), v, true).Segments))
 	}
 }
 
