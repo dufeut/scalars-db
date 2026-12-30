@@ -50,7 +50,8 @@ hand, remove the link first.
 
 - `"blank": false` (2026-12-30, scalars 0.14.0; plan `docs/superpowers/plans/2026-12-30-blank.md`) is one more of them. `format` in
   `internal/catalog/catalog.go` fills in numbers, and the word `false` for `blank` alone. Its function `scalars.blank_text` holds characters
-  that only UTF-8 has, so `checkServer` refuses other databases. With `--skip-scalars` on an older `scalars`, a revision with `blank` fails on the missing function.
+  that only UTF-8 has, so `checkServer` refuses other databases. Studio and `scalars-backend` moved to 0.14.0 the same day; the examples are
+  Studio's own again: `products-v0-v4` has `blank`, and `expenses-v0-v4` has `"created_by": "own"` and a link to many with `restrict`. With `--skip-scalars` on an older `scalars`, a revision with `blank` fails on the missing function.
 
 **Unique fields (2026-12-28):** `"$db": {"unique": [...]}` on a model
 (`internal/models/unique.go`; README, "Unique fields").
