@@ -188,7 +188,7 @@ func (p *planner) rules() []Statement {
 	if len(gone) > 0 {
 		// Emptied, not deleted: without its line a role would have what a wider
 		// line gives, should a model of this name come (back).
-		add("UPDATE scalars_api.rights SET actions = '{}', own = '{}' WHERE model IN (%s)", strings.Join(gone, ", "))
+		add("UPDATE scalars_api.rights SET actions = '{}', own = '{}', linked = false WHERE model IN (%s)", strings.Join(gone, ", "))
 	}
 	if len(taken) > 0 {
 		add("DELETE FROM scalars_api.rights WHERE model IN (%s)", strings.Join(taken, ", "))

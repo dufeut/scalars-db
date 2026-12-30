@@ -112,7 +112,7 @@ func setRoles(ctx context.Context, tx pgx.Tx, roles *access.Roles, check bool) (
 	if err != nil {
 		return nil, err
 	}
-	rows, err = tx.Query(ctx, `SELECT role, model, actions, own FROM scalars_api.rights ORDER BY role COLLATE "C", model COLLATE "C"`)
+	rows, err = tx.Query(ctx, `SELECT role, model, actions, own, linked FROM scalars_api.rights ORDER BY role COLLATE "C", model COLLATE "C"`)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +140,7 @@ func setRoles(ctx context.Context, tx pgx.Tx, roles *access.Roles, check bool) (
 		return nil, err
 	}
 	for _, r := range roles.Rights() {
-		if _, err := tx.Exec(ctx, `INSERT INTO scalars_api.rights (role, model, actions, own) VALUES ($1, $2, $3, $4)`, r.Role, r.Model, r.Actions, r.Own); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO scalars_api.rights (role, model, actions, own, linked) VALUES ($1, $2, $3, $4, $5)`, r.Role, r.Model, r.Actions, r.Own, r.Linked); err != nil {
 			return nil, err
 		}
 	}
@@ -192,7 +192,9 @@ func roleChanges(had []string, rights []access.Right, roles *access.Roles) []str
 		}
 		words := slices.Clone(r.Actions)
 		for i, a := range words {
-			if slices.Contains(r.Own, a) {
+			if a == "read" && r.Linked {
+				words[i] += " (linked)"
+			} else if slices.Contains(r.Own, a) {
 				words[i] += " (own)"
 			}
 		}

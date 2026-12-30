@@ -31,12 +31,14 @@ CREATE TABLE IF NOT EXISTS scalars_api.roles (
 
 -- What a role may do. model is "domain:model", "domain:*", "*", "$members" or
 -- "$workspace"; the closest line counts, and it alone. own are the actions that
--- are only for rows the person added.
+-- are only for rows the person added; with linked, read is also for rows that
+-- others link to which the person may read.
 CREATE TABLE IF NOT EXISTS scalars_api.rights (
   role text NOT NULL REFERENCES scalars_api.roles ON DELETE CASCADE ON UPDATE CASCADE,
   model text NOT NULL,
   actions text[] NOT NULL CHECK (actions <@ '{read,add,change,delete}'::text[]),
   own text[] NOT NULL DEFAULT '{}' CHECK (own <@ actions AND own <@ '{read,change,delete}'::text[]),
+  linked boolean NOT NULL DEFAULT false CHECK (NOT linked OR 'read' = ANY (own)),
   PRIMARY KEY (role, model));
 
 -- Every change of a member. No links, so it stays when an org goes.
@@ -161,10 +163,11 @@ END $$;
 -- What they may do -----------------------------------------------------------
 
 -- What a role may do with a model, or with everybody's rows of it: the closest
--- line, NULL without one.
+-- line, NULL without one. linked is among them for who reads by that, or everything.
 CREATE OR REPLACE FUNCTION scalars_api.actions_of(role text, model text, all_rows boolean) RETURNS text[]
 LANGUAGE sql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
   SELECT CASE WHEN all_rows THEN ARRAY(SELECT a FROM pg_catalog.unnest(r.actions) a WHERE a <> ALL (r.own)) ELSE r.actions END
+    || CASE WHEN r.linked OR 'read' = ANY (r.actions) AND 'read' <> ALL (r.own) THEN '{linked}'::text[] ELSE '{}'::text[] END
   FROM scalars_api.rights r
   WHERE r.role = actions_of.role AND (r.model = actions_of.model
     OR pg_catalog.left(actions_of.model, 1) <> '$' AND r.model IN (pg_catalog.split_part(actions_of.model, ':', 1) || ':*', '*'))
@@ -197,6 +200,14 @@ CREATE OR REPLACE FUNCTION scalars_api.all_rows(model text, action text) RETURNS
 LANGUAGE sql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
   SELECT EXISTS (SELECT FROM scalars_access.members m WHERE m.workspace_id = (SELECT scalars_api.workspace())
     AND m.user_id = (SELECT scalars_api.sub()) AND scalars_api.allows(m.roles, all_rows.model, all_rows.action, true))
+$$;
+
+-- Whether the user reads, beside their own rows, those that others link to, and
+-- not every row.
+CREATE OR REPLACE FUNCTION scalars_api.reads_linked(model text) RETURNS boolean
+LANGUAGE sql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+  SELECT EXISTS (SELECT FROM scalars_access.members m WHERE m.workspace_id = (SELECT scalars_api.workspace()) AND m.user_id = (SELECT scalars_api.sub())
+    AND scalars_api.allows(m.roles, reads_linked.model, 'linked', false) AND NOT scalars_api.allows(m.roles, reads_linked.model, 'read', true))
 $$;
 
 -- For the four tables, which are asked before a workspace is chosen: they look
@@ -236,7 +247,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     WHERE m.workspace_id = may_give.workspace AND m.user_id = scalars_api.sub()
       AND ('owner' = ANY (m.roles) OR NOT 'owner' = ANY (given) AND NOT EXISTS (
         SELECT FROM (SELECT o.model FROM scalars_api.models o UNION SELECT r.model FROM scalars_api.rights r) p,
-          pg_catalog.unnest('{read,add,change,delete}'::text[]) a,
+          pg_catalog.unnest('{read,linked,add,change,delete}'::text[]) a,
           pg_catalog.unnest('{false,true}'::boolean[]) w
         WHERE scalars_api.allows(given, p.model, a, w) AND NOT scalars_api.allows(m.roles, p.model, a, w))))
 $$;
@@ -457,7 +468,7 @@ REVOKE ALL ON ALL TABLES IN SCHEMA scalars_api, scalars_access FROM PUBLIC, {{us
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA scalars_api, scalars_access FROM PUBLIC, {{user}};
 GRANT USAGE ON SCHEMA scalars_api, scalars_access TO {{user}};
 GRANT EXECUTE ON FUNCTION scalars_api.new_id(), scalars_api.signed_in(), scalars_api.sub(), scalars_api.workspace(),
-  scalars_api.can(text, text), scalars_api.all_rows(text, text),
+  scalars_api.can(text, text), scalars_api.all_rows(text, text), scalars_api.reads_linked(text),
   scalars_api.my_orgs(), scalars_api.my_managed_orgs(), scalars_api.my_workspaces(), scalars_api.my_workspaces(text, text),
   scalars_access.create_org(text), scalars_access.create_workspace(uuid, text) TO {{user}};
 GRANT SELECT ON scalars_access.orgs, scalars_access.org_members, scalars_access.workspaces, scalars_access.members TO {{user}};

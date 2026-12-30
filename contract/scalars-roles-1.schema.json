@@ -43,7 +43,7 @@
       }
     },
     "actions": {
-      "description": "read; write is read, add and change; full is also delete; none takes away what a wider key gives. Or an object: whose rows, for each action. An action left out isn't allowed, and change and delete reach no further than read.",
+      "description": "read; write is read, add and change; full is also delete; none takes away what a wider key gives. Or an object: whose rows, for each action. An action left out isn't allowed, and change and delete reach no further than read: at most own beside linked, which is only for read and gives the rows that a row links to which the person may read, and their own.",
       "oneOf": [
         { "enum": ["read", "write", "full", "none"] },
         {
@@ -51,7 +51,7 @@
           "minProperties": 1,
           "additionalProperties": false,
           "properties": {
-            "read": { "$ref": "#/$defs/whose" },
+            "read": { "enum": ["all", "linked", "own"] },
             "add": { "const": "all" },
             "change": { "$ref": "#/$defs/whose" },
             "delete": { "$ref": "#/$defs/whose" }
@@ -62,7 +62,7 @@
           },
           "if": {
             "properties": {
-              "read": { "const": "own" }
+              "read": { "enum": ["linked", "own"] }
             },
             "required": ["read"]
           },

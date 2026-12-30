@@ -53,11 +53,11 @@ func TestParseRoles(t *testing.T) {
 	}
 	none := []string{}
 	want := []Right{
-		{"a_1", "$members", []string{"read", "add"}, none}, {"a_1", "$workspace", []string{"read", "change"}, none},
-		{"b", "*", []string{"read"}, none}, {"b", "hr:*", none, none}, {"b", "sales:*", []string{"read", "add", "change"}, none},
-		{"b", "sales:invoice", []string{"read", "add", "change", "delete"}, none},
-		{"c", "a:add", []string{"add"}, none}, {"c", "a:both", []string{"read", "delete"}, []string{"read", "delete"}},
-		{"c", "a:mix", []string{"read", "add", "change", "delete"}, []string{"delete"}}, {"c", "a:own", []string{"read"}, []string{"read"}},
+		{"a_1", "$members", []string{"read", "add"}, none, false}, {"a_1", "$workspace", []string{"read", "change"}, none, false},
+		{"b", "*", []string{"read"}, none, false}, {"b", "hr:*", none, none, false}, {"b", "sales:*", []string{"read", "add", "change"}, none, false},
+		{"b", "sales:invoice", []string{"read", "add", "change", "delete"}, none, false},
+		{"c", "a:add", []string{"add"}, none, false}, {"c", "a:both", []string{"read", "delete"}, []string{"read", "delete"}, false},
+		{"c", "a:mix", []string{"read", "add", "change", "delete"}, []string{"delete"}, false}, {"c", "a:own", []string{"read"}, []string{"read"}, false},
 	}
 	if !reflect.DeepEqual(r.Rights(), want) {
 		t.Errorf("rights %+v", r.Rights())
@@ -67,33 +67,40 @@ func TestParseRoles(t *testing.T) {
 		raw, say string
 		onlyHere bool // JSON Schema can't tell
 	}{
-		"not JSON":            {`{`, "JSON", false},
-		"another format":      {`{"format":"scalars-roles/2","roles":{}}`, "scalars-roles/1", false},
-		"no roles":            {`{"format":"scalars-roles/1"}`, "roles", false},
-		"another key":         {`{"format":"scalars-roles/1","roles":{},"role":{}}`, `"role"`, false},
-		"the role owner":      {string(rolesFile(`{"owner":{"*":"full"}}`)), "owner", false},
-		"an unknown word":     {string(rolesFile(`{"a":{"*":"all"}}`)), "all", false},
-		"own":                 {string(rolesFile(`{"a":{"*":"write own"}}`)), "write own", false},
-		"own alone":           {string(rolesFile(`{"a":{"*":"own"}}`)), "own", false},
-		"an unknown action":   {string(rolesFile(`{"a":{"*":{"read":"all","write":"all"}}}`)), "write", false},
-		"change without read": {string(rolesFile(`{"a":{"*":{"change":"own"}}}`)), "further than read", false},
-		"delete without read": {string(rolesFile(`{"a":{"*":{"add":"all","delete":"all"}}}`)), "further than read", false},
-		"change beyond read":  {string(rolesFile(`{"a":{"*":{"read":"own","change":"all"}}}`)), "further than read", false},
-		"delete beyond read":  {string(rolesFile(`{"a":{"*":{"read":"own","delete":"all"}}}`)), "further than read", false},
-		"adding one's own":    {string(rolesFile(`{"a":{"*":{"add":"own"}}}`)), `add is only "all"`, false},
-		"others":              {string(rolesFile(`{"a":{"*":{"read":"others"}}}`)), "others", false},
-		"a list":              {string(rolesFile(`{"a":{"*":["read"]}}`)), "a list is now an object", false},
-		"an empty object":     {string(rolesFile(`{"a":{"*":{}}}`)), `write "none"`, false},
-		"own members":         {string(rolesFile(`{"a":{"$members":{"read":"own"}}}`)), `only "all"`, false},
-		"own workspace":       {string(rolesFile(`{"a":{"$workspace":{"read":"all","change":"own"}}}`)), `only "all"`, false},
-		"a number":            {string(rolesFile(`{"a":{"*":1}}`)), "a:", false},
-		"a role twice":        {string(rolesFile(`{"a":{},"a":{}}`)), "", true},
-		"a capital":           {string(rolesFile(`{"Sales":{}}`)), "Sales", false},
-		"a long name":         {string(rolesFile(`{"` + strings.Repeat("a", 64) + `":{}}`)), "63", false},
-		"a pattern":           {string(rolesFile(`{"a":{"sales":"read"}}`)), "sales", false},
-		"another pattern":     {string(rolesFile(`{"a":{"*:invoice":"read"}}`)), "*:invoice", false},
-		"an unknown $":        {string(rolesFile(`{"a":{"$orgs":"read"}}`)), "$orgs", false},
-		"rights not a map":    {string(rolesFile(`{"a":"full"}`)), "a", false},
+		"not JSON":             {`{`, "JSON", false},
+		"another format":       {`{"format":"scalars-roles/2","roles":{}}`, "scalars-roles/1", false},
+		"no roles":             {`{"format":"scalars-roles/1"}`, "roles", false},
+		"another key":          {`{"format":"scalars-roles/1","roles":{},"role":{}}`, `"role"`, false},
+		"the role owner":       {string(rolesFile(`{"owner":{"*":"full"}}`)), "owner", false},
+		"an unknown word":      {string(rolesFile(`{"a":{"*":"all"}}`)), "all", false},
+		"own":                  {string(rolesFile(`{"a":{"*":"write own"}}`)), "write own", false},
+		"own alone":            {string(rolesFile(`{"a":{"*":"own"}}`)), "own", false},
+		"an unknown action":    {string(rolesFile(`{"a":{"*":{"read":"all","write":"all"}}}`)), "write", false},
+		"change without read":  {string(rolesFile(`{"a":{"*":{"change":"own"}}}`)), "further than read", false},
+		"delete without read":  {string(rolesFile(`{"a":{"*":{"add":"all","delete":"all"}}}`)), "further than read", false},
+		"change beyond read":   {string(rolesFile(`{"a":{"*":{"read":"own","change":"all"}}}`)), "further than read", false},
+		"delete beyond read":   {string(rolesFile(`{"a":{"*":{"read":"own","delete":"all"}}}`)), "further than read", false},
+		"adding one's own":     {string(rolesFile(`{"a":{"*":{"add":"own"}}}`)), `add is only "all"`, false},
+		"changing linked":      {string(rolesFile(`{"a":{"*":{"read":"linked","change":"linked"}}}`)), "only for read", false},
+		"deleting linked":      {string(rolesFile(`{"a":{"*":{"read":"all","delete":"linked"}}}`)), "only for read", false},
+		"adding linked":        {string(rolesFile(`{"a":{"*":{"add":"linked"}}}`)), "only for read", false},
+		"change beyond linked": {string(rolesFile(`{"a":{"*":{"read":"linked","change":"all"}}}`)), "further than read", false},
+		"linked members":       {string(rolesFile(`{"a":{"$members":{"read":"linked"}}}`)), `only "all"`, false},
+		"linked alone":         {string(rolesFile(`{"a":{"*":"linked"}}`)), "linked", false},
+		"a capital in linked":  {string(rolesFile(`{"a":{"*":{"read":"Linked"}}}`)), "Linked", false},
+		"others":               {string(rolesFile(`{"a":{"*":{"read":"others"}}}`)), "others", false},
+		"a list":               {string(rolesFile(`{"a":{"*":["read"]}}`)), "a list is now an object", false},
+		"an empty object":      {string(rolesFile(`{"a":{"*":{}}}`)), `write "none"`, false},
+		"own members":          {string(rolesFile(`{"a":{"$members":{"read":"own"}}}`)), `only "all"`, false},
+		"own workspace":        {string(rolesFile(`{"a":{"$workspace":{"read":"all","change":"own"}}}`)), `only "all"`, false},
+		"a number":             {string(rolesFile(`{"a":{"*":1}}`)), "a:", false},
+		"a role twice":         {string(rolesFile(`{"a":{},"a":{}}`)), "", true},
+		"a capital":            {string(rolesFile(`{"Sales":{}}`)), "Sales", false},
+		"a long name":          {string(rolesFile(`{"` + strings.Repeat("a", 64) + `":{}}`)), "63", false},
+		"a pattern":            {string(rolesFile(`{"a":{"sales":"read"}}`)), "sales", false},
+		"another pattern":      {string(rolesFile(`{"a":{"*:invoice":"read"}}`)), "*:invoice", false},
+		"an unknown $":         {string(rolesFile(`{"a":{"$orgs":"read"}}`)), "$orgs", false},
+		"rights not a map":     {string(rolesFile(`{"a":"full"}`)), "a", false},
 	} {
 		_, err := ParseRoles([]byte(c.raw))
 		var e *errs.Error
@@ -128,6 +135,33 @@ func TestOwnOnly(t *testing.T) {
 		}
 		if got := strings.Join(r.OwnOnly(c.roles, c.model), " "); got != c.only {
 			t.Errorf("%v: only one's own %q of %s, want %q", c.roles, got, c.model, c.only)
+		}
+	}
+}
+
+func TestLinked(t *testing.T) {
+	raw := rolesFile(`{"l":{"*":{"read":"linked"}},"o":{"*":{"read":"own"}},"a":{"*":"read"},"n":{},
+		"near":{"*":{"read":"linked"},"d:*":{"read":"linked","add":"all","change":"own","delete":"own"},"d:m":{"read":"own"}}}`)
+	if !fits(t, rolesSchema(t), raw) {
+		t.Error("the schema refuses it")
+	}
+	r, err := ParseRoles(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := r.Rights()[3]; !i.Linked || !reflect.DeepEqual(i.Own, []string{"read", "change", "delete"}) {
+		t.Errorf("rights %+v", r.Rights())
+	}
+	for _, c := range []struct {
+		roles string
+		model string
+		want  bool
+	}{
+		{"l", "d:m", true}, {"l o", "d:m", true}, {"o l", "d:m", true}, {"l a", "d:m", false}, {"l owner", "d:m", false}, {"o", "d:m", false},
+		{"a", "d:m", false}, {"n", "d:m", false}, {"", "d:m", false}, {"near", "d:m", false}, {"near", "d:x", true}, {"near", "e:x", true},
+	} {
+		if got := r.Linked(strings.Fields(c.roles), c.model); got != c.want {
+			t.Errorf("%q reads %s by what links to it: %v", c.roles, c.model, got)
 		}
 	}
 }

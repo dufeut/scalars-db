@@ -18,11 +18,13 @@ type Roles struct {
 // Right is what a role may do with the models a pattern names: "domain:model",
 // "domain:*", "*", "$members" or "$workspace". No action takes away what a
 // wider pattern gives. Own are those of Actions that are only for rows the
-// person added; both are in the order of Actions, never nil.
+// person added; both are in the order of Actions, never nil. Linked is for read,
+// which is in Own then: also rows that others link to which the person may read.
 type Right struct {
 	Role, Model string
 	Actions     []string
 	Own         []string
+	Linked      bool
 }
 
 // Names are the roles, sorted.
@@ -86,11 +88,11 @@ func ParseRoles(raw []byte) (*Roles, error) {
 				return nil, badRoles("%s: %q is not domain:model, domain:*, *, $members or $workspace", name, model)
 			}
 			a, _ := lines.Get(model)
-			actions, own, why := readActions(model, a)
+			actions, own, linked, why := readActions(model, a)
 			if why != "" {
 				return nil, badRoles("%s: %s: %s", name, model, why)
 			}
-			out.rights = append(out.rights, Right{name, model, actions, own})
+			out.rights = append(out.rights, Right{name, model, actions, own, linked})
 		}
 	}
 	return out, nil
@@ -98,27 +100,27 @@ func ParseRoles(raw []byte) (*Roles, error) {
 
 // readActions reads a line about model: a short word, or whose rows for each
 // action.
-func readActions(model string, v any) (actions, own []string, why string) {
+func readActions(model string, v any) (actions, own []string, linked bool, why string) {
 	own = []string{}
 	if word, ok := v.(string); ok {
 		if a, known := actionWords[word]; known {
-			return a, own, ""
+			return a, own, false, ""
 		}
-		return nil, nil, quoted(v) + " is not read, write, full, none or an object"
+		return nil, nil, false, quoted(v) + " is not read, write, full, none or an object"
 	}
 	if _, ok := v.([]any); ok {
-		return nil, nil, `a list is now an object: { "read": "all", "delete": "own" }`
+		return nil, nil, false, `a list is now an object: { "read": "all", "delete": "own" }`
 	}
 	o, ok := v.(*jsonx.Object)
 	if !ok {
-		return nil, nil, "must be read, write, full, none or an object"
+		return nil, nil, false, "must be read, write, full, none or an object"
 	}
 	if o.Len() == 0 {
-		return nil, nil, `an empty object; write "none"`
+		return nil, nil, false, `an empty object; write "none"`
 	}
 	for _, k := range o.Keys() {
 		if !slices.Contains(Actions, k) {
-			return nil, nil, "an action is read, add, change or delete, not " + quoted(k)
+			return nil, nil, false, "an action is read, add, change or delete, not " + quoted(k)
 		}
 	}
 	read, _ := o.Get("read")
@@ -127,21 +129,23 @@ func readActions(model string, v any) (actions, own []string, why string) {
 		switch {
 		case !there:
 			continue
-		case whose != any("all") && whose != any("own"):
-			return nil, nil, a + ` is for "all" or "own" rows, not ` + quoted(whose)
+		case whose == any("linked") && a != "read":
+			return nil, nil, false, a + ` can't be "linked": that is only for read`
+		case whose != any("all") && whose != any("own") && whose != any("linked"):
+			return nil, nil, false, a + ` is for "all" or "own" rows, or for read "linked" ones, not ` + quoted(whose)
 		case whose == any("own") && a == "add":
-			return nil, nil, `add is only "all": whoever adds a row makes it their own`
-		case whose == any("own") && strings.HasPrefix(model, "$"):
-			return nil, nil, `these have no rows of one's own, so only "all"`
-		case (a == "change" || a == "delete") && read != any("all") && read != whose:
-			return nil, nil, a + " reaches further than read: one can only change rows one may see"
+			return nil, nil, false, `add is only "all": whoever adds a row makes it their own`
+		case whose != any("all") && strings.HasPrefix(model, "$"):
+			return nil, nil, false, `these have no rows of one's own, so only "all"`
+		case (a == "change" || a == "delete") && read != any("all") && (read == nil || whose != any("own")):
+			return nil, nil, false, a + " reaches further than read: one can only change rows one may see"
 		}
 		actions = append(actions, a)
-		if whose == any("own") {
+		if whose != any("all") {
 			own = append(own, a)
 		}
 	}
-	return actions, own, ""
+	return actions, own, read == any("linked"), ""
 }
 
 func quoted(v any) string {
@@ -167,27 +171,40 @@ func (r *Roles) OwnOnly(roles []string, model string) []string {
 	return own
 }
 
-func (r *Roles) of(roles []string, model string) (may, own []string) {
+// Linked: whether read, one of OwnOnly, is also for rows that others link to.
+func (r *Roles) Linked(roles []string, model string) bool {
+	return slices.Contains(r.OwnOnly(roles, model), "read") && slices.ContainsFunc(roles, func(role string) bool {
+		x := r.closest(role, model)
+		return x != nil && x.Linked
+	})
+}
+
+// closest is the line of role that counts for model, nil without one.
+func (r *Roles) closest(role, model string) *Right {
 	domain, _, _ := strings.Cut(model, ":")
 	patterns := []string{model, domain + ":*", "*"}
 	if strings.HasPrefix(model, "$") {
 		patterns = patterns[:1]
 	}
+	for _, p := range patterns {
+		if i := slices.IndexFunc(r.rights, func(x Right) bool { return x.Role == role && x.Model == p }); i >= 0 {
+			return &r.rights[i]
+		}
+	}
+	return nil
+}
+
+func (r *Roles) of(roles []string, model string) (may, own []string) {
 	some, all := map[string]bool{}, map[string]bool{}
 	for _, role := range roles {
 		if role == "owner" {
 			return Actions, nil
 		}
-		for _, p := range patterns {
-			i := slices.IndexFunc(r.rights, func(x Right) bool { return x.Role == role && x.Model == p })
-			if i < 0 {
-				continue
-			}
-			for _, a := range r.rights[i].Actions {
+		if x := r.closest(role, model); x != nil {
+			for _, a := range x.Actions {
 				some[a] = true
-				all[a] = all[a] || !slices.Contains(r.rights[i].Own, a)
+				all[a] = all[a] || !slices.Contains(x.Own, a)
 			}
-			break
 		}
 	}
 	for _, a := range Actions {

@@ -4,6 +4,7 @@
     "manager": { "*": "full", "$members": "full", "$workspace": "write" },
     "agent": { "desk:*": { "read": "all", "add": "all", "change": "all", "delete": "own" }, "crm:*": "read" },
     "reporter": { "desk:ticket": { "read": "own", "add": "all" } },
-    "sales": { "crm:*": "full", "*": "read", "desk:*": "none" }
+    "sales": { "crm:*": "full", "*": "read", "desk:*": "none" },
+    "viewer": { "*": "read", "files:file": { "read": "linked" } }
   }
 }

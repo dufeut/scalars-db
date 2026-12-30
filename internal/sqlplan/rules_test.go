@@ -172,7 +172,7 @@ func TestRulesFollowARename(t *testing.T) {
 		`[{"kind":"remove_model","domain":"d","name":"a","definition":{"n":"string"},"index":2},{"kind":"rename_model","domain":"d","from":"z","to":"a","rewrites":[],"reversed":true}]`), 2, false)
 	has(taken, `('d:a', 'd:z')`)
 	again := textOf(t, renaming(`[{"kind":"remove_model","domain":"d","name":"a","definition":{"n":"string"},"index":0},{"kind":"add_model","domain":"d","name":"a","definition":{"n":"string"},"index":0}]`, `[]`), 2, false)
-	has(again, `UPDATE scalars_api.rights SET actions = '{}', own = '{}' WHERE model IN ('d:a')`)
+	has(again, `UPDATE scalars_api.rights SET actions = '{}', own = '{}', linked = false WHERE model IN ('d:a')`)
 
 	// Two that swap their names.
 	swap := textOf(t, renaming(`[{"kind":"rename_model","domain":"d","from":"a","to":"t","rewrites":[]},{"kind":"rename_model","domain":"d","from":"b","to":"a","rewrites":[]},{"kind":"rename_model","domain":"d","from":"t","to":"b","rewrites":[]}]`, `[]`), 2, false)

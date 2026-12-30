@@ -17,4 +17,4 @@ CREATE POLICY scalars_delete ON "expenses_claim" FOR DELETE TO "app_user" USING 
 GRANT SELECT, DELETE, INSERT ("id", "title", "spent_on", "category", "amount_cents", "currency", "comment"), UPDATE ("title", "spent_on", "category", "amount_cents", "currency", "comment", "state") ON "expenses_claim" TO "app_user";
 DELETE FROM scalars_api.models;
 INSERT INTO scalars_api.models (model, access) VALUES ('expenses:claim', 'workspace'), ('expenses:decision', 'workspace'), ('expenses:payment', 'workspace');
-UPDATE scalars_api.rights SET actions = '{}', own = '{}' WHERE model IN ('expenses:file');
+UPDATE scalars_api.rights SET actions = '{}', own = '{}', linked = false WHERE model IN ('expenses:file');
