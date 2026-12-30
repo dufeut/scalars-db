@@ -9,8 +9,8 @@
     "access": ["workspace", "shared", "private"],
     "unique": "fields",
     "add": "conditions on a linked row",
-    "change": "conditions",
-    "delete": "conditions, or never",
+    "change": "conditions, or created_by: own",
+    "delete": "conditions, or created_by: own, or never",
     "then": "a status of a linked row, and the field it is taken from"
   },
   "field": {

@@ -65,7 +65,8 @@ Postgres generator are recorded in
   can be done; who may do it stays with the roles.
   - `$db` of a model: `add`, `change` and `delete` hold conditions, `{ "<field>": [values] }`, on required enums and
     booleans; all must hold. `link.field` is a field of the linked row; `add` takes only those, and also
-    `"<link>.created_by": "others"`. `delete` may be `"never"`. `then`, `{ "link.status": "<field>" }`: after a row is
+    `"<link>.created_by": "others"`. `change` and `delete` also take `"created_by": "own"`: only who added the row, whatever
+    their role; it isn't a field, so no rename reaches it. `delete` may be `"never"`. `then`, `{ "link.status": "<field>" }`: after a row is
     added, the linked row's status becomes the value of that field.
   - `$db` of a field: `moves`, on a status, lists for each status those it may become. `needs`, on a status, says what every
     row below must have to reach it: `{ "<status>": { "model.field": [values] } }`, with `domain:model.field` for another

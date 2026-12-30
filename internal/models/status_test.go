@@ -120,12 +120,22 @@ func TestStatusAlsoFits(t *testing.T) {
 		"a matching native list":  changed(t, expenses, amount, `"amount_cents":{"type":"array","items":"int32","$db":{"store":"array"}}`, matching, `"amount_cents":{"type":"array","items":"int32",`+matches+`,"store":"array"}}`),
 		"a full name in needs":    changed(t, inspections, `"answer.result"`, `"inspections:answer.result"`),
 		"a many link beside it":   changed(t, inspections, `"result":{`, `"seen":{"type":"link","to":"inspection","many":true},"result":{`),
+		"own, beside a status":    changed(t, expenses, `"change":{"status":["draft"]}`, `"change":{"created_by":"own","status":["draft"]}`),
+		"own, and no status":      `{"$db":{"access":"workspace"},"d":{"m":{"$db":{"change":{"created_by":"own"},"delete":{"created_by":"own"}},"a":"string"}}}`,
+		"own, and never deleted":  `{"$db":{"access":"workspace"},"d":{"m":{"$db":{"change":{"created_by":"own"},"delete":"never"},"a":"string"}}}`,
 		"since in a shared model": `{"$db":{"access":"workspace"},"d":{"m":{"$db":{"access":"shared"},"on":"boolean","at":{"type":"date_time","nullable":true,"$db":{"since":{"on":[true]}}}}}}`,
 		"since without access":    `{"d":{"m":{"on":"boolean","at":{"type":"date_time","nullable":true,"$db":{"since":{"on":[true]}}}}}}`,
 	} {
 		if err := CheckDB(obj(t, f), catalog.Default()); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	own := changed(t, expenses, `"change":{"status":["draft"]},"delete":{"status":["draft","rejected"]}`, `"change":{"status":["draft"],"created_by":"own"},"delete":{"created_by":"own"}`)
+	if got := statusOf(t, own, "expenses", "expense"); !got.ChangeOwn || !got.DeleteOwn || got.Delete != nil || !reflect.DeepEqual(got.Change, []Condition{{Field: "status", Values: []string{"draft"}}}) {
+		t.Errorf("own = %+v", got)
+	}
+	if got := statusOf(t, expenses, "expenses", "expense"); got.ChangeOwn || got.DeleteOwn {
+		t.Errorf("without own = %+v", got)
 	}
 	two := changed(t, expenses, `"since":{"status":["approved","rejected"]}`, `"since":{"status":["approved"],"paid":[true]}`, `"title":"string"`, `"paid":"boolean"`)
 	want := []Since{{"closed_at", "status", []string{"approved"}}, {"closed_at", "paid", []string{"true"}}}
@@ -178,6 +188,14 @@ func TestStatusRefused(t *testing.T) {
 		"others of the row itself":    {exp(added, `"add":{"created_by":"others"}`), `"others" is only for "<link>.created_by" in "add"`},
 		"another word for created_by": {exp(`"others"`, `"mine"`), `there is no field "created_by"`},
 		"another word for delete":     {exp(never, `"delete":"sometimes"`), `or "never"`},
+		"own in add":                  {exp(added, `"add":{"created_by":"own"}`), `expenses:decision: $db "add": "own" is only for "created_by" in "change" and "delete"`},
+		"own of a linked row":         {exp(never, `"delete":{"expense.created_by":"own"}`), `expenses:decision: $db "delete": "own" is only for "created_by"`},
+		"own of a status":             {exp(change, `"change":{"status":"own"}`), `"own" is only for "created_by"`},
+		"others of one's own row":     {exp(change, `"change":{"created_by":"others"}`), `"others" is only for "<link>.created_by" in "add"`},
+		"own in a list":               {exp(change, `"change":{"created_by":["own"]}`), `"created_by" takes only "own"`},
+		"own as a boolean":            {exp(change, `"change":{"created_by":true}`), `"created_by" takes only "own"`},
+		"own in a shared model":       {inModel(`"$db":{"access":"shared","change":{"created_by":"own"}},`, `"string"`), `only for a model with access "workspace"`},
+		"own without access":          {`{"d":{"m":{"$db":{"delete":{"created_by":"own"}},"on":"boolean"}}}`, `only for a model with access "workspace"`},
 		"never for change":            {exp(change, `"change":"never"`), `at least one field`},
 		"others in a shared model": {exp(link, `"expense":{"type":"link","to":"price","$db":{"set":"once"}}`, added, `"add":{"expense.created_by":"others"}`, then+`,`, ``,
 			amount, `"a":"string"`, `"decision":{`+"\n", `"price":{"$db":{"access":"shared"},"a":"string"},"decision":{`), `nobody is known to have added`},
@@ -253,6 +271,21 @@ func TestStatusRefused(t *testing.T) {
 		if !errors.As(err, &e) || e.Code != errs.UnsupportedSetting || !strings.Contains(e.Message, c.say) {
 			t.Errorf("%s: got %v, want unsupported_setting with %s", name, err, c.say)
 		}
+	}
+}
+
+// created_by is a column, not the field of that name that a link may have.
+func TestOwnIsNoField(t *testing.T) {
+	const file = `{"$db":{"access":"workspace"},"d":{"m":{"$db":{"change":{"created_by":"own"},"delete":{"created_by":"own"}},"created_by":{"type":"link","to":"m","nullable":true}}}}`
+	if err := CheckDB(obj(t, file), catalog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ApplyStep(obj(t, file), step(t, `{"kind":"rename_field","domain":"d","model":"m","from":"created_by","to":"author","rewrites":[]}`))
+	if want := strings.Replace(file, `"created_by":{"type"`, `"author":{"type"`, 1); err != nil || text(t, got) != want {
+		t.Errorf("renamed: %v\n got %s\nwant %s", err, text(t, got), want)
+	}
+	if _, err := ApplyStep(obj(t, file), step(t, `{"kind":"remove_field","domain":"d","model":"m","name":"created_by","definition":{"type":"link","to":"m","nullable":true},"index":0}`)); err != nil {
+		t.Errorf("removed: %v", err)
 	}
 }
 
@@ -524,6 +557,7 @@ func TestSetDBStatus(t *testing.T) {
 		{model, "add", `{"l.s":["a"]}`, `{"l.s":["a","b"],"l.created_by":"others"}`},
 		{model, "change", `{"s":["a"]}`, `{"l.s":[false]}`},
 		{model, "delete", `{"s":["a"]}`, `"never"`},
+		{model, "change", `{"created_by":"own"}`, `{"s":["a"],"created_by":"own"}`},
 		{model, "then", `{"l.s":"f"}`, `{"l.t":"f"}`},
 		{field, "moves", `{}`, `{"a":["b"]}`},
 		{field, "needs", `{"a":{"x.y":["b"]}}`, `{"a":{"d:x.y":["b"]}}`},

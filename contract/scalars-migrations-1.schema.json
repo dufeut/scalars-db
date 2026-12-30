@@ -205,10 +205,10 @@
           "minProperties": 1,
           "additionalProperties": { "oneOf": [{ "$ref": "#/$defs/values" }, { "const": "others" }] }
         },
-        "change": { "description": "A row can be changed only while this holds.", "$ref": "#/$defs/conditions" },
+        "change": { "description": "A row can be changed only while this holds, `created_by: own` only by who added it.", "$ref": "#/$defs/rowConditions" },
         "delete": {
-          "description": "A row can be deleted only while this holds, or never.",
-          "oneOf": [{ "$ref": "#/$defs/conditions" }, { "const": "never" }]
+          "description": "A row can be deleted only while this holds, `created_by: own` only by who added it, or never.",
+          "oneOf": [{ "$ref": "#/$defs/rowConditions" }, { "const": "never" }]
         },
         "then": {
           "description": "`link.status` to a field of this model: after a row is added, the linked row's status becomes the value of that field.",
@@ -223,6 +223,13 @@
       "description": "Fields and the values they may have; all must hold. `field` is one of the row itself, `link.field` one of the row that the link leads to. A renamed field is renamed here by the same step.",
       "type": "object",
       "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/values" }
+    },
+    "rowConditions": {
+      "description": "Conditions, and `created_by: own`: only who added the row, whatever their role.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": { "created_by": { "const": "own" } },
       "additionalProperties": { "$ref": "#/$defs/values" }
     },
     "lastChange": {

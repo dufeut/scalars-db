@@ -25,6 +25,7 @@ const (
 
 	deleteNever = "never"
 	others      = "others"
+	own         = "own"
 	createdBy   = "created_by"
 )
 
@@ -42,6 +43,8 @@ type Condition struct {
 type StatusRules struct {
 	Add, Change, Delete []Condition // all of a list must hold
 	Never               bool        // nobody deletes
+	ChangeOwn           bool        // only who added the row changes it, its status and its links too
+	DeleteOwn           bool        // only who added the row deletes it
 	Then                *Then
 	Moves               map[string]map[string][]string // status field: from: to
 	Needs               []Need
@@ -124,12 +127,16 @@ func readStatus(f *jsonx.Object, d, m string, cat *catalog.Catalog) (rules *Stat
 		for _, c := range []struct {
 			key string
 			to  *[]Condition
-		}{{addKey, &rules.Add}, {changeKey, &rules.Change}, {deleteKey, &rules.Delete}} {
+			own *bool
+		}{{addKey, &rules.Add, nil}, {changeKey, &rules.Change, &rules.ChangeOwn}, {deleteKey, &rules.Delete, &rules.DeleteOwn}} {
 			if c.key == deleteKey && rules.Never {
 				continue
 			}
 			if list, why := r.modelConditions(c.key); fits(place, c.key, why) {
 				*c.to = list
+				if o, _ := mustGet(db, c.key).(*jsonx.Object); o != nil && c.own != nil {
+					*c.own = mustGet(o, createdBy) == any(own)
+				}
 			}
 		}
 		if v, ok := db.Get(thenKey); ok {
@@ -333,7 +340,11 @@ func (r *statusReader) conditions(key string, v any) ([]Condition, string) {
 	}
 	var out []Condition
 	for _, name := range o.Keys() {
-		c, why := r.condition(key, name, mustGet(o, name))
+		v := mustGet(o, name)
+		if isOwn(key, name, v) {
+			continue // ChangeOwn and DeleteOwn
+		}
+		c, why := r.condition(key, name, v)
 		if why != "" {
 			return nil, why
 		}
@@ -342,9 +353,21 @@ func (r *statusReader) conditions(key string, v any) ([]Condition, string) {
 	return out, ""
 }
 
+// isOwn: whether name is the column that says who added the row, and not a
+// field, which only a link may be called.
+func isOwn(key, name string, v any) bool {
+	return (key == changeKey || key == deleteKey) && name == createdBy && v == any(own)
+}
+
 func (r *statusReader) condition(key, name string, v any) (Condition, string) {
 	c, d, m := Condition{Field: name}, r.d, r.m
 	linked := strings.Contains(name, ".")
+	switch {
+	case v == any(own):
+		return c, fmt.Sprintf("%q is only for %q in %q and %q", own, createdBy, changeKey, deleteKey)
+	case name == createdBy && (key == changeKey || key == deleteKey) && v != any(others):
+		return c, fmt.Sprintf("%q takes only %q", createdBy, own)
+	}
 	if linked {
 		if key == sinceKey {
 			return c, fmt.Sprintf("%q: it takes only the row's own fields", name)
@@ -759,6 +782,9 @@ func eachStatusName(f *jsonx.Object, see func(statusPlace, ref) ref) error {
 		// A link leads somewhere whatever the types are, so no catalogue is needed.
 		none := &catalog.Catalog{}
 		path := func(p statusPlace, text string, v any) string {
+			if isOwn(p.key, text, v) {
+				return text
+			}
 			link, field, linked := strings.Cut(text, ".")
 			out := see(p, ref{d, m, link}).field
 			if !linked {
