@@ -94,6 +94,9 @@ func TestDBSettingsShape(t *testing.T) {
 	if len(s.Project.Tables) == 0 || s.Project.Tables[0] != "prefix" {
 		t.Errorf("project.tables = %v", s.Project.Tables)
 	}
+	if got := s.Field.OnDelete["many_link"]; !slices.Equal(got, []string{"cascade", "restrict"}) {
+		t.Errorf("many_link = %v", got)
+	}
 	if got := len(s.Field.OnDelete["nullable_link"]); got != 4 {
 		t.Errorf("nullable_link has %d entries", got)
 	}

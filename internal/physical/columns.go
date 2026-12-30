@@ -33,7 +33,15 @@ func (tb *tableBuilder) link(place, field string, def any, r models.Resolved, ke
 		if inValue {
 			return errs.New(errs.UnsupportedChange, "%s: a many link inside an embedded model is not supported", place)
 		}
-		return tb.join(field, ref, r)
+		// Not RESTRICT: Postgres 18 has an error of its own for it (23001), which
+		// PostgREST answers with 400, and it says the same at the end of a statement.
+		od := fieldSetting(def, "on_delete", "cascade")
+		s, _ := od.(string)
+		onDelete, ok := map[string]string{"cascade": "CASCADE", "restrict": "NO ACTION"}[s]
+		if !ok {
+			return unsupportedSetting(place, "on_delete", od)
+		}
+		return tb.join(field, ref, r, onDelete)
 	}
 	od := fieldSetting(def, "on_delete", "no_action")
 	s, _ := od.(string)
@@ -89,9 +97,10 @@ func (tb *tableBuilder) person(key, column, onDelete string) {
 
 // join adds the join table of a many link. The target column is
 // <target model>_id, or <field>_id when that would clash with the owner's.
-// On a self link whose field is named after the model (user.user) the two
+// onDelete is what a link does when the row that it leads to goes; when its
+// owner goes, it always goes too. On a self link whose field is named after the model (user.user) the two
 // still clash; checkNames refuses the duplicate column.
-func (tb *tableBuilder) join(field, ref string, r models.Resolved) error {
+func (tb *tableBuilder) join(field, ref string, r models.Resolved, onDelete string) error {
 	targetModel := r.Model
 	var schema, name string
 	if tb.schemaMode {
@@ -116,7 +125,7 @@ func (tb *tableBuilder) join(field, ref string, r models.Resolved) error {
 	j.Columns = append(j.Columns, owner, target)
 	j.ForeignKeys = append(j.ForeignKeys, &ForeignKey{Name: constraintName(name, owner.Name, "fkey"),
 		Columns: j.inWorkspace("owner"), RefTable: tb.t.Key, RefColumns: j.inWorkspace("id"), OnDelete: "CASCADE"})
-	tb.references(j, "target", target.Name, ref, r, "CASCADE")
+	tb.references(j, "target", target.Name, ref, r, onDelete)
 	tb.joins = append(tb.joins, j)
 	return nil
 }

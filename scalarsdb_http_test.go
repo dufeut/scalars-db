@@ -696,6 +696,33 @@ func TestHTTPDefaults(t *testing.T) {
 	})
 }
 
+// What people get for a file that is still attached, and for a row of somebody
+// else that only its author may change: the owner of the workspace too.
+func TestHTTPKeptAndOwn(t *testing.T) {
+	const domain = `"name":"d","contents":{"file":{"name":"string"},"expense":{"$db":{"change":{"created_by":"own"},"delete":{"created_by":"own"}},"title":"string",
+		"receipts":{"type":"link","to":"file","many":true,"$db":{"on_delete":"restrict"}}}}`
+	const project = `{"kind":"set_db","target":{"level":"project"},"key":"access","%[1]s":"workspace"},{"kind":"set_db","target":{"level":"project"},"key":"id_default","%[1]s":"uuidv7"}`
+	raw := bundletest.Make("kept", [2]string{"[" + fmt.Sprintf(project, "to") + `,{"kind":"add_domain",` + domain + `}]`, `[{"kind":"remove_domain",` + domain + `},` + fmt.Sprintf(project, "from") + "]"})
+	onApp(t, raw, []byte(`{"format":"scalars-roles/1","roles":{"admin":{"*":"full"}}}`), nil, func(t *testing.T, a *app) {
+		give := []string{"Prefer", "return=representation"}
+		sam := a.join("sam", "admin")
+		file, expense := a.add(sam, "d_file", `{"name":"a"}`), a.add(sam, "d_expense", `{"title":"sam's"}`)
+		a.want("attach", sam, "POST", "/d_expense_receipts", `{"expense_id":"`+expense+`","file_id":"`+file+`"}`, 201, nil)
+		a.want("delete an attached file", sam, "DELETE", "/d_file?id=eq."+file, "", 409, []string{"23503"})
+
+		one := "/d_expense?id=eq." + expense
+		a.want("the owner reads it", a.ann, "GET", one, "", 200, []string{"sam's"})
+		a.want("the owner changes it", a.ann, "PATCH", one, `{"title":"x"}`, 200, []string{"[]"}, give...)
+		a.want("the owner takes the file off", a.ann, "DELETE", "/d_expense_receipts?expense_id=eq."+expense, "", 200, []string{"[]"}, give...)
+		a.want("the owner deletes it", a.ann, "DELETE", one, "", 200, []string{"[]"}, give...)
+		a.want("the author changes it", sam, "PATCH", one, `{"title":"new"}`, 200, []string{`"title":"new"`}, give...)
+
+		a.want("take it off", sam, "DELETE", "/d_expense_receipts?expense_id=eq."+expense, "", 200, []string{file}, give...)
+		a.want("delete the file", sam, "DELETE", "/d_file?id=eq."+file, "", 200, []string{file}, give...)
+		a.want("the author deletes it", sam, "DELETE", one, "", 200, []string{expense}, give...)
+	})
+}
+
 // Saving over somebody else, as docs/access.md says to prevent it: the time goes
 // back as the text that was read.
 func TestHTTPLastChange(t *testing.T) {

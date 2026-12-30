@@ -49,6 +49,8 @@ Postgres generator are recorded in
 - `$db` of a model has `unique`, a list. Each entry is a field, or a list of
   fields that are unique together. `rename_field` also renames in it, without
   a rewrite listed; removing a field that is in it is refused.
+- `on_delete` in the `$db` of a link is what happens when the row it leads to is deleted. For a link with `many` that
+  is `cascade`, the link goes and the record stays, or `restrict`, the row can't be deleted. When the record goes, its links always do.
 - `$db` `access`: `workspace` at the project turns access rules on. Each model
   may then say `shared` or `private`; without it, its rows belong to a
   workspace. A string field with `person: member` holds the id of a member of

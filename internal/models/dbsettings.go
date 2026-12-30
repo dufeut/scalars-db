@@ -187,7 +187,10 @@ func fieldValues(f *jsonx.Object, domain string, def any, key string, cat *catal
 			return rules["list_of_plain"]
 		}
 	case "on_delete":
-		if r.Kind == Link && !r.Many {
+		if r.Kind == Link && r.Many {
+			return rules["many_link"]
+		}
+		if r.Kind == Link {
 			if IsNullable(f, domain, def, cat) {
 				return rules["nullable_link"]
 			}
