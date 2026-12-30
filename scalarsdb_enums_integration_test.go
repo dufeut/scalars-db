@@ -205,6 +205,26 @@ func TestEnumTypeStepsTogether(t *testing.T) {
 	})
 }
 
+// A rollback uses the value in the transaction that brings it back.
+func TestEnumDefaultComesBack(t *testing.T) {
+	const ab, a = `"a","b"`, `"a"`
+	def := func(v string) string { return `,"$db":{"default":"` + v + `"}` }
+	raw := upDown(`{"m":{"s":`+enumField(ab, def("b"))+`}}`,
+		steps(setDef("s", `"b"`, `"a"`), change("s", enumField(ab, def("a")), enumField(a, def("a")), "")),
+		steps(change("s", enumField(a, def("a")), enumField(ab, def("a")), ""), setDef("s", `"a"`, `"b"`)))
+	eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
+		for range 2 {
+			mustRun(t, pool, apply(raw, nil))
+			gives(t, pool, "d_m", "s", "a")
+			noDrift(t, pool, raw)
+			mustRun(t, pool, rollback(raw, 1))
+			gives(t, pool, "d_m", "s", "b")
+			noDrift(t, pool, raw)
+			exec(t, pool, `DELETE FROM d_m WHERE s = 'b'`)
+		}
+	})
+}
+
 // The app gives a row the value after the count: the run stops, and goes on once
 // the row is changed.
 func TestEnumValueWhileRunning(t *testing.T) {

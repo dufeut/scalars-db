@@ -41,8 +41,7 @@ hand, remove the link first.
 - What moves between `jsonb` and columns is followed (`movedInto`, `changedInside`), so it is counted too.
 - `TestResolveAgreesWithScalars` compares `Resolve` with scalars' own answer for each field of all the samples.
 - Known, deferred: a failed change of type shows the row's value in Postgres's message (as before limits); the advice
-  "change that row" also when the value is the revision's own backfill; enum values removed through a copy's own list
-  give `sql_failed`, not `enum_value_removed`. Nothing is lost in any of them.
+  "change that row" also when the value is the revision's own backfill. Nothing is lost in either.
 - Known, deferred: changing how a list that exists is stored, from `jsonb` to `array`, fails in Postgres
   (`0A000`, a subquery in `USING`). It always did.
 - Studio and `scalars-backend` moved to scalars 0.13.0 the same day (plan in `scalars-gui`,
@@ -65,6 +64,15 @@ hand, remove the link first.
 - Known, deferred: a duplicate written *during* a run into a field that was unique
   already gives `sql_failed`, not `duplicate_values`; when a change of type can't
   convert a value, the `sql_failed` message holds that value, as before.
+
+**Values out of an enum (2026-12-30):** README, "Values of an enum"; design of that day in `docs/superpowers/specs`.
+
+- An enum kept as text needs nothing but its check; `Outside.Gone` only makes the message.
+- An enum type (`internal/sqlplan/enums.go`) only gets values while the steps are planned. `shrink` makes it again at the end, without what the
+  models don't have. A plan down never says `ADD VALUE` for a type that was there: Postgres refuses the value in that transaction. `grow` makes the type again first.
+- A type made again has its old name and another id. Functions on its tables fail in open connections until they are written again
+  (`typesRemade`); the author's own need the app to reconnect.
+- Known, deferred: a revision down that both adds and removes values of one type rewrites its tables twice.
 
 **Access by workspace (2026-12-28):** for users `docs/access.md`; for other parts
 of the platform `contract/scalars-access-1.md`; why in the design of that day.
@@ -154,8 +162,8 @@ plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.
 
 **Next:**
 
-0. A trial with a real app's rules (2026-12-29) found four gaps (`docs/superpowers/specs/2026-12-29-trial-gaps-design.md`). All four are closed here. Left:
-   Studio's side of them, with scalars 0.14.0 there and in `scalars-backend`, and the trial again.
+0. A trial with a real app's rules (2026-12-29) found four gaps (`docs/superpowers/specs/2026-12-29-trial-gaps-design.md`). All four are closed, in Studio too, and the second
+   run found one more: a value that can't be taken out of an enum. That is closed here since 2026-12-30.
 1. Studio carries these settings since 2026-12-29; `contract/db-cases.json` holds both to the same verdicts. A new rule needs cases there.
 2. Whose the linked row is, beyond `"others"`: who asked sees the public replies to their own ticket.
 3. Studio's side of access; `api-gateway`. More ideas: `docs/research/2026-12-29-ideas-to-take.md`.

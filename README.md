@@ -179,6 +179,21 @@ takes over its settings and can change each.
 A setting that the field's type doesn't take, or a misspelled one, is refused (`invalid_bundle`), as is all else that
 scalars refuses.
 
+## Values of an enum
+
+A version can add values to an enum and take them out.
+
+- `apply` and `rollback` look for rows that have a value which goes, before a revision changes anything. They stop with
+  `enum_value_removed`: the value, the field and how many rows. Which value those rows get instead is for you to say, in SQL.
+- A row that gets the value while the revision runs stops it too. Change the row and run it again.
+- With access rules an enum is text with a check, and only the check changes. Without them it is an enum type, which
+  Postgres can't take a value out of: the type is made again, and the tables that use it are rewritten while the app waits. `plan` says which.
+  A rollback that brings a value back does the same.
+- A view that shows such a column, a trigger that names it (`UPDATE OF`) or a column of your own with that type stops this (`sql_failed`).
+  Drop it first and make it again after. If a trigger of your own reads the row, reconnect the app afterwards: a connection
+  remembers the old type.
+- Values inside `jsonb` are neither counted nor checked by the database.
+
 ## First values
 
 `"$db": { "default": "open" }` on a field gives a new row that value when it doesn't give one

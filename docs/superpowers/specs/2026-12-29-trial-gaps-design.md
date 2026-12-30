@@ -120,7 +120,7 @@ If the second run doesn't show that, the answer stays "no", and it's written dow
 
 ## Not part of this
 
-- **A value added to an enum can't be rolled back.** It's a limit of rollback, not of rules, and gets its own design.
+- **A value added to an enum can't be rolled back.** It's a limit of rollback, not of rules, and has its own design: `2026-12-30-enum-values-design.md`.
 - Exceptions for one role; `own` for a linked row; checks of what a view calculates.
 - Releases and tags: each after its own yes.
 

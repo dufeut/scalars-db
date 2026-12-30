@@ -43,6 +43,8 @@
   changed, a `string` by whom. A `backfill` leaves both as they are. See `docs/access.md`.
 - Added: `drift` and `attack` cover these rules. `attack` says in `warnings` which it couldn't try, and `check`
   warns of a status that nothing leads to. `drift` needs `CREATE` on the database in a project that has them.
+- Changed: a value can be taken out of an enum, by `apply` and by `rollback`, when no row has it.
+  `enum_value_removed` now says that some rows still do, and how many.
 - Fixed: a field that is only `"link"`, without a target, crashed `check`. It is
   refused.
 - Changed: installs scalars 0.14.0. An `email` column refuses capitals.
