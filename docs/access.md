@@ -281,9 +281,10 @@ change inspections. Such a function passes all rules, so it must name the worksp
 
 - Run it as the login that runs `apply`, after `apply`. `PT409` becomes HTTP 409.
 - **The name decides the order.** Postgres runs a row's `BEFORE` triggers by name, and those of the settings are called
-  `scalars_1_rules` and `scalars_2_since`. A name after them, such as `z_...`, runs when the rules hold and the
+  `scalars_0_links` (new links, for [`linked`](#files-and-what-they-are-attached-to)), `scalars_1_rules` and `scalars_2_since`. A name after them, such as `z_...`, runs when the rules hold and the
   time is filled in, and what it changes in its own row isn't checked any more: right for a counter. What a trigger with a name
-  before them, such as `a_...`, changes there is checked as if the person had sent it. For a lock on the linked row only
+  before them, such as `a_...`, changes there is checked as if the person had sent it. **So a trigger that sets a link from what the
+  person sent needs a name before them,** or they could link to a file that they don't see, and then read it. For a lock on the linked row only
   a name before them will do.
 - It binds every login, a program of yours too. Unless it is `SECURITY DEFINER`, it reads other tables with the rights of the person who asks.
 - **Write a trigger, not a `CHECK`.** `drift` and `attack` both report a constraint on a model's table that isn't in the
@@ -421,13 +422,16 @@ own tickets. Both are one word for `read`:
 }
 ```
 
-- **`linked` is the rows that a row links to which the person may read, and their own.** Every link in the models counts, to one or to many. When nothing leads
+- **`linked` is the rows that a row links to which the person may read, and their own.** Every link that is a column or a table of its own counts, to one or to many. One inside a value that is stored as `jsonb`
+  doesn't; one stored as `columns` does. When nothing leads
   to a row any more, it is gone for them. So `linked` is more than `own` and less than `all`; a model that no link leads to is the same with `own`.
 - `change` and `delete` beside it are `own`, or left out.
 - **One link away.** A row that the person sees only by `linked` shows nothing further, unless it is their own.
 - **They can only link to rows that they see**, or the id of a file would be enough to read it. Anything else gives `42501` (403), the same
-  whether there is such a row or not. A link that somebody else set doesn't stand in the way of other changes. Whoever reads the model by `all` or `own`, or
+  whether there is such a row or not. A link that somebody else set doesn't stand in the way of other changes. In a list of new rows that link to each other, the row that is linked to comes first. Whoever reads the model by `all` or `own`, or
   not at all, isn't checked: so look at the links that there are before a role goes from `own` to `linked`, as all of them count.
+- Linking to a row that somebody else added looks through all that they see, once for each link. For one it is quick; hundreds in one request take seconds
+  when tens of thousands of files are attached. Links to their own uploads don't need it.
 - It is about the row. Where the contents are stored elsewhere, let that service ask the database as the person whether they see the row, and give a link
   that ends soon: one that was given out works until then.
 

@@ -14,8 +14,8 @@ BEGIN
   SELECT m.roles INTO mine FROM scalars_access.members m WHERE m.workspace_id = here AND m.user_id = me;
 END
 $rules$;
-DROP FUNCTION "scalars_rules"."expenses:claim.receipts rules"();
 DROP FUNCTION "scalars_rules"."expenses:claim.receipts links"();
+DROP FUNCTION "scalars_rules"."expenses:claim.receipts rules"();
 DROP FUNCTION "scalars_rules"."expenses:claim.receipts added"();
 ALTER TABLE "expenses_file" DROP COLUMN "name";
 DROP TABLE "expenses_file";

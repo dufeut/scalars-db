@@ -83,6 +83,10 @@ several models that link to the same file.
 - **The check on new links is a trigger,** not a row rule: a rule that names a field keeps it from being dropped.
 - **A linking row that the person added counts, also when they read its model by `linked`:** it is theirs. So whoever may change a row always sees what it shows.
 - Databases of an earlier build are refused (`api_not_prepared`).
+- **The check comes before the rules on a status** (`scalars_0_links`). After them, changing a link told whether an unseen row exists, and its status.
+- Checking a new link to somebody else's row runs the whole function: 25,000 attached files, one row about 50 ms, 500 rows in one insert 4 to 6 s. A function that asks for
+  one id would end that; left for when somebody needs it.
+- A link inside a value stored as `jsonb` shows nothing.
 - `attack` stopped with an error for any two models that link to each other. It doesn't any more.
 - Measured again with the real rules, 50,000 files, milliseconds, Postgres 16 / 18: a page of 100 takes `all` 1.2 / 0.7, `linked` with all tickets 11 / 8, with own
   tickets 10 / 7. It is faster than the trial above, as nobody's rows are looked up where the role reads all of a model.

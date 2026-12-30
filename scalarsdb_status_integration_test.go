@@ -202,7 +202,8 @@ func wantClosed(t *testing.T, pool *pgxpool.Pool) {
 	if n := count(t, pool, `SELECT count(*) FROM pg_namespace n, aclexplode(coalesce(nspacl, acldefault('n', nspowner))) x WHERE nspname = 'scalars_rules' AND x.grantee <> nspowner`); n != 0 {
 		t.Errorf("%d rights on the schema", n)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM pg_proc p, aclexplode(coalesce(proacl, acldefault('f', proowner))) x WHERE pronamespace = 'scalars_rules'::regnamespace AND x.grantee <> proowner`); n != 0 {
+	// A read rule calls what gives the linked rows; without the schema nobody else can.
+	if n := count(t, pool, `SELECT count(*) FROM pg_proc p, aclexplode(coalesce(proacl, acldefault('f', proowner))) x WHERE pronamespace = 'scalars_rules'::regnamespace AND x.grantee <> proowner AND NOT (x.grantee = '`+at.User+`'::regrole AND proname LIKE '% linked')`); n != 0 {
 		t.Errorf("%d rights on functions", n)
 	}
 }

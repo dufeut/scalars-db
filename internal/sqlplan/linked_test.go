@@ -42,7 +42,7 @@ func TestLinkedSQL(t *testing.T) {
 	}
 	for key, links := range map[string]int{"d:file": 2, "d:note": 1, "d:note.files": 1, "d:alone": 0, "d:land": 0, "d:vault": 0} {
 		got := strings.Join(sqlplan.StatusSQL(s, s.Table(key), "scalars_rules"), ";\n")
-		if n := strings.Count(got, "RAISE"); n != links || strings.Contains(got, "scalars_4_links") != (links > 0) {
+		if n := strings.Count(got, "RAISE"); n != links || strings.Contains(got, "scalars_0_links") != (links > 0) {
 			t.Errorf("%s: %d links looked at, want %d\n%s", key, n, links, got)
 		}
 	}

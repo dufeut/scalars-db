@@ -530,7 +530,7 @@ func TestAnEarlierBuildsDatabase(t *testing.T) {
 	onBoth(t, func(t *testing.T, env string) {
 		pool, _ := at.New(t, env)
 		mustRun(t, pool, deskJob(intp(1)))
-		exec(t, pool, `ALTER TABLE scalars_api.rights DROP COLUMN own CASCADE; UPDATE scalars_api.settings SET version = 2`)
+		exec(t, pool, `ALTER TABLE scalars_api.rights DROP COLUMN own CASCADE, DROP COLUMN linked; UPDATE scalars_api.settings SET version = 2`)
 		before := shape(t, pool)
 		refused := func(what string, err error) {
 			t.Helper()

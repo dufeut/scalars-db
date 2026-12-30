@@ -140,7 +140,8 @@ func (a *attack) readingLinked(p *person, t *physical.Table, ws string) ([]try, 
 }
 
 // linkingUnseen are p's tries to link a row of t in ws to one that they don't
-// see, by its id: then they could read it. before makes the world of such a try
+// see, by its id: then they could read it. The answer is the same when there is
+// no such row, or when a rule on its status refuses it. before makes the world of such a try
 // for a new row or for the one that is there, and sql is the try with one value
 // in the place of the link.
 func (a *attack) linkingUnseen(p *person, t *physical.Table, ws, action, what string, before func() (*world, string, error), keys []string, sql func(key string) string) (out []try, err error) {
@@ -165,8 +166,30 @@ func (a *attack) linkingUnseen(p *person, t *physical.Table, ws, action, what st
 		if err != nil {
 			return nil, err
 		}
+		add := func(which, row string) {
+			out = append(out, try{action: action, what: fmt.Sprintf("linking %s to a row that %s, by its id, %s", t.Column(k).Name, which, what), before: made + row, sql: sql(k),
+				code: fmt.Sprintf(`42501 new row violates row-level security policy for table "%s"`, t.Name)})
+		}
+		add("isn't there", "")
 		if row != "" {
-			out = append(out, try{action: action, what: fmt.Sprintf("linking %s to a row that they don't see, by its id, %s", t.Column(k).Name, what), before: made + row, sql: sql(k), always: true})
+			add("they don't see", row)
+		}
+		if t.Status == nil || row == "" {
+			continue
+		}
+		for _, c := range slices.Concat(t.Status.Add, t.Status.Change) {
+			if c.Link != k || c.Others {
+				continue
+			}
+			v, ok := pick(to.Column(c.Field), nil, &c)
+			if !ok {
+				continue
+			}
+			had := len(w.sql)
+			if _, err := w.another(to, ws, unseen, map[string]string{c.Field: lit(v)}); err != nil {
+				return nil, err
+			}
+			add("they don't see and a rule refuses", w.sql[had:])
 		}
 	}
 	return out, nil

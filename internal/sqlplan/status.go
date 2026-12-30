@@ -78,11 +78,12 @@ func triggersAt(s *physical.Schema, t *physical.Table, schema string, there func
 	// Whoever row rules bind is bound here too, and nobody else: not the owner's
 	// login, nor what Postgres itself does for a link, nor a then.
 	bound := fmt.Sprintf(" WHEN (pg_catalog.row_security_active(%s::pg_catalog.regclass))", text(fullName(t)))
+	// First: the rules look at the linked row, and would tell of one that isn't seen.
+	add(linksTrigger, "BEFORE INSERT OR UPDATE", bound, " SECURITY DEFINER", w.links(there, keyOf))
 	if t.Status != nil {
 		add(rulesTrigger, "BEFORE UPDATE OR DELETE", bound, " SECURITY DEFINER", w.rules())
 		add(sinceTrigger, "BEFORE INSERT OR UPDATE", "", "", w.since())
 	}
-	add(linksTrigger, "BEFORE INSERT OR UPDATE", bound, " SECURITY DEFINER", w.links(there, keyOf))
 	// Not before: Postgres looks at the right to add only then, so a status would
 	// be told to somebody without it.
 	if t.Status != nil {

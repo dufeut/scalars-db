@@ -52,6 +52,18 @@ BEGIN
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."expenses:expense since"() FROM PUBLIC;
 CREATE TRIGGER scalars_2_since BEFORE INSERT OR UPDATE ON "public"."expenses_expense" FOR EACH ROW EXECUTE FUNCTION "scalars_rules"."expenses:expense since"();
+CREATE FUNCTION "scalars_rules"."expenses:expense.tags links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+BEGIN
+  IF NEW."tag_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."tag_id" IS DISTINCT FROM OLD."tag_id") AND scalars_api.reads_linked('expenses:tag')
+    AND NOT EXISTS (SELECT FROM "public"."expenses_tag" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."tag_id" AND p."created_by" = scalars_api.sub())
+    AND NOT EXISTS (SELECT FROM "scalars_rules"."expenses:tag linked"() x WHERE x = NEW."tag_id")
+  THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "expenses_expense_tags"';
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."expenses:expense.tags links"() FROM PUBLIC;
+CREATE TRIGGER scalars_0_links BEFORE INSERT OR UPDATE ON "public"."expenses_expense_tags" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_expense_tags"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:expense.tags links"();
 CREATE FUNCTION "scalars_rules"."expenses:expense.tags rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
@@ -85,18 +97,6 @@ BEGIN
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."expenses:expense.tags rules"() FROM PUBLIC;
 CREATE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON "public"."expenses_expense_tags" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_expense_tags"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:expense.tags rules"();
-CREATE FUNCTION "scalars_rules"."expenses:expense.tags links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
-BEGIN
-  IF NEW."tag_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."tag_id" IS DISTINCT FROM OLD."tag_id") AND scalars_api.reads_linked('expenses:tag')
-    AND NOT EXISTS (SELECT FROM "public"."expenses_tag" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."tag_id" AND p."created_by" = scalars_api.sub())
-    AND NOT EXISTS (SELECT FROM "scalars_rules"."expenses:tag linked"() x WHERE x = NEW."tag_id")
-  THEN
-    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "expenses_expense_tags"';
-  END IF;
-  RETURN NEW;
-END $rules$;
-REVOKE ALL ON FUNCTION "scalars_rules"."expenses:expense.tags links"() FROM PUBLIC;
-CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."expenses_expense_tags" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_expense_tags"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:expense.tags links"();
 CREATE FUNCTION "scalars_rules"."expenses:expense.tags added"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
@@ -110,6 +110,18 @@ BEGIN
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."expenses:expense.tags added"() FROM PUBLIC;
 CREATE TRIGGER scalars_3_added AFTER INSERT ON "public"."expenses_expense_tags" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_expense_tags"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:expense.tags added"();
+CREATE FUNCTION "scalars_rules"."expenses:decision links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+BEGIN
+  IF NEW."expense_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."expense_id" IS DISTINCT FROM OLD."expense_id") AND scalars_api.reads_linked('expenses:expense')
+    AND NOT EXISTS (SELECT FROM "public"."expenses_expense" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."expense_id" AND p."created_by" = scalars_api.sub())
+    AND NOT EXISTS (SELECT FROM "scalars_rules"."expenses:expense linked"() x WHERE x = NEW."expense_id")
+  THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "expenses_decision"';
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."expenses:decision links"() FROM PUBLIC;
+CREATE TRIGGER scalars_0_links BEFORE INSERT OR UPDATE ON "public"."expenses_decision" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_decision"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:decision links"();
 CREATE FUNCTION "scalars_rules"."expenses:decision rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
@@ -134,18 +146,6 @@ BEGIN
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."expenses:decision rules"() FROM PUBLIC;
 CREATE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON "public"."expenses_decision" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_decision"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:decision rules"();
-CREATE FUNCTION "scalars_rules"."expenses:decision links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
-BEGIN
-  IF NEW."expense_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."expense_id" IS DISTINCT FROM OLD."expense_id") AND scalars_api.reads_linked('expenses:expense')
-    AND NOT EXISTS (SELECT FROM "public"."expenses_expense" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."expense_id" AND p."created_by" = scalars_api.sub())
-    AND NOT EXISTS (SELECT FROM "scalars_rules"."expenses:expense linked"() x WHERE x = NEW."expense_id")
-  THEN
-    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "expenses_decision"';
-  END IF;
-  RETURN NEW;
-END $rules$;
-REVOKE ALL ON FUNCTION "scalars_rules"."expenses:decision links"() FROM PUBLIC;
-CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."expenses_decision" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_decision"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:decision links"();
 CREATE FUNCTION "scalars_rules"."expenses:decision added"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;

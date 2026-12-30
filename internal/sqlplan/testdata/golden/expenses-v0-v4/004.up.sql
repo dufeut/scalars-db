@@ -18,6 +18,18 @@ ALTER TABLE "expenses_claim_receipts" ADD CONSTRAINT "expenses_claim_receipts_cl
 ALTER TABLE "expenses_claim_receipts" ADD CONSTRAINT "expenses_claim_receipts_file_id_fkey" FOREIGN KEY ("workspace_id", "file_id") REFERENCES "expenses_file" ("workspace_id", "id") ON DELETE NO ACTION;
 ALTER TABLE "expenses_file" ADD CONSTRAINT "expenses_file_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "scalars_access"."workspaces" ("id") ON DELETE CASCADE;
 CREATE INDEX "expenses_claim_receipts_file_id_idx" ON "expenses_claim_receipts" ("workspace_id", "file_id");
+CREATE FUNCTION "scalars_rules"."expenses:claim.receipts links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+BEGIN
+  IF NEW."file_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."file_id" IS DISTINCT FROM OLD."file_id") AND scalars_api.reads_linked('expenses:file')
+    AND NOT EXISTS (SELECT FROM "public"."expenses_file" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."file_id" AND p."created_by" = scalars_api.sub())
+    AND NOT EXISTS (SELECT FROM "scalars_rules"."expenses:file linked"() x WHERE x = NEW."file_id")
+  THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "expenses_claim_receipts"';
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."expenses:claim.receipts links"() FROM PUBLIC;
+CREATE TRIGGER scalars_0_links BEFORE INSERT OR UPDATE ON "public"."expenses_claim_receipts" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_claim_receipts"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:claim.receipts links"();
 CREATE FUNCTION "scalars_rules"."expenses:claim.receipts rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
@@ -51,18 +63,6 @@ BEGIN
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."expenses:claim.receipts rules"() FROM PUBLIC;
 CREATE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON "public"."expenses_claim_receipts" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_claim_receipts"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:claim.receipts rules"();
-CREATE FUNCTION "scalars_rules"."expenses:claim.receipts links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
-BEGIN
-  IF NEW."file_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."file_id" IS DISTINCT FROM OLD."file_id") AND scalars_api.reads_linked('expenses:file')
-    AND NOT EXISTS (SELECT FROM "public"."expenses_file" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."file_id" AND p."created_by" = scalars_api.sub())
-    AND NOT EXISTS (SELECT FROM "scalars_rules"."expenses:file linked"() x WHERE x = NEW."file_id")
-  THEN
-    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "expenses_claim_receipts"';
-  END IF;
-  RETURN NEW;
-END $rules$;
-REVOKE ALL ON FUNCTION "scalars_rules"."expenses:claim.receipts links"() FROM PUBLIC;
-CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."expenses_claim_receipts" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."expenses_claim_receipts"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."expenses:claim.receipts links"();
 CREATE FUNCTION "scalars_rules"."expenses:claim.receipts added"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;

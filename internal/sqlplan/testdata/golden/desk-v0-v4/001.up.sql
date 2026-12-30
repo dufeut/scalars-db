@@ -105,7 +105,7 @@ BEGIN
   RETURN NEW;
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."crm:contact links"() FROM PUBLIC;
-CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."crm_contact" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."crm_contact"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."crm:contact links"();
+CREATE TRIGGER scalars_0_links BEFORE INSERT OR UPDATE ON "public"."crm_contact" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."crm_contact"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."crm:contact links"();
 CREATE FUNCTION "scalars_rules"."desk:ticket links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 BEGIN
   IF NEW."customer_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."customer_id" IS DISTINCT FROM OLD."customer_id") AND scalars_api.reads_linked('crm:customer')
@@ -117,7 +117,7 @@ BEGIN
   RETURN NEW;
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."desk:ticket links"() FROM PUBLIC;
-CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."desk_ticket" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."desk_ticket"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."desk:ticket links"();
+CREATE TRIGGER scalars_0_links BEFORE INSERT OR UPDATE ON "public"."desk_ticket" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."desk_ticket"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."desk:ticket links"();
 CREATE FUNCTION "scalars_rules"."desk:ticket.tags links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 BEGIN
   IF NEW."tag_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."tag_id" IS DISTINCT FROM OLD."tag_id") AND scalars_api.reads_linked('desk:tag')
@@ -129,7 +129,7 @@ BEGIN
   RETURN NEW;
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."desk:ticket.tags links"() FROM PUBLIC;
-CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."desk_ticket_tags" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."desk_ticket_tags"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."desk:ticket.tags links"();
+CREATE TRIGGER scalars_0_links BEFORE INSERT OR UPDATE ON "public"."desk_ticket_tags" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."desk_ticket_tags"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."desk:ticket.tags links"();
 CREATE OR REPLACE FUNCTION "scalars_rules"."crm:customer linked"() RETURNS SETOF uuid LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 #variable_conflict use_variable
 DECLARE

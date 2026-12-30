@@ -15,7 +15,7 @@ import (
 // rules that lead back to each other. It works for one step only, so there are
 // no circles.
 
-const linksTrigger = "scalars_4_links"
+const linksTrigger = "scalars_0_links"
 
 // inLink is a link that leads to a table: column of from, whose rows are read by
 // who reads those of record. That is from itself, but for a join table.

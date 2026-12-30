@@ -554,8 +554,8 @@ func TestLinkedDrift(t *testing.T) {
 			"for everybody":         {`GRANT EXECUTE ON FUNCTION ` + function + `() TO PUBLIC`, "right", "extra"},
 			"for nobody":            {`REVOKE EXECUTE ON FUNCTION ` + function + `() FROM ` + at.User, "right", "missing"},
 			"the check changed":     {rewrite(links, "TG_OP = 'INSERT' OR", ""), "function", "changed"},
-			"the check gone":        {`DROP TRIGGER scalars_4_links ON desk_ticket`, "trigger", "missing"},
-			"the check off":         {`ALTER TABLE desk_ticket DISABLE TRIGGER scalars_4_links`, "trigger", "changed"},
+			"the check gone":        {`DROP TRIGGER scalars_0_links ON desk_ticket`, "trigger", "missing"},
+			"the check off":         {`ALTER TABLE desk_ticket DISABLE TRIGGER scalars_0_links`, "trigger", "changed"},
 			"the rule without it":   {`ALTER POLICY scalars_read ON desk_file USING (workspace_id = (SELECT scalars_api.can('desk:file', 'read')) AND ((SELECT scalars_api.all_rows('desk:file', 'read')) OR created_by = (SELECT scalars_api.sub())))`, "rule", "changed"},
 			"the function and rule": {`DROP FUNCTION ` + function + `() CASCADE`, "function", "missing"},
 			"one function too many": {`CREATE FUNCTION scalars_rules.more() RETURNS int LANGUAGE sql AS 'SELECT 1'`, "function", "extra"},
@@ -624,10 +624,10 @@ func TestLinkedBreaksAreNoticed(t *testing.T) {
 		{"nothing at all", rewrite(function, "IF NOT scalars_api.reads_linked('desk:file')", "IF true"), file, "read", "is allowed, but reaches 0"},
 		{"a link left out", rewrite(function, `SELECT x."photo_id"::pg_catalog.uuid`, `SELECT NULL::pg_catalog.uuid`), file, "read", "shop:item.photo"},
 		{"the rule without the function", `ALTER POLICY scalars_read ON desk_file USING (workspace_id = (SELECT scalars_api.can('desk:file', 'read')) AND ((SELECT scalars_api.all_rows('desk:file', 'read')) OR created_by = (SELECT scalars_api.sub())))`, file, "read", "is allowed, but reaches 0"},
-		{"no check", `DROP TRIGGER scalars_4_links ON desk_ticket`, ticket, "change", "linking cover_id"},
+		{"no check", `DROP TRIGGER scalars_0_links ON desk_ticket`, ticket, "change", "linking cover_id"},
 		{"no check of a new row", rewrite(checks, "TG_OP = 'INSERT' OR", "TG_OP <> 'INSERT' AND"), ticket, "add", "linking cover_id"},
 		{"no check of a change", rewrite(checks, `IS NOT NULL AND (`, `IS NOT NULL AND TG_OP = 'INSERT' AND (`), ticket, "change", "linking cover_id"},
-		{"no check of many links", `DROP TRIGGER scalars_4_links ON desk_ticket_files`, files, "add", "linking file_id"},
+		{"no check of many links", `DROP TRIGGER scalars_0_links ON desk_ticket_files`, files, "add", "linking file_id"},
 		{"no check in another domain", rewrite(items, `NEW."photo_id" IS NOT NULL`, "false"), item, "add", "linking photo_id"},
 		{"a check that refuses everything", rewrite(joined, `NEW."file_id" IS NOT NULL`, "true OR false"), files, "add", ""},
 		{"nobody reads by links", rewrite("scalars_api.reads_linked", "SELECT EXISTS", "SELECT false AND EXISTS"), file, "read", "is allowed, but reaches 0"},
@@ -646,6 +646,58 @@ func TestLinkedBreaksAreNoticed(t *testing.T) {
 				}
 				if res := attackLinked(t, pool, linkedBundle(), roles); !found(res.Findings, b.table, b.action, b.what) {
 					t.Errorf("not noticed; found\n%s", show(res.Findings))
+				}
+			})
+		})
+	}
+}
+
+// A rule on the status of the linked row doesn't tell of a row that isn't seen:
+// neither that it is there, nor its status. attack notices when it does.
+func TestLinkedTellsNothing(t *testing.T) {
+	const roles = `{"asker":{"d:note":{"read":"own","add":"all","change":"own"},"d:file":{"read":"linked","add":"all"}}}`
+	for name, rule := range map[string]string{"add": `{"add":{"file.state":["open"]}}`, "change": `{"change":{"file.state":["open"]}}`} {
+		raw := inWorkspaces(`{"file":{"name":"string","state":{"type":"enum","values":["open","shut"]}},"note":{"$db":` + rule + `,"text":"string","file":{"type":"link","to":"file"}}}`)
+		t.Run(name, func(t *testing.T) {
+			onBoth(t, func(t *testing.T, env string) {
+				pool, _ := at.New(t, env)
+				mustRun(t, pool, ownJob(raw, nil))
+				if _, err := scalarsdb.ApplyRoles(t.Context(), rolesOf(roles), false, pool); err != nil {
+					t.Fatal(err)
+				}
+				ws, err := at.By("boss", "").One(pool, `SELECT workspace_id FROM scalars_access.create_org('A')`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d := &linkedDB{t, pool, ws}
+				d.own(`INSERT INTO scalars_access.org_members SELECT id, 'asker', 'member' FROM scalars_access.orgs`)
+				d.own(`INSERT INTO scalars_access.members (workspace_id, user_id, roles) VALUES ($1, 'asker', '{asker}')`, ws)
+				d.own(`INSERT INTO d_file (workspace_id, name, state, created_by) VALUES ($1, 'mine', 'open', 'asker'), ($1, 'open', 'open', 'boss'), ($1, 'shut', 'shut', 'boss')`, ws)
+				d.keeps("asker", `INSERT INTO d_note (text, file_id) VALUES ('x', '`+d.id("d_file", "name", "mine")+`')`)
+				said := map[string]bool{}
+				for _, id := range []string{d.id("d_file", "name", "open"), d.id("d_file", "name", "shut"), "0198ffff-0000-7000-8000-000000000001"} {
+					said[d.does("asker", `INSERT INTO d_note (text, file_id) VALUES ('y', '`+id+`')`, "42501")] = true
+					said[d.does("asker", `UPDATE d_note SET file_id = '`+id+`'`, "42501")] = true
+				}
+				if len(said) != 1 {
+					t.Errorf("different answers: %v", said)
+				}
+			})
+		})
+		t.Run("attack "+name, func(t *testing.T) {
+			onBoth(t, func(t *testing.T, env string) {
+				pool, _ := at.New(t, env)
+				mustRun(t, pool, ownJob(raw, nil))
+				if res := attackLinked(t, pool, raw, roles); len(res.Findings) > 0 || len(res.Warnings) > 0 {
+					t.Errorf("found\n%s\nnot tried %q", show(res.Findings), res.Warnings)
+				}
+				exec(t, pool, `DO $$ DECLARE n text; BEGIN SELECT tgname INTO n FROM pg_trigger WHERE tgrelid = 'd_note'::regclass AND tgname LIKE 'scalars%links';
+					EXECUTE format('ALTER TRIGGER %I ON d_note RENAME TO scalars_8_links', n); END $$`)
+				res := attackLinked(t, pool, raw, roles)
+				for _, what := range []string{"linking file_id to a row that isn't there", "linking file_id to a row that they don't see and a rule refuses"} {
+					if !found(res.Findings, `"public"."d_note"`, "change", what) {
+						t.Errorf("late check, not noticed: %s\n%s", what, show(res.Findings))
+					}
 				}
 			})
 		})

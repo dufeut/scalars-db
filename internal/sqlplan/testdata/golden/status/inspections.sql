@@ -1,3 +1,15 @@
+CREATE FUNCTION "scalars_rules"."inspections:inspection links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+BEGIN
+  IF NEW."template_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."template_id" IS DISTINCT FROM OLD."template_id") AND scalars_api.reads_linked('inspections:template')
+    AND NOT EXISTS (SELECT FROM "public"."inspections_template" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."template_id" AND p."created_by" = scalars_api.sub())
+    AND NOT EXISTS (SELECT FROM "scalars_rules"."inspections:template linked"() x WHERE x = NEW."template_id")
+  THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "inspections_inspection"';
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."inspections:inspection links"() FROM PUBLIC;
+CREATE TRIGGER scalars_0_links BEFORE INSERT OR UPDATE ON "public"."inspections_inspection" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."inspections_inspection"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."inspections:inspection links"();
 CREATE FUNCTION "scalars_rules"."inspections:inspection rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
@@ -48,18 +60,6 @@ BEGIN
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."inspections:inspection rules"() FROM PUBLIC;
 CREATE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON "public"."inspections_inspection" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."inspections_inspection"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."inspections:inspection rules"();
-CREATE FUNCTION "scalars_rules"."inspections:inspection links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
-BEGIN
-  IF NEW."template_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."template_id" IS DISTINCT FROM OLD."template_id") AND scalars_api.reads_linked('inspections:template')
-    AND NOT EXISTS (SELECT FROM "public"."inspections_template" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."template_id" AND p."created_by" = scalars_api.sub())
-    AND NOT EXISTS (SELECT FROM "scalars_rules"."inspections:template linked"() x WHERE x = NEW."template_id")
-  THEN
-    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "inspections_inspection"';
-  END IF;
-  RETURN NEW;
-END $rules$;
-REVOKE ALL ON FUNCTION "scalars_rules"."inspections:inspection links"() FROM PUBLIC;
-CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."inspections_inspection" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."inspections_inspection"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."inspections:inspection links"();
 CREATE FUNCTION "scalars_rules"."inspections:inspection added"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
@@ -73,6 +73,18 @@ BEGIN
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."inspections:inspection added"() FROM PUBLIC;
 CREATE TRIGGER scalars_3_added AFTER INSERT ON "public"."inspections_inspection" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."inspections_inspection"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."inspections:inspection added"();
+CREATE FUNCTION "scalars_rules"."inspections:answer links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+BEGIN
+  IF NEW."inspection_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."inspection_id" IS DISTINCT FROM OLD."inspection_id") AND scalars_api.reads_linked('inspections:inspection')
+    AND NOT EXISTS (SELECT FROM "public"."inspections_inspection" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."inspection_id" AND p."created_by" = scalars_api.sub())
+    AND NOT EXISTS (SELECT FROM "scalars_rules"."inspections:inspection linked"() x WHERE x = NEW."inspection_id")
+  THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "inspections_answer"';
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."inspections:answer links"() FROM PUBLIC;
+CREATE TRIGGER scalars_0_links BEFORE INSERT OR UPDATE ON "public"."inspections_answer" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."inspections_answer"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."inspections:answer links"();
 CREATE FUNCTION "scalars_rules"."inspections:answer rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
@@ -111,18 +123,6 @@ BEGIN
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."inspections:answer rules"() FROM PUBLIC;
 CREATE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON "public"."inspections_answer" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."inspections_answer"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."inspections:answer rules"();
-CREATE FUNCTION "scalars_rules"."inspections:answer links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
-BEGIN
-  IF NEW."inspection_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."inspection_id" IS DISTINCT FROM OLD."inspection_id") AND scalars_api.reads_linked('inspections:inspection')
-    AND NOT EXISTS (SELECT FROM "public"."inspections_inspection" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."inspection_id" AND p."created_by" = scalars_api.sub())
-    AND NOT EXISTS (SELECT FROM "scalars_rules"."inspections:inspection linked"() x WHERE x = NEW."inspection_id")
-  THEN
-    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "inspections_answer"';
-  END IF;
-  RETURN NEW;
-END $rules$;
-REVOKE ALL ON FUNCTION "scalars_rules"."inspections:answer links"() FROM PUBLIC;
-CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."inspections_answer" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."inspections_answer"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."inspections:answer links"();
 CREATE FUNCTION "scalars_rules"."inspections:answer added"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
@@ -136,6 +136,18 @@ BEGIN
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."inspections:answer added"() FROM PUBLIC;
 CREATE TRIGGER scalars_3_added AFTER INSERT ON "public"."inspections_answer" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."inspections_answer"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."inspections:answer added"();
+CREATE FUNCTION "scalars_rules"."inspections:answer.photos links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
+BEGIN
+  IF NEW."photo_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."photo_id" IS DISTINCT FROM OLD."photo_id") AND scalars_api.reads_linked('inspections:photo')
+    AND NOT EXISTS (SELECT FROM "public"."inspections_photo" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."photo_id" AND p."created_by" = scalars_api.sub())
+    AND NOT EXISTS (SELECT FROM "scalars_rules"."inspections:photo linked"() x WHERE x = NEW."photo_id")
+  THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "inspections_answer_photos"';
+  END IF;
+  RETURN NEW;
+END $rules$;
+REVOKE ALL ON FUNCTION "scalars_rules"."inspections:answer.photos links"() FROM PUBLIC;
+CREATE TRIGGER scalars_0_links BEFORE INSERT OR UPDATE ON "public"."inspections_answer_photos" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."inspections_answer_photos"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."inspections:answer.photos links"();
 CREATE FUNCTION "scalars_rules"."inspections:answer.photos rules"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;
@@ -176,18 +188,6 @@ BEGIN
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."inspections:answer.photos rules"() FROM PUBLIC;
 CREATE TRIGGER scalars_1_rules BEFORE UPDATE OR DELETE ON "public"."inspections_answer_photos" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."inspections_answer_photos"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."inspections:answer.photos rules"();
-CREATE FUNCTION "scalars_rules"."inspections:answer.photos links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
-BEGIN
-  IF NEW."photo_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."photo_id" IS DISTINCT FROM OLD."photo_id") AND scalars_api.reads_linked('inspections:photo')
-    AND NOT EXISTS (SELECT FROM "public"."inspections_photo" p WHERE p."workspace_id" = NEW."workspace_id" AND p."id" = NEW."photo_id" AND p."created_by" = scalars_api.sub())
-    AND NOT EXISTS (SELECT FROM "scalars_rules"."inspections:photo linked"() x WHERE x = NEW."photo_id")
-  THEN
-    RAISE EXCEPTION USING ERRCODE = '42501', MESSAGE = 'new row violates row-level security policy for table "inspections_answer_photos"';
-  END IF;
-  RETURN NEW;
-END $rules$;
-REVOKE ALL ON FUNCTION "scalars_rules"."inspections:answer.photos links"() FROM PUBLIC;
-CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."inspections_answer_photos" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."inspections_answer_photos"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."inspections:answer.photos links"();
 CREATE FUNCTION "scalars_rules"."inspections:answer.photos added"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 DECLARE
   k record;

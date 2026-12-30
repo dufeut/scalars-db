@@ -86,9 +86,9 @@ BEGIN
   END IF;
 END
 $rules$;
-DROP TRIGGER scalars_4_links ON "public"."desk_case";
+DROP TRIGGER scalars_0_links ON "public"."desk_case";
 DROP FUNCTION "scalars_rules"."help:case links"();
-DROP TRIGGER scalars_4_links ON "public"."desk_note";
+DROP TRIGGER scalars_0_links ON "public"."desk_note";
 DROP FUNCTION "scalars_rules"."help:note links"();
 CREATE FUNCTION "scalars_rules"."desk:case links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 BEGIN
@@ -101,7 +101,7 @@ BEGIN
   RETURN NEW;
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."desk:case links"() FROM PUBLIC;
-CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."desk_case" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."desk_case"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."desk:case links"();
+CREATE TRIGGER scalars_0_links BEFORE INSERT OR UPDATE ON "public"."desk_case" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."desk_case"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."desk:case links"();
 CREATE FUNCTION "scalars_rules"."desk:note links"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 BEGIN
   IF NEW."case_id" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."case_id" IS DISTINCT FROM OLD."case_id") AND scalars_api.reads_linked('help:case')
@@ -113,7 +113,7 @@ BEGIN
   RETURN NEW;
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."desk:note links"() FROM PUBLIC;
-CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."desk_note" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."desk_note"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."desk:note links"();
+CREATE TRIGGER scalars_0_links BEFORE INSERT OR UPDATE ON "public"."desk_note" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."desk_note"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."desk:note links"();
 DROP TABLE "desk_note";
 CREATE OR REPLACE FUNCTION "scalars_rules"."help:case linked"() RETURNS SETOF uuid LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 #variable_conflict use_variable
@@ -142,7 +142,7 @@ BEGIN
   RETURN NEW;
 END $rules$;
 REVOKE ALL ON FUNCTION "scalars_rules"."desk:case.tags links"() FROM PUBLIC;
-CREATE TRIGGER scalars_4_links BEFORE INSERT OR UPDATE ON "public"."desk_case_tags" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."desk_case_tags"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."desk:case.tags links"();
+CREATE TRIGGER scalars_0_links BEFORE INSERT OR UPDATE ON "public"."desk_case_tags" FOR EACH ROW WHEN (pg_catalog.row_security_active('"public"."desk_case_tags"'::pg_catalog.regclass)) EXECUTE FUNCTION "scalars_rules"."desk:case.tags links"();
 CREATE OR REPLACE FUNCTION "scalars_rules"."crm:customer linked"() RETURNS SETOF uuid LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $rules$
 #variable_conflict use_variable
 DECLARE

@@ -163,7 +163,7 @@ are attached to"; why in `docs/superpowers/specs/2026-12-30-linked-rows-design.m
 
 - The word is data: `rights.linked`, beside `read` in `own`. Inside `access.sql` it travels as an action of its own, `linked`, which whoever reads all has too.
 - `internal/sqlplan/linked.go` writes a function for each table that a link leads to (`"<key> linked"`, asked once by `scalars_read`) and the body of the trigger
-  `scalars_4_links`, which refuses a new link to a row that isn't seen. All projects with access have them, whether a role says `linked` or not, so `scalars_rules` is there
+  `scalars_0_links`, which refuses a new link to a row that isn't seen. All projects with access have them, whether a role says `linked` or not, so `scalars_rules` is there
   as soon as one model links to another.
 - During a revision the functions keep their names and what rights call the models, and follow tables and columns (`keepLinked`). `TestStoppedLinked` stops after every statement.
 - A function a step away would need the function of the next model: it is one step on purpose, so that there are no circles.
