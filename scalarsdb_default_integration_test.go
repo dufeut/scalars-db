@@ -208,6 +208,11 @@ func TestDefaultAndTypes(t *testing.T) {
 			thereAndBack(t, upDown(`{"m":{"f":`+c.first+`}}`, c.up, c.down), m, f, c.want)
 		})
 	}
+	t.Run("an old word of an enum", func(t *testing.T) { // the rollback uses it in the transaction that brings it back
+		thereAndBack(t, upDown(`{"m":{"f":`+enum(`"a","b"`, d(`"b"`))+`}}`,
+			steps(setDef("f", `"b"`, `"a"`), change("f", enum(`"a","b"`, d(`"a"`)), enum(`"a"`, d(`"a"`)), "")),
+			steps(change("f", enum(`"a"`, d(`"a"`)), enum(`"a","b"`, d(`"a"`)), ""), setDef("f", `"a"`, `"b"`))), m, f, [2]string{"b", "a"})
+	})
 	t.Run("a new word of an enum", func(t *testing.T) {
 		raw := upDown(`{"m":{"f":`+enum(`"a"`, d(`"a"`))+`}}`,
 			steps(change("f", enum(`"a"`, d(`"a"`)), enum(`"a","b"`, d(`"a"`)), ""), setDef("f", `"a"`, `"b"`)),
