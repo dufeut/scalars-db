@@ -259,6 +259,9 @@ func (a *attack) covers(mine, given []string) bool {
 			return false
 		}
 		gives, limited := a.Roles.OwnOnly(given, p), a.Roles.OwnOnly(mine, p)
+		if a.Roles.Linked(given, p) && slices.Contains(limited, "read") && !a.Roles.Linked(mine, p) {
+			return false
+		}
 		if slices.ContainsFunc(a.Roles.Of(given, p), func(x string) bool { return slices.Contains(limited, x) && !slices.Contains(gives, x) }) {
 			return false
 		}
@@ -535,6 +538,9 @@ func (a *attack) table(t *physical.Table) error {
 					v = lit(id)
 				}
 			}
+			if a.lost(t, k) {
+				v = "NULL"
+			}
 			if given, ok := fresh.row[k]; ok { // a rule on a status is about it
 				v = given
 			}
@@ -599,6 +605,10 @@ func (a *attack) table(t *physical.Table) error {
 			}
 			if adding != "" {
 				fresh = a.world(p, t, a.home(ws))
+			}
+			if !join && a.hidesOthers(p, t, ws) {
+				a.note(t, "adding by who reads what it links to by \"linked\": the row must be somebody else's, and seen through another one")
+				adding = unknown
 			}
 			toDelete, deleting, err := a.allowing(p, t, a.home(ws), func(r *models.StatusRules) []models.Condition { return r.Delete })
 			if err != nil {
@@ -699,7 +709,15 @@ func (a *attack) table(t *physical.Table) error {
 					del = reaches(has("change"), "change")
 				}
 				read, change := reaches(read, "read"), reaches(change, "change")
-				tries = append(tries, try{action: "read", what: "reading" + whose, before: yours, sql: "SELECT count(*) FROM " + name, want: first(read)})
+				if !mine && !join && a.readsLinked(p, ws, t.Model) {
+					more, err := a.readingLinked(p, t, ws)
+					if err != nil {
+						return err
+					}
+					tries = append(tries, more...)
+				} else {
+					tries = append(tries, try{action: "read", what: "reading" + whose, before: yours, sql: "SELECT count(*) FROM " + name, want: first(read)})
+				}
 				if join {
 					add := reaches(add, "change")
 					tries = append(tries, try{action: "add", what: "adding" + whose, before: empty + yours, sql: insert(cols, vals), want: first(add)},
@@ -780,6 +798,26 @@ func (a *attack) table(t *physical.Table) error {
 				return err
 			}
 			tries = append(tries, more...)
+			shown := a.shown(p, t, ws)
+			for i := range tries {
+				if tries[i].action == "add" || tries[i].action == "change" {
+					tries[i].before += shown
+				}
+			}
+			if ws != none {
+				unseen, err := a.linkingAll(p, t, ws, linking{add: add && adding == "", change: change && changing == "", own: len(only) > 0, addable: addable, changeable: changeable, one: one(ws),
+					row: func(skip string) ([]string, []string) {
+						cols, vals := row(ws, skip, newID(9006))
+						if !join {
+							cols, vals = append(cols, column(t, "id")), append(vals, lit(newID(9006)))
+						}
+						return cols, vals
+					}})
+				if err != nil {
+					return err
+				}
+				tries = append(tries, unseen...)
+			}
 			for i := range tries {
 				tries[i].ws, tries[i].table = ws, name
 			}

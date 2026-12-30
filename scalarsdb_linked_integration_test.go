@@ -589,3 +589,84 @@ func builtLinked(t *testing.T) *physical.Schema {
 	}
 	return s
 }
+
+func attackLinked(t *testing.T, pool *pgxpool.Pool, raw []byte, roles string) *scalarsdb.Result {
+	t.Helper()
+	res, err := run(t, pool, scalarsdb.Job{Action: scalarsdb.Attack, Bundle: raw, Roles: rolesOf(roles)})
+	if err != nil {
+		t.Fatalf("attack: %v", err)
+	}
+	return res
+}
+
+func TestAttackLinked(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		pool, _ := at.New(t, env)
+		mustRun(t, pool, ownJob(linkedBundle(), nil))
+		if res := attackLinked(t, pool, linkedBundle(), linkedRoles); len(res.Findings) > 0 || len(res.Warnings) > 0 {
+			t.Errorf("found\n%s\nnot tried %q", show(res.Findings), res.Warnings)
+		}
+	})
+}
+
+// Each break opens or closes one thing about linked rows. A try must notice it,
+// and not only the comparison with the models, which names no table in full.
+func TestLinkedBreaksAreNoticed(t *testing.T) {
+	const function, checks, joined, items = `scalars_rules."desk:file linked"`, `scalars_rules."desk:ticket links"`, `scalars_rules."desk:ticket.files links"`, `scalars_rules."shop:item links"`
+	const file, ticket, files, item = `"public"."desk_file"`, `"public"."desk_ticket"`, `"public"."desk_ticket_files"`, `"public"."shop_item"`
+	const all = `scalars_api.allows(mine, 'desk:ticket', 'read', true)`
+	for _, b := range []struct{ name, sql, table, action, what string }{
+		{"every row", rewrite(function, "me := scalars_api.sub();", "RETURN QUERY SELECT id::uuid FROM public.desk_file; me := scalars_api.sub();"), file, "read", "nothing leads to"},
+		{"links of another workspace", rewrite(function, `x."workspace_id" = here AND x."photo_id"`, `x."photo_id"`), file, "read", "another workspace"},
+		{"whoever's the record is", rewrite(function, `AND x."created_by" = me`, ""), file, "read", "somebody else's row"},
+		{"whoever's the record of a join is", rewrite(function, `AND p."created_by" = me`, ""), file, "read", "desk:ticket.files leads to, from somebody else's row"},
+		{"whether they may read it", rewrite(function, all, "true"), file, "read", "leads to"},
+		{"nothing at all", rewrite(function, "IF NOT scalars_api.reads_linked('desk:file')", "IF true"), file, "read", "is allowed, but reaches 0"},
+		{"a link left out", rewrite(function, `SELECT x."photo_id"::pg_catalog.uuid`, `SELECT NULL::pg_catalog.uuid`), file, "read", "shop:item.photo"},
+		{"the rule without the function", `ALTER POLICY scalars_read ON desk_file USING (workspace_id = (SELECT scalars_api.can('desk:file', 'read')) AND ((SELECT scalars_api.all_rows('desk:file', 'read')) OR created_by = (SELECT scalars_api.sub())))`, file, "read", "is allowed, but reaches 0"},
+		{"no check", `DROP TRIGGER scalars_4_links ON desk_ticket`, ticket, "change", "linking cover_id"},
+		{"no check of a new row", rewrite(checks, "TG_OP = 'INSERT' OR", "TG_OP <> 'INSERT' AND"), ticket, "add", "linking cover_id"},
+		{"no check of a change", rewrite(checks, `IS NOT NULL AND (`, `IS NOT NULL AND TG_OP = 'INSERT' AND (`), ticket, "change", "linking cover_id"},
+		{"no check of many links", `DROP TRIGGER scalars_4_links ON desk_ticket_files`, files, "add", "linking file_id"},
+		{"no check in another domain", rewrite(items, `NEW."photo_id" IS NOT NULL`, "false"), item, "add", "linking photo_id"},
+		{"a check that refuses everything", rewrite(joined, `NEW."file_id" IS NOT NULL`, "true OR false"), files, "add", ""},
+		{"nobody reads by links", rewrite("scalars_api.reads_linked", "SELECT EXISTS", "SELECT false AND EXISTS"), file, "read", "is allowed, but reaches 0"},
+		{"everybody reads by links", rewrite("scalars_api.reads_linked", "SELECT EXISTS", "SELECT true OR EXISTS"), file, "read", "somebody else's"},
+		{"giving ignores links", rewrite("scalars_api.may_give", "read,linked,add", "read,add"), `"scalars_access"."members"`, "give", ""},
+	} {
+		t.Run(b.name, func(t *testing.T) {
+			onBoth(t, func(t *testing.T, env string) {
+				pool, _ := at.New(t, env)
+				mustRun(t, pool, ownJob(linkedBundle(), nil))
+				exec(t, pool, b.sql)
+				roles := `{"viewer":{"*":"read","desk:file":{"read":"linked"}},"seller":{"shop:item":"write","desk:file":{"read":"linked"}},
+					"asker":{"desk:ticket":{"read":"own","add":"all","change":"own"},"desk:file":{"read":"linked","add":"all"}},"private":{"desk:ticket":"read","desk:file":{"read":"own"}}}`
+				if b.action == "give" { // two who may give, one more than the other
+					roles = `{"own":{"desk:file":{"read":"own"},"$members":"full"},"linked":{"desk:file":{"read":"linked"},"$members":"full"}}`
+				}
+				if res := attackLinked(t, pool, linkedBundle(), roles); !found(res.Findings, b.table, b.action, b.what) {
+					t.Errorf("not noticed; found\n%s", show(res.Findings))
+				}
+			})
+		})
+	}
+}
+
+// Two models that link to each other: what one row needs isn't emptied for it.
+func TestAttackCircle(t *testing.T) {
+	const roles = `{"team":{"*":"full"},"asker":{"d:*":{"read":"own","add":"all","change":"own","delete":"own"}}}`
+	for name, last := range map[string]string{
+		"both may be empty": `{"type":"link","to":"a","nullable":true}`, "one is needed": `{"type":"link","to":"a"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := inWorkspaces(`{"a":{"n":"string","last":{"type":"link","to":"b","nullable":true}},"b":{"n":"string","of":` + last + `}}`)
+			onBoth(t, func(t *testing.T, env string) {
+				pool, _ := at.New(t, env)
+				mustRun(t, pool, ownJob(raw, nil))
+				if res := attackLinked(t, pool, raw, roles); len(res.Findings) > 0 {
+					t.Errorf("found\n%s", show(res.Findings))
+				}
+			})
+		})
+	}
+}

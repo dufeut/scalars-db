@@ -279,7 +279,7 @@ const twinned = ", with rows of the same ids in another workspace that it doesn'
 
 func (s *trier) adding() {
 	a, t, rules := s.a, s.t, s.t.Status
-	if len(rules.Add)+len(rules.Matches) == 0 && rules.Then == nil {
+	if len(rules.Add)+len(rules.Matches) == 0 && rules.Then == nil || a.hidesOthers(s.p, t, s.ws) {
 		return
 	}
 	empty := a.without(t, s.ws)
@@ -295,6 +295,8 @@ func (s *trier) adding() {
 			if !given {
 				if v = w.value(k); a.target(t, k) == t {
 					v = id // the row that was there is gone
+				} else if a.lost(t, k) {
+					v = "NULL"
 				}
 			}
 			cols, vals = append(cols, column(t, k)), append(vals, v)

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dufeut/scalars-db/internal/access"
 	"github.com/dufeut/scalars-db/internal/catalog"
 	"github.com/dufeut/scalars-db/internal/errs"
 	"github.com/dufeut/scalars-db/internal/models"
@@ -234,7 +235,8 @@ func (a *attack) without(t *physical.Table, ws string) string {
 	return a.dependents(t, ws) + "DELETE FROM " + tableName(t) + " WHERE " + column(t, physical.WorkspaceKey) + " = " + lit(a.ws[ws]) + end
 }
 
-// dependents empties, in ws, every table with a row that needs one of t.
+// dependents empties, in ws, every table with a row that needs one of t. A link
+// that may be empty needs nothing: it is emptied, and its row stays.
 func (a *attack) dependents(t *physical.Table, ws string) string {
 	if ws == none || !inWorkspace(t) {
 		return ""
@@ -243,16 +245,16 @@ func (a *attack) dependents(t *physical.Table, ws string) string {
 	var b, loose strings.Builder
 	for i := len(a.order) - 1; i >= 0; i-- {
 		o := a.order[i]
-		if !needs[o.Key] || !inWorkspace(o) {
+		if !inWorkspace(o) {
 			continue
 		}
 		where := " WHERE " + column(o, physical.WorkspaceKey) + " = " + lit(a.ws[ws]) + end
-		for _, fk := range o.ForeignKeys { // links that may be empty hold nothing, also in a circle
-			if k := fk.Columns[len(fk.Columns)-1]; needs[fk.RefTable] && !o.Column(k).NotNull && o.Key != t.Key {
+		for _, fk := range o.ForeignKeys {
+			if k := fk.Columns[len(fk.Columns)-1]; needs[fk.RefTable] && !o.Column(k).NotNull && !(o == t && fk.RefTable == t.Key) {
 				loose.WriteString("UPDATE " + tableName(o) + " SET " + column(o, k) + " = NULL" + where)
 			}
 		}
-		if o.Key != t.Key {
+		if needs[o.Key] && o != t {
 			b.WriteString("DELETE FROM " + tableName(o) + where)
 		}
 	}
@@ -265,13 +267,20 @@ func (a *attack) holders(t *physical.Table) map[string]bool {
 	for range a.order { // until nothing is added
 		for _, o := range a.order {
 			for _, fk := range o.ForeignKeys {
-				if needs[fk.RefTable] {
+				if needs[fk.RefTable] && o.Column(fk.Columns[len(fk.Columns)-1]).NotNull {
 					needs[o.Key] = true
 				}
 			}
 		}
 	}
 	return needs
+}
+
+// lost: whether column key of a new row of t would lead to a row that without
+// deletes, as that one needs a row of t itself.
+func (a *attack) lost(t *physical.Table, key string) bool {
+	to := a.target(t, key)
+	return to != nil && to != t && a.holders(t)[to.Key]
 }
 
 // sample finds a value for each column of t that has none of its own.
@@ -345,7 +354,7 @@ type edit struct{ key, value string }
 // is unique or compared, and what to change a row with.
 func (a *attack) statusSamples() error {
 	a.more, a.edits = map[string]map[string][]string{}, map[string][]edit{}
-	if !slices.ContainsFunc(a.Schema.Tables, func(t *physical.Table) bool { return t.Status != nil }) {
+	if !slices.ContainsFunc(a.Schema.Tables, func(t *physical.Table) bool { return t.Status != nil }) && !slices.ContainsFunc(a.Roles.Rights(), func(r access.Right) bool { return r.Linked }) {
 		return nil
 	}
 	given := func(t *physical.Table, key string) []string { return a.Samples[t.Model+"."+key] }

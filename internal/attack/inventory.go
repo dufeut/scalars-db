@@ -16,7 +16,7 @@ type Open struct{ Kind, Name, What string }
 
 // inventorySQL gets the signed-in role and the tables of the models, as
 // schema and name. scalars_api and scalars_access are tried, not listed, and
-// scalars_rules, which has nothing for this role, is compared as a whole by drift:
+// scalars_rules, where this role only runs what its rules ask, is compared as a whole by drift:
 // of these three only the owner counts here. asks are the views that Postgres
 // reads with the rights of the person who asks: those open nothing that wasn't
 // open, when they are plain. What a rule on one does has its owner's rights, and
