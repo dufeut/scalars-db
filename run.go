@@ -637,6 +637,9 @@ func (r *runner) outside(ctx context.Context, u *unit) error {
 			if n == 1 {
 				rows, need, dont = "1 row", "needs", "doesn't"
 			}
+			if o.New && r.job.Action == Rollback {
+				return coded(errs.OutsideLimits, u.version, "revision %d brings %s back to %s, empty, but %s %s it; change the fields in %s that it depends on first; nothing of the revision was applied", u.version, o.Field, o.Model, rows, need, them)
+			}
 			if o.New {
 				return coded(errs.OutsideLimits, u.version, "revision %d adds %s to %s, which %s %s already; add it without required_when in a version before, and fill it in; nothing of the revision was applied", u.version, o.Field, o.Model, rows, need)
 			}

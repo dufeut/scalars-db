@@ -394,3 +394,61 @@ func TestDependsBreaksAreNoticed(t *testing.T) {
 		})
 	}
 }
+
+// An enum type gets or loses a value while the rule stays as it is: the type is
+// made again, and no check may hold on to the old one.
+func TestDependsKeepsUpWithEnums(t *testing.T) {
+	const (
+		s     = `"s":` + aState
+		wide  = `"s":` + aMore
+		note  = `,"f":{"type":"text","nullable":true,"$db":{"required_when":` + theBad + `}}`
+		given = `,"f":{"type":"text","nullable":true,"$db":{"only_when":{"s":"given"}}}`
+	)
+	empty := func(def string) string { return strings.Replace(def, `"enum"`, `"enum","nullable":true`, 1) }
+	for _, c := range []struct {
+		name, models, values string
+		up                   aStep
+	}{
+		{"a value comes", `{"m":{` + s + note + `}}`, `'bad', 'x'`, changes("m", "s", aState, aMore)},
+		{"a value goes", `{"m":{` + wide + note + `}}`, `'bad', 'x'`, changes("m", "s", aMore, aState)},
+		{"of the field itself", `{"m":{"s":` + aDate + `,"f":` + strings.Replace(empty(aState), `}`, `,"$db":{"required_when":{"s":"given"}}}`, 1) + `}}`, `'2030-01-01', 'bad'`,
+			changes("m", "f", strings.Replace(empty(aState), `}`, `,"$db":{"required_when":{"s":"given"}}}`, 1), strings.Replace(empty(aMore), `}`, `,"$db":{"required_when":{"s":"given"}}}`, 1))},
+		{"with given", `{"m":{` + empty(s) + given + `}}`, `'bad', 'x'`, changes("m", "s", empty(aState), empty(aMore))},
+	} {
+		for name, more := range map[string][]aStep{"alone": {c.up}, "with a backfill": {fills("d", "m", "one"), c.up}} {
+			t.Run(c.name+", "+name, func(t *testing.T) {
+				onDepends(t, c.models, [][2]string{revision(more...)}, func(t *testing.T, pool *pgxpool.Pool, raw []byte, do func(string) error) {
+					if err := do(`INSERT INTO d_m (id, s, f) VALUES ('01890a5d-ac96-774b-bcce-000000000001', ` + c.values + `)`); err != nil {
+						t.Fatal(err)
+					}
+					back := ownJob(raw, intp(1))
+					back.Action = scalarsdb.Rollback
+					for _, job := range []scalarsdb.Job{ownJob(raw, nil), back, ownJob(raw, nil)} {
+						mustRun(t, pool, job)
+						noDrift(t, pool, raw)
+						if n := count(t, pool, `SELECT count(*) FROM pg_constraint WHERE conname = 'd_m_f_depends'`); n != 1 {
+							t.Errorf("%d checks", n)
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+// There is no version before to add the field in, when it comes back by a rollback.
+func TestDependsFieldComesBack(t *testing.T) {
+	const f = `{"type":"text","nullable":true,"$db":{"required_when":` + theBad + `}}`
+	onDepends(t, `{"m":{"s":`+aState+`,"f":`+f+`}}`, [][2]string{revision(puts("remove", "m", "f", f, ""))}, func(t *testing.T, pool *pgxpool.Pool, raw []byte, do func(string) error) {
+		mustRun(t, pool, ownJob(raw, nil))
+		if err := do(`INSERT INTO d_m (id, s) VALUES ('01890a5d-ac96-774b-bcce-000000000001', 'bad')`); err != nil {
+			t.Fatal(err)
+		}
+		back := ownJob(raw, intp(1))
+		back.Action = scalarsdb.Rollback
+		wantRefusedIn(t, "d_m", pool, back, scalarsdb.OutsideLimits, "revision 2 brings f back to d:m, empty, but 1 row needs it; change the fields in that row that it depends on first; nothing of the revision was applied")
+		exec(t, pool, `UPDATE d_m SET s = 'ok'`)
+		mustRun(t, pool, back)
+		noDrift(t, pool, raw)
+	})
+}

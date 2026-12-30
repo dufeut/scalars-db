@@ -30,6 +30,8 @@ func TestDependsPlans(t *testing.T) {
 		{"its field", rename("f", "h"), true},
 		{"what it depends on", rename("s", "t"), true},
 		{"there and back", rename("f", "h") + "," + rename("h", "f"), false},
+		{"a value more", `{"kind":"change_field",` + at + `,"name":"s","from":{"type":"enum","values":["a","b"]},"to":{"type":"enum","values":["a","b","c"]}}`, false},
+		{"a value less", `{"kind":"change_field",` + at + `,"name":"s","from":{"type":"enum","values":["a","b"]},"to":{"type":"enum","values":["b"]}}`, true},
 		{"the model", `{"kind":"rename_model","domain":"d","from":"m","to":"p","rewrites":[]}`, true},
 	} {
 		sql := sqlplan.Text(plan(t, start, "["+c.steps+"]"))

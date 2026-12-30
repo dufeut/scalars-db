@@ -190,7 +190,8 @@ A problem needs a comment, and only a lost deal has a reason. Two settings of a 
 ```
 
 - `required_when`: while all conditions hold, the field can't be empty. `only_when`: while they don't all hold, it must be.
-- A condition is an enum or a boolean of the same row with a list of its values, or any nullable field with `"given"`: it is filled in.
+- A condition is an enum or a boolean of the same row with a list of its values, or a nullable field with `"given"`: it is filled in. That one can't be a link to many or hold
+  an embedded model; for `only_when`, nor what the database may empty: a member's field, or a link with `set_null`.
   An empty enum has none of the values.
 - Nothing is filled in or emptied for you. Change both fields in one request: to reopen the deal, send the new status and an empty reason.
 - An upsert must also fit as a new row, as with a required field: send both fields, even if the row that is there has one.
@@ -198,7 +199,8 @@ A problem needs a comment, and only a lost deal has a reason. Two settings of a 
 - The database refuses with `23514` and the name of the check, `<table>_<field>_depends`. scalars' `validate` doesn't know these
   settings, so let a form check them itself.
 - `apply` and `rollback` count the rows that wouldn't fit before a revision changes anything (`outside_limits`). A row that is written
-  while it runs is checked at the end. A new field that rows need already comes in two versions: first the field, then, once it is filled in, the setting.
+  while it runs is checked at the end. A new field that rows need already comes in two versions: first the field, then, once it is filled in, the setting. A `backfill` fills in required
+  fields only. A rollback that brings such a field back needs the rows changed first, so that none needs it.
 - `check` refuses what can't work: a field that is always required, a condition on itself, both settings at odds, or a field that the database
   empties by itself. It warns of a status that can hardly be reached, as the rules on a status lock the field that it needs.
 

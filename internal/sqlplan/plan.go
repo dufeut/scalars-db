@@ -199,8 +199,10 @@ func (p *planner) steps(ctx context.Context, start *jsonx.Object, steps []models
 		i += n
 	}
 	p.enumRows()
-	out = appendSegments(nil, append([]Segment{{Statements: p.dependsBefore()}, {Statements: p.grow()}}, p.defaults(out)...)...)
-	return p.made(appendSegments(out, Segment{Statements: p.shrink()}, Segment{Statements: p.dependsAfter()}, Segment{Statements: p.rules()})), nil
+	grow, middle, shrink := p.grow(), p.defaults(out), p.shrink()
+	// Only now is it known which types are made again, and so which checks go.
+	out = appendSegments(nil, append([]Segment{{Statements: p.dependsBefore()}, {Statements: grow}}, middle...)...)
+	return p.made(appendSegments(out, Segment{Statements: shrink}, Segment{Statements: p.dependsAfter()}, Segment{Statements: p.rules()})), nil
 }
 
 // plainAdd reports a step that only adds, with no rows to fill.
