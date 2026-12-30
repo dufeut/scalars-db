@@ -213,13 +213,20 @@ func (a *attack) addPeople() {
 	forged("a token that ended", a.claims(a.Settings.Issuer, a.Settings.Audience, owner.id, -time.Hour))
 }
 
-// onlyOwn is the part of may that is only for rows p added.
-func (a *attack) onlyOwn(p *person, ws, model string) []string {
+// onlyOwn is the part of may that is only for rows p added: their roles say so,
+// or the models, which bind every role.
+func (a *attack) onlyOwn(p *person, ws string, t *physical.Table) []string {
 	roles, in := p.in[ws]
 	if !p.signedIn || !in {
 		return nil
 	}
-	return a.Roles.OwnOnly(roles, model)
+	own := slices.Clone(a.Roles.OwnOnly(roles, t.Model))
+	for _, action := range t.Own {
+		if !slices.Contains(own, action) && slices.Contains(a.may(p, ws, t.Model), action) {
+			own = append(own, action)
+		}
+	}
+	return own
 }
 
 // may is what p may do with model in the workspace ws.
@@ -565,7 +572,7 @@ func (a *attack) table(t *physical.Table) error {
 					may = []string{"read"}
 				}
 			}
-			only := a.onlyOwn(p, ws, t.Model)
+			only := a.onlyOwn(p, ws, t)
 			if !inWorkspace(t) {
 				only = nil
 			}

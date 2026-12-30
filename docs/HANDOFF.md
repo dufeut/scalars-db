@@ -99,6 +99,13 @@ may not fit, and later would refuse the rows an app adds while a backfill runs. 
   `Prefer: missing=default` (`docs/postgrest.md`). The gateway or a small client library could
   add both by itself, so that nobody has to know.
 
+**The trial's gaps (2026-12-29):** `"created_by": "own"`, `on_delete` of a `many` link, plain views.
+
+- `own` isn't a condition: `models` reads it into `ChangeOwn` and `DeleteOwn`, `physical` turns these into `Table.Own` and clears them, and only the row
+  rules (`sqlplan/rules.go`) and `attack.onlyOwn` look there. The code of the rules on a status never sees it.
+- `restrict` of a `many` link is `NO ACTION` in the database: `RESTRICT` is `23001` on Postgres 18, and PostgREST answers that with 400.
+- A view is plain when it has `security_invoker`, no rule and no trigger (`asks` in `internal/attack/inventory.go`). `TestARuleOnAViewGetsPast` shows why.
+
 **`last_change` (2026-12-29):** when, or by whom, listed fields were last changed. For users `docs/access.md`, "Who changed it
 last, and when"; why in `docs/superpowers/specs/2026-12-29-last-change-design.md`.
 
@@ -139,9 +146,8 @@ plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.
 
 **Next:**
 
-0. A trial with a real app's rules (2026-12-29) found four gaps, to be closed before new features, each after the owner's yes: `owner`
-   isn't bound by `own`; `min` takes a text of spaces; a link to `many` has no `on_delete: restrict`, so a linked row can be deleted
-   from a finished record; `attack` and `drift` always fail when the signed-in role reaches a view of the author's.
+0. A trial with a real app's rules (2026-12-29) found four gaps (`docs/superpowers/specs/2026-12-29-trial-gaps-design.md`). Three are closed here. Left:
+   `"blank": false` in `scalars` (`min` takes a text of spaces), Studio's side of all four, and the trial again.
 1. Studio carries these settings since 2026-12-29; `contract/db-cases.json` holds both to the same verdicts. A new rule needs cases there.
 2. Whose the linked row is, beyond `"others"`: who asked sees the public replies to their own ticket.
 3. Studio's side of access; `api-gateway`. More ideas: `docs/research/2026-12-29-ideas-to-take.md`.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -173,7 +174,7 @@ func TestOwnRows(t *testing.T) {
 }
 
 // ownModel is expenses that anybody with the role may change, and in version 2
-// only who added them; a decision changes the status of somebody else's.
+// only who added them, and a tag that one has stays; a decision changes the status of somebody else's.
 func ownModel() []byte {
 	const status = `{"status":["draft"]}`
 	const start = `{"tag":{"name":"string"},"expense":{"$db":{"change":` + status + `},"title":"string",
@@ -182,12 +183,13 @@ func ownModel() []byte {
 		"decision":{"$db":{"add":{"expense.status":["submitted"]},"then":{"expense.status":"to"}},"expense":{"type":"link","to":"expense","$db":{"set":"once"}},
 		"to":{"type":"enum","values":["approved"],"$db":{"set":"once"}}}}`
 	const change = `{"kind":"set_db","target":{"level":"model","domain":"d","model":"expense"},"key":"change","from":%s,"to":%s}`
+	const keep = `{"kind":"set_db","target":{"level":"field","domain":"d","model":"expense","field":"tags"},"key":"on_delete","%s":"restrict"}`
 	const remove = `{"kind":"set_db","target":{"level":"model","domain":"d","model":"expense"},"key":"delete","%s":{"created_by":"own"}}`
 	const own = `{"created_by":"own","status":["draft"]}`
 	return bundletest.Make("own", [2]string{
 		"[" + fmt.Sprintf(ownProject, "to") + `,{"kind":"add_domain","name":"d","contents":` + start + `}]`,
 		`[{"kind":"remove_domain","name":"d","contents":` + start + `},` + fmt.Sprintf(ownProject, "from") + "]"},
-		[2]string{"[" + fmt.Sprintf(change, status, own) + "," + fmt.Sprintf(remove, "to") + "]", "[" + fmt.Sprintf(remove, "from") + "," + fmt.Sprintf(change, own, status) + "]"})
+		[2]string{"[" + fmt.Sprintf(change, status, own) + "," + fmt.Sprintf(remove, "to") + "," + fmt.Sprintf(keep, "to") + "]", "[" + fmt.Sprintf(keep, "from") + "," + fmt.Sprintf(remove, "from") + "," + fmt.Sprintf(change, own, status) + "]"})
 }
 
 func TestOwnOnModel(t *testing.T) {
@@ -245,6 +247,63 @@ func TestOwnOnModel(t *testing.T) {
 		mustRun(t, s.pool, back)
 		look("back", 1)
 	})
+}
+
+// Each break gives back what version 2 took away. The attack must notice by
+// trying, as the owner too, and not only by comparing the rules.
+func TestAttackKnowsOwnOnModel(t *testing.T) {
+	const roles = `{"all":{"*":"full"},"own":{"*":{"read":"all","add":"all","change":"own","delete":"own"}},"reader":{"*":"read"}}`
+	const who = `(SELECT scalars_api.sub())`
+	const record = `EXISTS (SELECT FROM d_expense p WHERE p.workspace_id = d_expense_tags.workspace_id AND p.id = d_expense_tags.expense_id AND p.created_by = ` + who + `)`
+	alter := func(rule, table, clause, action, mine string) string {
+		return fmt.Sprintf(`ALTER POLICY %s ON %s %s (workspace_id = (SELECT scalars_api.can('d:expense', '%s')) AND ((SELECT scalars_api.all_rows('d:expense', '%[4]s')) OR %[5]s))`, rule, table, clause, action, mine)
+	}
+	const row, links = "d_expense", "d_expense_tags"
+	for _, b := range []struct{ name, sql, table, action, what, drift string }{
+		{name: "as it should be"},
+		{"change", alter("scalars_change", row, "USING", "change", "created_by = "+who), row, "change", "somebody else's", "scalars_change"},
+		{"delete", alter("scalars_delete", row, "USING", "delete", "created_by = "+who), row, "delete", "somebody else's", "scalars_delete"},
+		{"add a link", alter("scalars_add", links, "WITH CHECK", "change", record), links, "add", "somebody else's", "scalars_add"},
+		{"remove a link", alter("scalars_delete", links, "USING", "change", record), links, "delete", "somebody else's", "scalars_delete"},
+		{"closed", `ALTER POLICY scalars_change ON d_expense USING (false)`, row, "change", "is allowed, but", "scalars_change"},
+		{"a linked row goes", `ALTER TABLE d_expense_tags DROP CONSTRAINT d_expense_tags_tag_id_fkey, ADD CONSTRAINT d_expense_tags_tag_id_fkey FOREIGN KEY (workspace_id, tag_id) REFERENCES d_tag (workspace_id, id) ON DELETE CASCADE`,
+			links, "constraint", "CASCADE", "d_expense_tags_tag_id_fkey"},
+	} {
+		t.Run(b.name, func(t *testing.T) {
+			onBoth(t, func(t *testing.T, env string) {
+				pool, _ := at.New(t, env)
+				mustRun(t, pool, ownJob(ownModel(), nil))
+				exec(t, pool, `CREATE VIEW report WITH (security_invoker) AS SELECT workspace_id, created_by, count(*) FROM d_expense GROUP BY 1, 2; GRANT SELECT ON report TO `+at.User)
+				if b.sql != "" {
+					exec(t, pool, b.sql)
+				}
+				res, err := run(t, pool, scalarsdb.Job{Action: scalarsdb.Attack, Bundle: ownModel(), Roles: rolesOf(roles)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if b.sql == "" {
+					noDrift(t, pool, ownModel())
+					if len(res.Findings)+len(res.Warnings) > 0 {
+						t.Errorf("%s\n%v", show(res.Findings), res.Warnings)
+					}
+					return
+				}
+				table := `"public"."` + b.table + `"`
+				if b.action == "constraint" {
+					table = `"` + b.table + `"` // as drift names it
+				}
+				if !found(res.Findings, table, b.action, b.what) {
+					t.Errorf("attack: not noticed; found\n%s", show(res.Findings))
+				}
+				if b.action != "constraint" && !slices.ContainsFunc(res.Findings, func(f scalarsdb.Finding) bool { return f.Role == "owner" && f.Table == table && f.Action == b.action }) {
+					t.Errorf("attack: the owner didn't notice; found\n%s", show(res.Findings))
+				}
+				if got := strings.Join(drift(t, pool, ownModel()), "\n"); !strings.Contains(got, b.drift) {
+					t.Errorf("drift: %s", got)
+				}
+			})
+		})
+	}
 }
 
 func TestOwnAndGivingRoles(t *testing.T) {

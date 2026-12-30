@@ -31,6 +31,9 @@ then say otherwise in its own `$db`:
   member of the row's workspace. When that person leaves, `on_delete` decides:
   the field is emptied (`set_null`), or the row goes (`cascade`). A required
   field needs `cascade`.
+- A link with `many` goes when either end is deleted. With `"$db": { "on_delete": "restrict" }` the row it leads to can't be deleted while a
+  record has it: a receipt stays as long as its expense does, or until it is taken off, which is a change of the expense. For tags
+  leave it out. When the record or the whole workspace is deleted, the links go as always.
 - `"$db": { "set": "once" }` on a field says when it is given. It holds for every
   role, also `owner`; a program of yours can still write the field.
 
@@ -57,11 +60,14 @@ then say otherwise in its own `$db`:
 Roles say *who* may do something. These settings say *when* it can be done, for everybody who comes
 through the API, `owner` too. The login that owns the tables isn't bound, so a program of yours that uses it is free.
 
-An expense that is frozen once it is sent, and approved by a decision of somebody else:
+An expense that only who added it can change, that is frozen once it is sent, and approved by a decision of somebody else:
 
 ```json
 "expense": {
-  "$db": { "change": { "status": ["draft"] }, "delete": { "status": ["draft", "rejected"] } },
+  "$db": {
+    "change": { "status": ["draft"], "created_by": "own" },
+    "delete": { "status": ["draft", "rejected"], "created_by": "own" }
+  },
   "title": "string",
   "amount_cents": "int64",
   "status": {
@@ -184,6 +190,11 @@ How they work:
 - **`change` looks at the row as it was before the request.** The status itself stays free, as `moves` is for it: a
   submitted expense goes back to `draft` in one request, and is edited in the next. Sending the
   value that is there already is no change.
+- **`"created_by": "own"`, in `change` and `delete`: only who added the row, whatever their role, `owner` too.** The role must allow it
+  as well. It needs no status beside it. Unlike a status in `change`, it holds for everything: the fields, the `many` links and
+  the status itself, so nobody submits or withdraws the expense of somebody else. A decision (`then`) isn't bound by it.
+  Somebody else's row isn't touched, and that is no error (0 rows), as with `own` in the roles file. That one is for a single role; this one is a fact about the record.
+  A row that a program added is nobody's, and that of a person who left stays as it is: only a program of yours can change them.
 - **Under a locked parent nothing of a row can be changed by a request on it**, its own status neither. A decision
   (`then`) is another way: it is bound neither by `moves` nor by the linked row's `change`, only by its own `add`. So an expense whose
   `change` asks for an open period can still be approved when the period is closed. Who doesn't want that
@@ -271,6 +282,21 @@ change inspections. Such a function passes all rules, so it must name the worksp
   `apply`, `rollback` and `drift` leave your triggers alone. So when a field is renamed, change your function too.
 - Leave columns out of the `CREATE TRIGGER` line (`UPDATE OF`, `WHEN`): Postgres would then refuse to drop them in a
   later version.
+
+## Reports
+
+A view adds things up, and needs one option, `security_invoker`, so that Postgres reads with the rights of the person who asks:
+
+```sql
+CREATE VIEW to_pay WITH (security_invoker = true) AS
+  SELECT workspace_id, created_by, sum(amount_cents) AS amount_cents
+  FROM app_expense WHERE status = 'approved' GROUP BY workspace_id, created_by;
+GRANT SELECT ON to_pay TO app_user;
+```
+
+It then shows only rows that they may read, in the workspace of the request, and `attack` and `drift` leave it alone. Without the option it shows
+everybody the rows of all workspaces, and both name it. So they do with a materialized view, which can't have the option, and with a
+view that has a rule or a trigger, as these may work with the rights of its owner. Whether it adds up right is up to you to check.
 
 ## Who changed it last, and when
 
@@ -391,7 +417,7 @@ value for a field, it says which; give some in a file with `--samples`:
 
 It names a rule, right, function or trigger that is missing, extra or changed,
 and any view, table or function beside the models that `app_user`, or
-`app_user_anon` for people who aren't signed in, reaches. The login needs `CREATE` on the database, in a
+`app_user_anon` for people who aren't signed in, reaches. A [report](#reports) is fine. The login needs `CREATE` on the database, in a
 project with access rules or [rules on a status](#rules-on-a-status).
 
 ## Using it from a program
@@ -434,6 +460,7 @@ From requests:
 | `not_your_own` | 403 | the linked row is one's own, and `add` asks for somebody else's |
 | `needs_read_committed` | 500 | a mistake of the program: a move with `needs` in a transaction of another isolation level |
 | Postgres's `42501` | 403 | a field was sent that `set` doesn't allow now, or `id`, `workspace_id` or `created_by`; or a link was added to a record that isn't theirs to change; or `delete` is `"never"` |
+| Postgres's `23503` | 409 | the row is still linked, or the link leads nowhere. On Postgres 18 a link to one row with `"on_delete": "restrict"` gives `23001`, which PostgREST answers with 400; leave `on_delete` out to get `23503` there too |
 | `unknown_role` | 400 | the role isn't in the roles file; run `roles` |
 | `org_needs_owner` | 409 | make somebody else an owner first |
 
@@ -468,7 +495,7 @@ From the commands:
 - **Whoever has the owner's login, or that of the API engine, can be anybody.**
   Both are secrets.
 - A function you write that runs with the owner's rights (`SECURITY DEFINER`)
-  can go around the rules, and so can a view. `attack` and `drift` name those
+  can go around the rules, and so can a view, but for a [plain one](#reports). `attack` and `drift` name those
   that `app_user` reaches; checking them is up to you.
 - Somebody who reads only their own rows can still find out by trying that another row
   of their workspace has a unique value, or an id. Never of another workspace.
