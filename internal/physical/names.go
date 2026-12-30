@@ -46,6 +46,10 @@ func PrimaryKeyName(table string) string { return Ident(table + "_pkey") }
 // CheckName is the name of a column's CHECK: <table>_<column>_check.
 func CheckName(table, column string) string { return constraintName(table, column, "check") }
 
+// DependsName is the name of the check of a column that depends on others:
+// <table>_<column>_depends.
+func DependsName(table, column string) string { return constraintName(table, column, "depends") }
+
 // UniqueName is the name of a constraint that a model's $db asks for:
 // <table>__<column>__<column>_key. With one "_" between the parts, column
 // item_code of order and code of order_item would need the same name. A name
@@ -110,6 +114,11 @@ func checkNames(s *Schema) error {
 				if err := cons.claim(CheckName(t.Name, c.Name), "check of "+c.Key+" of "+t.Key); err != nil {
 					return err
 				}
+			}
+		}
+		for _, d := range t.Depends {
+			if err := cons.claim(d.Name, "what "+d.Field+" of "+t.Key+" depends on"); err != nil {
+				return err
 			}
 		}
 		// The primary key, uniques and indexes are also relations.

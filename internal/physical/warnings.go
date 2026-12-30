@@ -2,6 +2,7 @@ package physical
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/dufeut/scalars-db/internal/models"
 )
@@ -15,7 +16,7 @@ var (
 )
 
 // Warnings are about what an API over these tables can't do as one may expect,
-// and about a status that no row gets through it.
+// and about a status that no row gets, or hardly gets, through it.
 // Without access rules there are none, as nothing says that there is an API.
 func (s *Schema) Warnings() []string {
 	var out []string
@@ -37,6 +38,7 @@ func (s *Schema) Warnings() []string {
 			out = append(out, w)
 		}
 		out = append(out, s.unreached(t)...)
+		out = append(out, t.shut()...)
 	}
 	if len(s.Schemas) > 0 && shown {
 		out = append(out, "each domain has a schema of its own: PostgREST reads one for each request, and follows no links from one to another")
@@ -77,6 +79,52 @@ func (s *Schema) unreached(t *Table) []string {
 		for _, v := range c.Values {
 			if !led[v] && c.First != firstSQL(nil, v) {
 				out = append(out, fmt.Sprintf("%s.%s: nothing leads to %q", t.Key, c.Key, v))
+			}
+		}
+	}
+	return out
+}
+
+// shut warns of each move of a status that needs another field changed with it,
+// where nobody can: change looks at the row as it was.
+func (t *Table) shut() []string {
+	if t.Status == nil {
+		return nil
+	}
+	var out []string
+	for _, d := range t.Depends {
+		for _, c := range t.Columns {
+			moves := t.Status.Moves[c.Key]
+			if moves == nil {
+				continue
+			}
+			for _, from := range c.Values {
+				why := ""
+				for _, on := range t.Status.Change {
+					if on.Link == "" && on.Field == c.Key && !slices.Contains(on.Values, from) {
+						why = fmt.Sprintf("\"change\" locks the row while it is %q", from)
+					}
+				}
+				if t.Column(d.Field).Set == models.SetOnce {
+					why = "it is given only with a new row"
+				}
+				if why == "" {
+					continue
+				}
+				for _, to := range moves[from] {
+					has := func(list []models.Given, v string) bool {
+						return slices.ContainsFunc(list, func(g models.Given) bool { return g.Field == c.Key && slices.Contains(g.Values, v) })
+					}
+					named := func(list []models.Given) bool {
+						return slices.ContainsFunc(list, func(g models.Given) bool { return g.Field == c.Key && g.Values != nil })
+					}
+					switch {
+					case has(d.Required, to) && !has(d.Required, from):
+						out = append(out, fmt.Sprintf("%s.%s: %q from %q to %q needs it, but %s, so it must be there before", t.Key, d.Field, c.Key, from, to, why))
+					case named(d.Only) && has(d.Only, from) && !has(d.Only, to):
+						out = append(out, fmt.Sprintf("%s.%s: %q from %q to %q needs it empty, but %s", t.Key, d.Field, c.Key, from, to, why))
+					}
+				}
 			}
 		}
 	}

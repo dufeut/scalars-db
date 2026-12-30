@@ -23,6 +23,11 @@ type Outside struct {
 	// Filled are values that the revision's own backfill gives an enum which
 	// hasn't them at the end: the backfill is wrong then, not a row.
 	Filled []string
+	// Depends: what is counted is the rows where Field and those that it
+	// depends on don't fit together.
+	Depends bool
+	// New: Field is new and empty, so no row can be changed before.
+	New bool
 
 	check *first // the check, when the revision writes it: rows are not judged by one that is over
 }

@@ -230,9 +230,19 @@ func (b *builder) entity(d, m string, model *jsonx.Object) error {
 	if err := tb.status(); err != nil {
 		return err
 	}
+	tb.depends()
 	b.out.Tables = append(b.out.Tables, t)
 	b.out.Tables = append(b.out.Tables, tb.joins...)
 	return nil
+}
+
+// depends adds the checks of the fields that depend on others, as far as they fit.
+func (tb *tableBuilder) depends() {
+	for _, dep := range models.DependenciesOf(tb.f, tb.domain, tb.model, tb.cat) {
+		d := &Depend{Name: DependsName(tb.t.Name, tb.t.Column(dep.Field).Name), Dependency: dep}
+		d.Check = d.Fits(func(key string) string { return Quote(tb.t.Column(key).Name) })
+		tb.t.Depends = append(tb.t.Depends, d)
+	}
 }
 
 // uniques adds what the model's $db says is unique, in its order, as far as it
@@ -401,7 +411,12 @@ func firstSQL(t *catalog.Type, v any) string {
 	case models.IsNow(t, v):
 		return "pg_catalog.now()"
 	}
-	s := "'" + strings.ReplaceAll(fmt.Sprint(v), "'", "''") + "'"
+	return literal(fmt.Sprint(v))
+}
+
+// literal is a text as SQL.
+func literal(v string) string {
+	s := "'" + strings.ReplaceAll(v, "'", "''") + "'"
 	if strings.Contains(s, `\`) { // read the same whatever standard_conforming_strings is
 		s = "E" + strings.ReplaceAll(s, `\`, `\\`)
 	}

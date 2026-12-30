@@ -632,6 +632,16 @@ func (r *runner) outside(ctx context.Context, u *unit) error {
 			}
 			return coded(errs.EnumValueRemoved, u.version, "revision %d takes %s out of %s in %s, but %s %s; change %s first; nothing of the revision was applied", u.version, quoted(o.Gone), o.Field, o.Model, rows, it, them)
 		}
+		if o.Depends {
+			rows, need, dont := fmt.Sprintf("%d rows", n), "need", "don't"
+			if n == 1 {
+				rows, need, dont = "1 row", "needs", "doesn't"
+			}
+			if o.New {
+				return coded(errs.OutsideLimits, u.version, "revision %d adds %s to %s, which %s %s already; add it without required_when in a version before, and fill it in; nothing of the revision was applied", u.version, o.Field, o.Model, rows, need)
+			}
+			return coded(errs.OutsideLimits, u.version, "revision %d makes %s in %s depend on other fields, but %s %s fit; change %s first; nothing of the revision was applied", u.version, o.Field, o.Model, rows, dont, them)
+		}
 		return coded(errs.OutsideLimits, u.version, "revision %d limits %s in %s, but %s a value outside that; change %s first; nothing of the revision was applied", u.version, o.Field, o.Model, rows, them)
 	}
 	return nil
@@ -718,6 +728,10 @@ func stmtErr(ctx context.Context, version int, st sqlplan.Statement, err error) 
 		// the constraint's name; the value is in its detail, which is left out.
 		return &errs.Error{Code: errs.DuplicateValues, Version: version, Err: err,
 			Message: fmt.Sprintf("revision %d: two rows got the same value while it ran; change one and run again: %s", version, st.SQL)}
+	}
+	if errors.As(err, &pg) && pg.Code == "23514" && st.Depends {
+		return &errs.Error{Code: errs.OutsideLimits, Version: version, Err: err,
+			Message: fmt.Sprintf("revision %d: a row got values while it ran that don't fit together; change it and run again: %s", version, st.SQL)}
 	}
 	if errors.As(err, &pg) && pg.Code == "23514" && strings.Contains(st.SQL, " ADD CONSTRAINT ") {
 		return &errs.Error{Code: errs.OutsideLimits, Version: version, Err: err,

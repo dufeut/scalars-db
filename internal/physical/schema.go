@@ -11,6 +11,7 @@
 package physical
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/dufeut/scalars-db/internal/models"
@@ -53,7 +54,54 @@ type Table struct {
 	Uniques           []*Unique
 	Indexes           []*Index
 	Status            *models.StatusRules
+	Depends           []*Depend
 	Own               []string // change, delete: only by who added the row, or for a join table the record, whatever their role
+}
+
+// Depend is the check of a column that depends on others of the row. Check is
+// its SQL; Dependency has the keys of the columns.
+type Depend struct {
+	Name, Check string
+	models.Dependency
+}
+
+// Columns are the keys of all columns in d, its own first.
+func (d *Depend) Columns() []string {
+	out := []string{d.Field}
+	for _, g := range slices.Concat(d.Required, d.Only) {
+		if !slices.Contains(out, g.Field) {
+			out = append(out, g.Field)
+		}
+	}
+	return out
+}
+
+// Fits is the check with another SQL for its columns: col gives that of a key.
+// It is never NULL.
+func (d *Depend) Fits(col func(key string) string) string {
+	holds := func(list []models.Given) string {
+		var all []string
+		for _, g := range list {
+			if g.Values == nil {
+				all = append(all, col(g.Field)+" IS NOT NULL")
+				continue
+			}
+			values := make([]string, len(g.Values))
+			for i, v := range g.Values {
+				values[i] = literal(v)
+			}
+			all = append(all, col(g.Field)+" IN ("+strings.Join(values, ", ")+")")
+		}
+		return "(" + strings.Join(all, " AND ") + ")"
+	}
+	var out []string
+	if d.Required != nil {
+		out = append(out, "("+holds(d.Required)+" IS NOT TRUE OR "+col(d.Field)+" IS NOT NULL)")
+	}
+	if d.Only != nil {
+		out = append(out, "("+col(d.Field)+" IS NULL OR "+holds(d.Only)+" IS TRUE)")
+	}
+	return strings.Join(out, " AND ")
 }
 
 // Column is one column. Check is one expression (several are ANDed), empty
