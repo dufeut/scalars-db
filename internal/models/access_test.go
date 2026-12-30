@@ -159,3 +159,37 @@ func TestSetDBAccess(t *testing.T) {
 		}
 	}
 }
+
+// A row that goes with the person it names can't be one that something keeps:
+// that person could never be removed, by anybody.
+func TestNobodyIsKept(t *testing.T) {
+	const own = `"$db":{"change":{"created_by":"own"},"delete":{"created_by":"own"}},`
+	const goes, stays = `"by":{"type":"string","$db":{"person":"member","on_delete":"cascade"}}`, `"by":{"type":"string","nullable":true,"$db":{"person":"member"}}`
+	file := func(person, more, record string) string {
+		return `{"$db":{"access":"workspace"},"d":{"file":{` + person + `},` + more + `"x":{` + record + `}}}`
+	}
+	link := func(to, more string) string { return `"r":{"type":"link","to":"` + to + `"` + more + `}` }
+	const keep = `,"many":true,"$db":{"on_delete":"restrict"}`
+	const scan = `"scan":{"of":{"type":"link","to":"file","$db":{"on_delete":"cascade"}},"next":{"type":"link","to":"scan","nullable":true,"$db":{"on_delete":"cascade"}}},`
+	for name, c := range map[string]struct {
+		file string
+		ok   bool
+	}{
+		"many, kept":                 {file(goes, "", link("file", keep)), false},
+		"many, kept, far":            {file(goes, scan, link("scan", keep)), false},
+		"own, one":                   {file(goes, "", own+link("file", "")), false},
+		"own, one, kept":             {file(goes, "", own+link("file", `,"$db":{"on_delete":"restrict"}`)), false},
+		"own, one, far":              {file(goes, scan, own+link("scan", "")), false},
+		"own, one that goes too":     {file(goes, "", own+link("file", `,"$db":{"on_delete":"cascade"}`)), true},
+		"own, one that is emptied":   {file(goes, "", own+link("file", `,"nullable":true,"$db":{"on_delete":"set_null"}`)), true},
+		"own, many that go":          {file(goes, "", own+link("file", `,"many":true`)), true},
+		"one, and anybody may clear": {file(goes, "", link("file", "")), true},
+		"the name is emptied":        {file(stays, "", own+link("file", keep)), true},
+		"far, but the row stays":     {file(stays, scan, own+link("scan", keep)), true},
+	} {
+		err := CheckDB(obj(t, c.file), catalog.Default())
+		if c.ok != (err == nil) || err != nil && !strings.Contains(err.Error(), `d:x.r: $db "on_delete": `) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

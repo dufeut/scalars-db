@@ -104,6 +104,9 @@ may not fit, and later would refuse the rows an app adds while a backfill runs. 
 - `own` isn't a condition: `models` reads it into `ChangeOwn` and `DeleteOwn`, `physical` turns these into `Table.Own` and clears them, and only the row
   rules (`sqlplan/rules.go`) and `attack.onlyOwn` look there. The code of the rules on a status never sees it.
 - `restrict` of a `many` link is `NO ACTION` in the database: `RESTRICT` is `23001` on Postgres 18, and PostgREST answers that with 400.
+- Known: a record and a row that it keeps (`restrict`, `many`) that both go with a third: deleting that one is refused when the kept row's model comes first
+  (`TestKeepUnderOneParent`). A deferred foreign key would end it, with its error only at commit.
+- What goes with a person can't be kept: `keeps` and `goesWithPerson` in `internal/models/access.go`. A link to one row without `"own"` is still allowed there, and `attack` reports it.
 - A view is plain when it has `security_invoker`, no rule and no trigger (`asks` in `internal/attack/inventory.go`). `TestARuleOnAViewGetsPast` shows why.
 
 **`last_change` (2026-12-29):** when, or by whom, listed fields were last changed. For users `docs/access.md`, "Who changed it

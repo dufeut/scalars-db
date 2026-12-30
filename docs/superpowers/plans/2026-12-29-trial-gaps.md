@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps use checkboxes.
 
+**Done 2026-12-29**, with a review; what it found is at the end of the design.
+
 **Goal:** three of the trial's four gaps closed: rows that only their author changes, reports that pass `attack` and `drift`, linked rows that are kept.
 
 **Architecture:** `"created_by": "own"` is read beside the conditions of a model but kept apart from them, as row rules enforce it, not the status

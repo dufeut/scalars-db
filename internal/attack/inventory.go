@@ -20,7 +20,10 @@ type Open struct{ Kind, Name, What string }
 // of these three only the owner counts here. asks are the views that Postgres
 // reads with the rights of the person who asks: those open nothing that wasn't
 // open, when they are plain. What a rule on one does has its owner's rights, and
-// a trigger's function may have, with nobody needing a right to run it.
+// a trigger's function may have, with nobody needing a right to run it. A view
+// names what it reads by its id, and then Postgres asks for no right on the
+// schema: once this role reaches such a view (way), what it has a right to counts
+// wherever it is.
 const inventorySQL = `
 WITH u AS (SELECT oid, rolname FROM pg_catalog.pg_roles WHERE rolname = $1),
 ours AS (SELECT c.oid, c.relrowsecurity, o.wall FROM (SELECT * FROM unnest($2::text[], $3::text[], $4::boolean[])
@@ -28,7 +31,9 @@ ours AS (SELECT c.oid, c.relrowsecurity, o.wall FROM (SELECT * FROM unnest($2::t
   JOIN pg_catalog.pg_namespace n ON n.nspname = o.s JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = o.t),
 outside AS (SELECT n.oid FROM pg_catalog.pg_namespace n WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'scalars_api', 'scalars_access', 'scalars_rules') AND n.nspname !~ '^pg_(toast|temp)'),
 asks AS (SELECT c.oid, NOT EXISTS (SELECT FROM pg_catalog.pg_trigger g WHERE g.tgrelid = c.oid) AND NOT EXISTS (SELECT FROM pg_catalog.pg_rewrite r WHERE r.ev_class = c.oid AND r.ev_type <> '1') AS plain
-  FROM pg_catalog.pg_class c, pg_catalog.pg_options_to_table(c.reloptions) p WHERE c.relkind = 'v' AND p.option_name = 'security_invoker' AND p.option_value::boolean)
+  FROM pg_catalog.pg_class c, pg_catalog.pg_options_to_table(c.reloptions) p WHERE c.relkind = 'v' AND p.option_name = 'security_invoker' AND p.option_value::boolean),
+way AS (SELECT EXISTS (SELECT FROM u, asks JOIN pg_catalog.pg_class c USING (oid) WHERE asks.plain AND pg_catalog.has_schema_privilege(u.oid, c.relnamespace, 'USAGE')
+  AND (pg_catalog.has_table_privilege(u.oid, c.oid, 'SELECT, INSERT, UPDATE, DELETE') OR pg_catalog.has_any_column_privilege(u.oid, c.oid, 'SELECT, INSERT, UPDATE'))) AS inside)
 SELECT 'role', rolname, 'is a superuser, has BYPASSRLS, or is a member of a role that is or has' FROM u
   WHERE EXISTS (SELECT FROM pg_catalog.pg_roles r WHERE (r.rolsuper OR r.rolbypassrls) AND pg_catalog.pg_has_role(u.oid, r.oid, 'MEMBER'))
 UNION ALL SELECT 'relation', c.oid::regclass::text, 'belongs to the signed-in role' FROM u, pg_catalog.pg_class c JOIN outside o ON o.oid = c.relnamespace
@@ -42,13 +47,13 @@ UNION ALL SELECT 'relation', c.oid::regclass::text, 'is not a table of the model
     WHEN c.relkind = 'v' AND NOT c.oid = ANY (SELECT oid FROM asks) THEN '; with (security_invoker = true) it would keep to the rules'
     WHEN c.relkind = 'v' THEN '; it has a rule or trigger, which may work with the rights of somebody else' ELSE '' END
   FROM u, pg_catalog.pg_class c JOIN outside o ON o.oid = c.relnamespace
-  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND c.oid NOT IN (SELECT oid FROM ours UNION ALL SELECT oid FROM asks WHERE plain) AND c.relowner <> u.oid AND pg_catalog.has_schema_privilege(u.oid, c.relnamespace, 'USAGE')
+  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND c.oid NOT IN (SELECT oid FROM ours UNION ALL SELECT oid FROM asks WHERE plain) AND c.relowner <> u.oid AND (pg_catalog.has_schema_privilege(u.oid, c.relnamespace, 'USAGE') OR (SELECT way.inside FROM way))
     AND (pg_catalog.has_table_privilege(u.oid, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') OR pg_catalog.has_any_column_privilege(u.oid, c.oid, 'SELECT, INSERT, UPDATE'))
 UNION ALL SELECT 'relation', c.oid::regclass::text, 'is a sequence that the signed-in role reaches' FROM u, pg_catalog.pg_class c JOIN outside o ON o.oid = c.relnamespace
-  WHERE c.relkind = 'S' AND c.relowner <> u.oid AND pg_catalog.has_schema_privilege(u.oid, c.relnamespace, 'USAGE')
+  WHERE c.relkind = 'S' AND c.relowner <> u.oid AND (pg_catalog.has_schema_privilege(u.oid, c.relnamespace, 'USAGE') OR (SELECT way.inside FROM way))
     AND CASE WHEN c.relkind = 'S' THEN pg_catalog.has_sequence_privilege(u.oid, c.oid, 'USAGE, SELECT, UPDATE') END
 UNION ALL SELECT 'function', p.oid::regprocedure::text, 'runs with the rights of its owner, and the signed-in role may run it' FROM u, pg_catalog.pg_proc p JOIN outside o ON o.oid = p.pronamespace
-  WHERE p.prosecdef AND pg_catalog.has_schema_privilege(u.oid, p.pronamespace, 'USAGE') AND pg_catalog.has_function_privilege(u.oid, p.oid, 'EXECUTE')
+  WHERE p.prosecdef AND (pg_catalog.has_schema_privilege(u.oid, p.pronamespace, 'USAGE') OR (SELECT way.inside FROM way)) AND pg_catalog.has_function_privilege(u.oid, p.oid, 'EXECUTE')
 ORDER BY 1, 2, 3`
 
 // Inventory lists what is open outside the rules of the models' tables, for

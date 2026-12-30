@@ -50,7 +50,8 @@ Postgres generator are recorded in
   fields that are unique together. `rename_field` also renames in it, without
   a rewrite listed; removing a field that is in it is refused.
 - `on_delete` in the `$db` of a link is what happens when the row it leads to is deleted. For a link with `many` that
-  is `cascade`, the link goes and the record stays, or `restrict`, the row can't be deleted. When the record goes, its links always do.
+  is `cascade`, the link goes and the record stays, or `restrict`, the row can't be deleted. When the record goes, its links do. A
+  row that goes when a person leaves can't be kept: not by `restrict`, nor by a link to one row (without `cascade` or `set_null`) of a model with `"created_by": "own"`.
 - `$db` `access`: `workspace` at the project turns access rules on. Each model
   may then say `shared` or `private`; without it, its rows belong to a
   workspace. A string field with `person: member` holds the id of a member of

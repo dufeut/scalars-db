@@ -33,7 +33,10 @@ then say otherwise in its own `$db`:
   field needs `cascade`.
 - A link with `many` goes when either end is deleted. With `"$db": { "on_delete": "restrict" }` the row it leads to can't be deleted while a
   record has it: a receipt stays as long as its expense does, or until it is taken off, which is a change of the expense. For tags
-  leave it out. When the record or the whole workspace is deleted, the links go as always.
+  leave it out. When the record or the whole workspace is deleted, the links go as always. A row that goes when a person leaves
+  (`cascade`) can't be kept: `check` refuses it, or that person could never be removed.
+  When the record and the kept row both go with a third one (`cascade`), deleting that one is refused (`23503`) if the kept
+  row's model comes before the record's in the models file. Delete the records first, or put their model first.
 - `"$db": { "set": "once" }` on a field says when it is given. It holds for every
   role, also `owner`; a program of yours can still write the field.
 
@@ -192,7 +195,8 @@ How they work:
   value that is there already is no change.
 - **`"created_by": "own"`, in `change` and `delete`: only who added the row, whatever their role, `owner` too.** The role must allow it
   as well. It needs no status beside it. Unlike a status in `change`, it holds for everything: the fields, the `many` links and
-  the status itself, so nobody submits or withdraws the expense of somebody else. A decision (`then`) isn't bound by it.
+  the status itself, so nobody submits or withdraws the expense of somebody else. A decision (`then`) isn't bound by it, nor is
+  what `on_delete` does: who may delete a tag takes it off everybody's records.
   Somebody else's row isn't touched, and that is no error (0 rows), as with `own` in the roles file. That one is for a single role; this one is a fact about the record.
   A row that a program added is nobody's, and that of a person who left stays as it is: only a program of yours can change them.
 - **Under a locked parent nothing of a row can be changed by a request on it**, its own status neither. A decision
@@ -296,7 +300,8 @@ GRANT SELECT ON to_pay TO app_user;
 
 It then shows only rows that they may read, in the workspace of the request, and `attack` and `drift` leave it alone. Without the option it shows
 everybody the rows of all workspaces, and both name it. So they do with a materialized view, which can't have the option, and with a
-view that has a rule or a trigger, as these may work with the rights of its owner. Whether it adds up right is up to you to check.
+view that has a rule or a trigger, as these may work with the rights of its owner. A view gets around a missing `USAGE` on a schema, so once
+there is one, both also name what `app_user` has a right to in schemas that it can't look into. Whether it adds up right is up to you to check.
 
 ## Who changed it last, and when
 

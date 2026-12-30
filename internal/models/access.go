@@ -194,8 +194,54 @@ func checkModelAccess(f *jsonx.Object, d, m string, model *jsonx.Object, cat *ca
 		if to := leakingLink(f, d, def, access, cat, map[string]bool{}); to != "" {
 			return refuse(at, "a model with access %q cannot link to %s, which has access %q", access, to, accessOfKey(f, to))
 		}
+		if access == AccessWorkspace && r.Kind == Link && keeps(f, d, m, def, r, cat) && goesWithPerson(f, r.Domain, r.Model, cat, map[string]bool{}) {
+			return refuse(at, "$db %q: a row of \"%s:%s\" goes when the person that it names leaves the workspace, so nothing may keep it, or nobody could remove that person", onDeleteKey, r.Domain, r.Model)
+		}
 	}
 	return nil
+}
+
+// keeps: whether a link of model d:m can hold back the deletion of the row it
+// leads to, with nobody but who added the record able to end that. Without
+// created_by: own a manager may clear a link to one row, as ever.
+func keeps(f *jsonx.Object, d, m string, def any, r Resolved, cat *catalog.Catalog) bool {
+	var onDelete any
+	if db, _ := fieldDB(def); db != nil {
+		onDelete = mustGet(db, onDeleteKey)
+	}
+	if r.Many {
+		return onDelete == any("restrict")
+	}
+	if onDelete == any("cascade") || onDelete == any("set_null") {
+		return false
+	}
+	rules, err := StatusOf(f, d, m, cat)
+	return err == nil && (rules.ChangeOwn || rules.DeleteOwn)
+}
+
+// goesWithPerson: whether a row of model d:m is deleted when a person leaves
+// the workspace, itself or with a row that it links to. seen holds the models
+// already looked into.
+func goesWithPerson(f *jsonx.Object, d, m string, cat *catalog.Catalog, seen map[string]bool) bool {
+	model := getModel(f, d, m)
+	if model == nil || seen[d+":"+m] {
+		return false
+	}
+	seen[d+":"+m] = true
+	for _, name := range Fields(model) {
+		if onDelete, ok := Person(f, d, m, name, cat); ok && onDelete == "cascade" {
+			return true
+		}
+		def, _ := model.Get(name)
+		db, err := fieldDB(def)
+		if err != nil || db == nil || mustGet(db, onDeleteKey) != any("cascade") {
+			continue
+		}
+		if r := Resolve(f, d, def, cat); r.Kind == Link && !r.Many && goesWithPerson(f, r.Domain, r.Model, cat, seen) {
+			return true
+		}
+	}
+	return false
 }
 
 func accessOfKey(f *jsonx.Object, key string) string {

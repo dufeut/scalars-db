@@ -123,3 +123,12 @@ If the second run doesn't show that, the answer stays "no", and it's written dow
 - **A value added to an enum can't be rolled back.** It's a limit of rollback, not of rules, and gets its own design.
 - Exceptions for one role; `own` for a linked row; checks of what a view calculates.
 - Releases and tags: each after its own yes.
+
+## Found by the review, 2026-12-29
+
+- A view names what it reads by its id, so a schema without `USAGE` hides nothing from it. Once the signed-in role reaches a plain view, `attack` and `drift` name
+  what it has a right to in every schema.
+- A member could make themselves impossible to remove: a file that goes with them, kept by an expense that only they can change. `check` refuses a kept link to a row that goes with a
+  person. Without `"own"` a link to one row is still allowed, as before: a manager can clear it, but `attack` reports it.
+- When a record and the kept row both go with a third one, the order of the models decides whether deleting that one works. It is refused when the kept
+  row's model comes first; nothing is lost. A deferred check would end that, but its error would come only at the end of the transaction. So it's a known limit, written down.

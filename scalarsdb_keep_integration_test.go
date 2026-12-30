@@ -83,6 +83,47 @@ func TestKeepLinked(t *testing.T) {
 	})
 }
 
+// Deleting a row that both ends hang on by cascade is refused when the kept one
+// is deleted first, which the order of the models decides: Postgres looks for
+// links before those of the record are gone. A link to one row hasn't that step
+// between. Nothing is lost, and docs/access.md says so.
+func TestKeepUnderOneParent(t *testing.T) {
+	const parent = `"up":{"type":"link","to":"folder","$db":{"on_delete":"cascade"}}`
+	const file = `"file":{` + parent + `}`
+	for name, link := range map[string]string{"many": `"r":{"type":"link","to":"file","many":true,"$db":{"on_delete":"restrict"}}`, "one": `"r":{"type":"link","to":"file"}`} {
+		expense := `"expense":{` + parent + `,` + link + `}`
+		for order, c := range map[string]struct{ models, want string }{
+			"the record first": {expense + `,` + file, ""},
+			"the file first":   {file + `,` + expense, linkedStill},
+		} {
+			if name == "one" {
+				c.want = ""
+			}
+			t.Run(name+", "+order, func(t *testing.T) {
+				onBoth(t, func(t *testing.T, env string) {
+					contents := `{"folder":{"name":"string"},` + c.models + `}`
+					raw := bundletest.Make("one", [2]string{`[{"kind":"add_domain","name":"d","contents":` + contents + `}]`, `[{"kind":"remove_domain","name":"d","contents":` + contents + `}]`})
+					pool, _ := at.New(t, env)
+					mustRun(t, pool, apply(raw, nil))
+					exec(t, pool, ids(`INSERT INTO d_folder (id, name) VALUES (#10, 'a')`))
+					exec(t, pool, ids(`INSERT INTO d_file (id, up_id) VALUES (#11, #10)`))
+					if name == "many" {
+						exec(t, pool, ids(`INSERT INTO d_expense (id, up_id) VALUES (#12, #10)`))
+						exec(t, pool, ids(`INSERT INTO d_expense_r (expense_id, file_id) VALUES (#12, #11)`))
+					} else {
+						exec(t, pool, ids(`INSERT INTO d_expense (id, up_id, r_id) VALUES (#12, #10, #11)`))
+					}
+					if _, err := pool.Exec(t.Context(), `DELETE FROM d_folder`); at.Code(err) != c.want {
+						t.Errorf("%v, want %q", err, c.want)
+					}
+					exec(t, pool, `DELETE FROM d_expense`)
+					exec(t, pool, `DELETE FROM d_folder`)
+				})
+			})
+		}
+	}
+}
+
 func TestKeepLinkedWithoutAccess(t *testing.T) {
 	onBoth(t, func(t *testing.T, env string) {
 		raw := keepBundle(false)

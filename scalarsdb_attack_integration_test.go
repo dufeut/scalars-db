@@ -211,9 +211,42 @@ func TestViewsThatKeepToTheRules(t *testing.T) {
 				t.Errorf("drift: %s not found in\n%s", name, found)
 			}
 		}
+		if strings.Contains(show(res.Findings), "hidden") {
+			t.Error("found before it is there")
+		}
 		if n := len(res.Findings) - len(clean.Findings); n != len(opened) {
 			t.Errorf("%d more findings for %d views:\n%s", n, len(opened), show(res.Findings))
 		}
+	})
+}
+
+// A view names what it reads by its id, so Postgres never asks for the right to
+// look into the schema: only the right on the thing itself keeps it closed.
+func TestAViewIntoAHiddenSchema(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		pool, admin := at.New(t, env)
+		mustRun(t, pool, deskJob(intp(1)))
+		exec(t, admin, `CREATE SCHEMA hidden; CREATE VIEW hidden.v AS SELECT * FROM crm_customer; CREATE MATERIALIZED VIEW hidden.m AS SELECT * FROM crm_customer; CREATE TABLE hidden.t (a int);
+			CREATE FUNCTION hidden.f() RETURNS bigint LANGUAGE sql SECURITY DEFINER AS 'SELECT count(*) FROM public.crm_customer';
+			GRANT SELECT ON hidden.v, hidden.m, hidden.t TO `+at.User+`; GRANT EXECUTE ON FUNCTION hidden.f() TO PUBLIC`)
+		things := []string{"hidden.v", "hidden.m", "hidden.t", "hidden.f()"}
+		look := func(when string, want bool) {
+			t.Helper()
+			attacked, drifted := show(attackDesk(t, pool, 1).Findings), strings.Join(drift(t, pool, bundletest.Desk()), "\n")
+			for _, thing := range things {
+				if strings.Contains(attacked, thing) != want || strings.Contains(drifted, thing) != want {
+					t.Errorf("%s: %s: want %t\nattack:\n%s\ndrift:\n%s", when, thing, want, attacked, drifted)
+				}
+			}
+		}
+		look("nothing leads there", false)
+		exec(t, admin, `CREATE VIEW way_in WITH (security_invoker) AS SELECT count(*) + hidden.f() AS n FROM hidden.v, hidden.m, hidden.t; GRANT SELECT ON way_in TO `+at.User)
+		if _, err := at.By("x", "").Exec(pool, `SELECT FROM way_in`); err != nil {
+			t.Errorf("it doesn't lead there, so it needn't be found: %v", err)
+		}
+		look("a view leads there", true)
+		exec(t, admin, `REVOKE ALL ON hidden.v, hidden.m, hidden.t FROM `+at.User+`; REVOKE ALL ON FUNCTION hidden.f() FROM PUBLIC`)
+		look("closed", false)
 	})
 }
 
