@@ -167,6 +167,12 @@ plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.
 
 0. A trial with a real app's rules (2026-12-29) found four gaps (`docs/superpowers/specs/2026-12-29-trial-gaps-design.md`). All four are closed, in Studio too, and the second
    run found one more: a value that can't be taken out of an enum. That is closed here since 2026-12-30.
+   A second trial (2026-12-30), with checklists, photos and a record that freezes, found no hole. It found, all open:
+   - `attack` stops with `sql_failed ... not_ready` on the trigger "at least one answer" of `docs/access.md`: it sets a status with the
+     owner's login, which that trigger binds too. `WHEN (row_security_active('<table>'))` on the trigger gets around it.
+   - `docs/access.md` doesn't say that a `CHECK` of one's own makes `drift` and `attack` fail, nor that a trigger which adds rows for the
+     person gives `sign_in` to a program with the owner's login.
+   - Not said by the settings, and common: a row that is seen only through what links to it, such as an attached file; a field required because of another.
 1. Studio carries these settings since 2026-12-29; `contract/db-cases.json` holds both to the same verdicts. A new rule needs cases there.
 2. Whose the linked row is, beyond `"others"`: who asked sees the public replies to their own ticket.
 3. Studio's side of access; `api-gateway`. More ideas: `docs/research/2026-12-29-ideas-to-take.md`.
