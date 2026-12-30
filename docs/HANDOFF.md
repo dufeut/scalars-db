@@ -140,7 +140,7 @@ plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.
 - `internal/models/status.go` reads and checks the settings, and renames what they name. Between two steps one that doesn't fit
   counts as none; a whole version is checked strictly. `physical.Table.Status` holds them by column key.
 - `internal/sqlplan/status.go` writes the functions, `status_plan.go` says when: at the end of a revision, and before a step
-  that would break one that is there. They are in the schema `scalars_rules`, which exists only when a model asks for one.
+  that would break one that is there. They are in the schema `scalars_rules`.
 - The triggers' names are their order: `scalars_1_rules` (before a change or delete), `scalars_2_since`, `scalars_3_added`
   (after adding: before it, Postgres hasn't looked at the right to add yet, and a status would be told). None names a column.
 - `internal/drift/status.go` makes the functions once more and compares their text; `internal/attack/status.go` tries each
@@ -158,10 +158,21 @@ plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.
 - Known: two approvers at the same instant can get `40P01` when the status is part of a `unique`. So can an author's trigger that changes
   the linked row without locking it first; the page says how, and `TestStatusPageLocksFirst` shows both.
 
-**Known, not fixed, both older than the rules on a status:**
+**Linked rows (2026-12-30):** `"read": "linked"` in the roles file: a row is seen through what links to it. For users `docs/access.md`, "Files, and what they
+are attached to"; why in `docs/superpowers/specs/2026-12-30-linked-rows-design.md`, with the plan of that day.
+
+- The word is data: `rights.linked`, beside `read` in `own`. Inside `access.sql` it travels as an action of its own, `linked`, which whoever reads all has too.
+- `internal/sqlplan/linked.go` writes a function for each table that a link leads to (`"<key> linked"`, asked once by `scalars_read`) and the body of the trigger
+  `scalars_4_links`, which refuses a new link to a row that isn't seen. All projects with access have them, whether a role says `linked` or not, so `scalars_rules` is there
+  as soon as one model links to another.
+- During a revision the functions keep their names and what rights call the models, and follow tables and columns (`keepLinked`). `TestStoppedLinked` stops after every statement.
+- A function a step away would need the function of the next model: it is one step on purpose, so that there are no circles.
+- `internal/attack/linked.go` tries it with a row that nothing leads to (`stranger`). `TestLinkedBreaksAreNoticed` has the holes: a new way in needs one.
+- Known: `attack` doesn't try to add a row whose link must be somebody else's (`"<link>.created_by": "others"`) as who reads that model by `linked`. It says so.
+
+**Known, not fixed, older than the rules on a status:**
 
 - Changing the project's `domains` fails with access rules and a `many` link (`0A000`).
-- `attack` stops with `23503` on two models that link to each other in a circle.
 
 **Next:**
 
@@ -172,7 +183,9 @@ plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.
      set the status. It now does so last (`world.emptied`), unless the try adds rows there. `TestAttackWithTriggersOfThePage` holds both
      of the page's examples to it. That one then found that the example counted only the answers that the person may read: it is `SECURITY DEFINER` now.
    - Closed: the page says that a `CHECK` of one's own is a difference for `drift`, and when a trigger that adds rows gives `sign_in`.
-   - Open, not said by the settings, and common: a row that is seen only through what links to it, such as an attached file; a field required because of another.
+   - Closed: a row that is seen only through what links to it, such as an attached file ("Linked rows" above). Tried with that app, the first one
+     and invented tickets: one line in the roles file each, all checks pass. What it doesn't say: the files of a reply to one's own ticket (2 below).
+   - Open, not said by the settings, and common: a field required because of another.
 1. Studio carries these settings since 2026-12-29; `contract/db-cases.json` holds both to the same verdicts. A new rule needs cases there.
 2. Whose the linked row is, beyond `"others"`: who asked sees the public replies to their own ticket.
 3. Studio's side of access; `api-gateway`. More ideas: `docs/research/2026-12-29-ideas-to-take.md`.

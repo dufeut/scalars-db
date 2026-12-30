@@ -393,7 +393,7 @@ change them; the role can't be changed.
 | `write` | read, add, change |
 | `full` | read, add, change, delete |
 | `none` | nothing; takes away what a wider line gives |
-| an object | whose rows, for each action: `all`, or `own` for those the person added |
+| an object | whose rows, for each action: `all`, or `own` for those the person added; `read` can also be [`linked`](#files-and-what-they-are-attached-to) |
 
 In an object, an action that is left out isn't allowed. `add` is only `all`, and
 `change` and `delete` can't reach further than `read`. Who has several roles may do
@@ -407,6 +407,29 @@ do everything.
 
     scalars-db roles roles.json           # make it so
     scalars-db roles roles.json --check   # only show what would change
+
+### Files, and what they are attached to
+
+A viewer may open the photo of a report, but not a file that somebody uploaded and attached nowhere. And who asks for help sees the files of their
+own tickets. Both are one word for `read`:
+
+```json
+"viewer": { "*": "read", "desk:file": { "read": "linked" } },
+"asker": {
+  "desk:ticket": { "read": "own", "add": "all", "change": "own" },
+  "desk:file": { "read": "linked", "add": "all", "delete": "own" }
+}
+```
+
+- **`linked` is the rows that a row links to which the person may read, and their own.** Every link in the models counts, to one or to many. When nothing leads
+  to a row any more, it is gone for them. So `linked` is more than `own` and less than `all`; a model that no link leads to is the same with `own`.
+- `change` and `delete` beside it are `own`, or left out.
+- **One link away.** A row that the person sees only by `linked` shows nothing further, unless it is their own.
+- **They can only link to rows that they see**, or the id of a file would be enough to read it. Anything else gives `42501` (403), the same
+  whether there is such a row or not. A link that somebody else set doesn't stand in the way of other changes. Whoever reads the model by `all` or `own`, or
+  not at all, isn't checked: so look at the links that there are before a role goes from `own` to `linked`, as all of them count.
+- It is about the row. Where the contents are stored elsewhere, let that service ask the database as the person whether they see the row, and give a link
+  that ends soon: one that was given out works until then.
 
 Run it after each `apply` too. **A `*` line also reaches models that are new**,
 as soon as they are applied: when a role must not see a new domain, give its
@@ -488,7 +511,7 @@ From the commands:
 | --- | --- |
 | `api_role_missing` | run the SQL of `api-roles`, or pass `--user-role`; from `api-roles` itself: a name is too long for a role |
 | `api_identity_missing` | pass `--issuer` and `--audience` |
-| `api_not_prepared` | the signed-in role could walk around the rules; the message says how. Run the SQL of `api-roles` again. Or the database is of an earlier build, before `created_by`: start a new one |
+| `api_not_prepared` | the signed-in role could walk around the rules; the message says how. Run the SQL of `api-roles` again. Or the database is of an earlier build, with other rules: start a new one |
 | `server_too_old` | update Postgres within its major version |
 | `access_needs_empty_table` | empty the table, or start in a new database |
 | `invalid_roles` | the roles file is wrong; the message says where |

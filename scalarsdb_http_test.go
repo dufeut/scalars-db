@@ -723,6 +723,45 @@ func TestHTTPKeptAndOwn(t *testing.T) {
 	})
 }
 
+// Files that are seen through what they are attached to, and only what one sees
+// can be attached.
+func TestHTTPLinked(t *testing.T) {
+	const domain = `"name":"d","contents":{"file":{"name":"string"},"ticket":{"title":"string","files":{"type":"link","to":"file","many":true},"cover":{"type":"link","to":"file","nullable":true}}}`
+	const project = `{"kind":"set_db","target":{"level":"project"},"key":"access","%[1]s":"workspace"},{"kind":"set_db","target":{"level":"project"},"key":"id_default","%[1]s":"uuidv7"}`
+	raw := bundletest.Make("linked", [2]string{"[" + fmt.Sprintf(project, "to") + `,{"kind":"add_domain",` + domain + `}]`, `[{"kind":"remove_domain",` + domain + `},` + fmt.Sprintf(project, "from") + "]"})
+	roles := `{"format":"scalars-roles/1","roles":{"admin":{"*":"full"},"viewer":{"*":"read","d:file":{"read":"linked"}},
+		"asker":{"d:ticket":{"read":"own","add":"all","change":"own"},"d:file":{"read":"linked","add":"all"}}}}`
+	onApp(t, raw, []byte(roles), nil, func(t *testing.T, a *app) {
+		give := []string{"Prefer", "return=representation"}
+		sam, vic, ask := a.join("sam", "admin"), a.join("vic", "viewer"), a.join("ask", "asker")
+		loose, file, other := a.add(sam, "d_file", `{"name":"loose"}`), a.add(sam, "d_file", `{"name":"attached"}`), a.add(sam, "d_ticket", `{"title":"sam's"}`)
+		a.want("nothing is attached", vic, "GET", "/d_file", "", 200, []string{"[]"})
+		attach := func(what, who, ticket, file string, status int, parts ...string) {
+			t.Helper()
+			a.want(what, who, "POST", "/d_ticket_files", `{"ticket_id":"`+ticket+`","file_id":"`+file+`"}`, status, parts)
+		}
+		attach("sam attaches one", sam, other, file, 201)
+		a.want("a viewer sees it", vic, "GET", "/d_file?select=name", "", 200, []string{`[{"name":"attached"}]`})
+		a.want("and with its ticket", vic, "GET", "/d_ticket?select=title,d_ticket_files(file:d_file(name))", "", 200, []string{`"file": {"name": "attached"}`})
+		a.want("not the other, by its id", vic, "GET", "/d_file?id=eq."+loose, "", 200, []string{"[]"})
+		a.want("who asked sees nothing of it", ask, "GET", "/d_file", "", 200, []string{"[]"})
+
+		mine := a.add(ask, "d_ticket", `{"title":"ask's"}`)
+		const say = `new row violates row-level security policy`
+		attach("a file they don't see", ask, mine, loose, 403, "42501", say)
+		attach("one that is somebody else's", ask, mine, file, 403, "42501", say)
+		attach("one that isn't there", ask, mine, mine, 403, "42501", say)
+		a.want("as a cover", ask, "PATCH", "/d_ticket?id=eq."+mine, `{"cover_id":"`+loose+`"}`, 403, []string{"42501", say})
+		a.want("still nothing", ask, "GET", "/d_file", "", 200, []string{"[]"})
+		upload := a.add(ask, "d_file", `{"name":"upload"}`)
+		attach("their own", ask, mine, upload, 201)
+		attach("sam answers with one", sam, mine, loose, 201)
+		a.want("which they see", ask, "GET", "/d_file?select=name&order=name", "", 200, []string{`[{"name":"loose"},`, `{"name":"upload"}]`})
+		a.want("sam takes it off", sam, "DELETE", "/d_ticket_files?file_id=eq."+loose, "", 200, []string{loose}, give...)
+		a.want("and it is gone", ask, "GET", "/d_file?select=name", "", 200, []string{`[{"name":"upload"}]`})
+	})
+}
+
 // Saving over somebody else, as docs/access.md says to prevent it: the time goes
 // back as the text that was read.
 func TestHTTPLastChange(t *testing.T) {

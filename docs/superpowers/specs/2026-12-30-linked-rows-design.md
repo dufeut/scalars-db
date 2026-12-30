@@ -1,6 +1,6 @@
 # A row that is seen through what links to it
 
-2026-12-30. **Approved by the owner on 2026-12-30.** Nothing is built yet.
+2026-12-30. **Approved by the owner on 2026-12-30.** Built the same day; what changed on the way is under "While building".
 
 ## Why
 
@@ -77,6 +77,15 @@ The team pays nothing. A viewer pays about 30 ms for each request at that size, 
 
 Also tried there: both kinds of link, the circle, the hole and its closing, uploading and then attaching, and taking off. Not yet: Postgres 16, `attack`,
 several models that link to the same file.
+
+## While building
+
+- **The check on new links is a trigger,** not a row rule: a rule that names a field keeps it from being dropped.
+- **A linking row that the person added counts, also when they read its model by `linked`:** it is theirs. So whoever may change a row always sees what it shows.
+- Databases of an earlier build are refused (`api_not_prepared`).
+- `attack` stopped with an error for any two models that link to each other. It doesn't any more.
+- Measured again with the real rules, 50,000 files, milliseconds, Postgres 16 / 18: a page of 100 takes `all` 1.2 / 0.7, `linked` with all tickets 11 / 8, with own
+  tickets 10 / 7. It is faster than the trial above, as nobody's rows are looked up where the role reads all of a model.
 
 ## What changes in the parts
 
