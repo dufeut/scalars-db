@@ -1,4 +1,4 @@
--- scalars.sql, catalogue version 0.13.0.
+-- scalars.sql, catalogue version 0.14.0.
 -- Generated from dist/scalars.json by dev/codegen/postgres.mjs. Do not edit: run `npm run build` in dev/.
 -- Postgres 16+, plain SQL and PL/pgSQL, no extensions. Install or upgrade: psql -v ON_ERROR_STOP=1 -1 -f scalars.sql
 
@@ -17,6 +17,14 @@ CREATE OR REPLACE FUNCTION scalars.count_keys(o jsonb) RETURNS integer
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
     SELECT CASE WHEN pg_catalog.jsonb_typeof(o) OPERATOR(pg_catalog.=) 'object'
         THEN (SELECT pg_catalog.count(*)::integer FROM pg_catalog.jsonb_object_keys(o)) ELSE 0 END
+$$;
+
+-- Whether a text is empty or only white space, for blank: Unicode White_Space, the same set as the trim step elsewhere.
+-- Compared as "C": a nondeterministic collation of the column's would take a zero-width space for nothing.
+CREATE OR REPLACE FUNCTION scalars.blank_text(s text) RETURNS boolean
+LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+    SELECT pg_catalog.btrim(s, E'\t\n\u000b\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000')
+        OPERATOR(pg_catalog.=) '' COLLATE pg_catalog."C"
 $$;
 
 -- GS1 mod 10: from the right, digits weigh 1, 3, 1, 3, ...; the total is a multiple of 10.

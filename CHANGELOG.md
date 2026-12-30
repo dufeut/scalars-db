@@ -45,8 +45,9 @@
   warns of a status that nothing leads to. `drift` needs `CREATE` on the database in a project that has them.
 - Fixed: a field that is only `"link"`, without a target, crashed `check`. It is
   refused.
-- Changed: installs scalars 0.13.0. An `email` column refuses capitals.
-- Added: limits on a field (`gt`, `gte`, `lt`, `lte`, `min`, `max`) are checks on its
+- Changed: installs scalars 0.14.0. An `email` column refuses capitals.
+- Changed: a database that isn't in UTF-8 is refused (`unsupported_server`): scalars 0.14.0 can't be installed there.
+- Added: limits on a field (`gt`, `gte`, `lt`, `lte`, `min`, `max`, `"blank": false`) are checks on its
   column. `apply` and `rollback` look for rows outside a new one before a revision
   changes anything (`outside_limits`). `length` is gone: write `max`.
 - Changed: models are checked by scalars itself. What it refuses, such as a misspelled

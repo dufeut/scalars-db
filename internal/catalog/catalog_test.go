@@ -59,6 +59,8 @@ func TestColumn(t *testing.T) {
 		{"float", "float64", `{"lte":1e21}`, `"n"`, true, "scalars.float64", []string{`"n" <= '1e+21'::double precision`}},
 		{"text number, no domains", "int64", `{"lte":"9007199254740993"}`, `"n"`, false, "bigint", []string{`"n" <= '9007199254740993'::bigint`}},
 		{"text", "text", `{"min_length":1}`, `"n"`, true, "scalars.text", []string{`char_length("n") >= 1`}},
+		{"blank", "string", `{"blank":false}`, `"n"`, true, "scalars.string", []string{`scalars.blank_text("n") = false`}},
+		{"blank beside the others", "text", `{"max_length":9,"blank":false}`, `"{blank}"`, false, "text", []string{`scalars.blank_text("{blank}") = false`, `char_length("{blank}") <= 9`}},
 		{"keys", "object", `{"min_keys":1,"max_keys":3}`, `"n"`, true, "scalars.object", []string{`scalars.count_keys("n") <= 3`, `scalars.count_keys("n") >= 1`}},
 		{"negative scale", "decimal", `{"precision":5,"scale":-2}`, `"n"`, true, "numeric(5, -2)", []string{`"n" NOT IN ('NaN', 'Infinity', '-Infinity')`}},
 	}
@@ -130,7 +132,7 @@ func TestLookupAliasAndVersion(t *testing.T) {
 	if _, ok := Default().Lookup("nope"); ok {
 		t.Fatal("unexpected type")
 	}
-	if Default().Version != "0.13.0" {
+	if Default().Version != "0.14.0" {
 		t.Fatal(Default().Version)
 	}
 	// The three files of scalars are of one release.
@@ -147,6 +149,11 @@ func TestColumnRejectsNonIntegers(t *testing.T) {
 		{"decimal", `{"precision":"2); DROP TABLE x; --"}`},
 		{"string", `{"max_length":"1 OR 1=1"}`},
 		{"string", `{"max_length":true}`},
+		{"string", `{"max_length":false}`},
+		{"string", `{"blank":true}`},
+		{"string", `{"blank":0}`},
+		{"string", `{"blank":"false"}`},
+		{"string", `{"blank":null}`},
 		{"string", `{"max_length":1.5}`},
 		{"decimal", `{"precision":1.5}`},
 		{"decimal", `{"gt":"0'); DROP TABLE x; --"}`},

@@ -4,6 +4,7 @@ package scalarsdb_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	scalarsdb "github.com/dufeut/scalars-db"
@@ -96,4 +97,21 @@ func TestSearchPathIgnored(t *testing.T) {
 		t.Error("want app_person in public")
 	}
 	mustRun(t, pool, apply(raw, nil))
+}
+
+// scalars.sql holds characters that only UTF-8 has.
+func TestOnlyUTF8(t *testing.T) {
+	raw := sample(t, "shop-v0-v4")
+	for _, env := range []string{url16, url18} {
+		for _, encoding := range []string{"LATIN1", "SQL_ASCII"} {
+			pool := testdb.NewEncoded(t, env, encoding)
+			_, err := run(t, pool, apply(raw, nil))
+			if codeOf(err) != scalarsdb.UnsupportedServer || !strings.Contains(err.Error(), "UTF-8") || !strings.Contains(err.Error(), encoding) {
+				t.Errorf("%s: %v", encoding, err)
+			}
+			if n := count(t, pool, `SELECT count(*) FROM pg_namespace WHERE nspname LIKE 'scalars%'`); n != 0 {
+				t.Errorf("%s: something was made", encoding)
+			}
+		}
+	}
 }

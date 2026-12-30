@@ -120,8 +120,14 @@ var number = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 var limits = []string{"gt", "gte", "lt", "lte"}
 
 // format returns the value of setting k as SQL text. Only a number is
-// accepted, since the result is pasted into DDL.
+// accepted, and false for blank, since the result is pasted into DDL.
 func format(k string, v any) (string, error) {
+	if k == "blank" {
+		if v == false {
+			return "false", nil
+		}
+		return "", fmt.Errorf("catalog: blank: %v must be false", v)
+	}
 	limit := slices.Contains(limits, k)
 	switch x := v.(type) {
 	case int:

@@ -353,8 +353,8 @@ func (r *runner) accessReady(ctx context.Context) error {
 	return err
 }
 
-// checkServer refuses a server older than Postgres 16, and plans that need a
-// newer Postgres than the server.
+// checkServer refuses a server older than Postgres 16, plans that need a
+// newer Postgres than the server, and a database that can't hold scalars.sql.
 func (r *runner) checkServer(ctx context.Context, units []*unit) error {
 	need, at := 0, 0
 	for _, u := range units {
@@ -372,6 +372,13 @@ func (r *runner) checkServer(ctx context.Context, units []*unit) error {
 	}
 	if err := serverRefusal(have, need, at); err != nil {
 		return err
+	}
+	var encoding string
+	if err := r.db.QueryRow(ctx, `SHOW server_encoding`).Scan(&encoding); err != nil {
+		return fmt.Errorf("scalarsdb: read the database's encoding: %w", err)
+	}
+	if encoding != "UTF8" {
+		return errs.New(errs.UnsupportedServer, "scalars-db needs a database in UTF-8; this one is in %s. Make one with: CREATE DATABASE name TEMPLATE template0 ENCODING 'UTF8'", encoding)
 	}
 	if min := access.MinServer(have); r.access != nil && have < min {
 		return errs.New(errs.ServerTooOld, "this Postgres (server_version_num %d) has known holes in its row rules; a project with access rules needs %d or newer", have, min)

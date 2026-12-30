@@ -1,6 +1,6 @@
 # scalars-db
 
-Applies Schema Studio `scalars-migrations/1` bundles to Postgres 16 or newer.
+Applies Schema Studio `scalars-migrations/1` bundles to a UTF-8 database on Postgres 16 or newer.
 It does migrations only: no introspection, no code generation, no sign-in.
 With `access` in the models, the database also keeps workspaces apart and
 people to their roles: [docs/access.md](docs/access.md).
@@ -159,6 +159,7 @@ A field's limits become a check on its column, so the database refuses what the 
 | --- | --- |
 | `"total": { "type": "decimal", "gt": "0", "lte": "9999.99" }`, also `gte` and `lt`, on numbers | the value |
 | `"title": { "type": "string", "min": 1, "max": 80 }`, also on `text` | characters |
+| `"title": { "type": "string", "blank": false }`, also on `text` | not empty, and not only white space |
 | `"tags": { "type": "array", "items": "string", "max": 10 }` | items, stored as `jsonb` or as an array |
 | `"extra": { "type": "object", "max": 20 }` | keys |
 

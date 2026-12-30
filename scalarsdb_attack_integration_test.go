@@ -315,7 +315,7 @@ func everyType(extra string) []byte {
 	}
 	domain := `{"m":{` + strings.Join(append(fields, `"short":{"type":"string","max":3}`, `"tiny":{"type":"decimal","precision":3,"scale":2}`,
 		`"many":{"type":"array","items":"int32"}`, `"arr":{"type":"array","items":"int32","$db":{"store":"array"}}`,
-		`"long":{"type":"string","min":40}`, `"two":{"type":"array","items":"int32","min":2}`, `"two_arr":{"type":"array","items":"email","min":2,"$db":{"store":"array"}}`,
+		`"long":{"type":"string","min":40}`, `"said":{"type":"string","blank":false}`, `"wrote":{"type":"text","blank":false,"min":30}`, `"two":{"type":"array","items":"int32","min":2}`, `"two_arr":{"type":"array","items":"email","min":2,"$db":{"store":"array"}}`,
 		`"keys":{"type":"object","min":2}`, `"over":{"type":"int64","gt":1000,"lt":1002}`, `"cents":{"type":"decimal","precision":4,"scale":2,"gt":"0.98","lt":"1"}`, `"up":{"type":"link","to":"m"}`), ",") + extra + `}}`
 	return bundletest.Make("every",
 		[2]string{`[{"kind":"set_db","target":{"level":"project"},"key":"access","to":"workspace"},{"kind":"set_db","target":{"level":"project"},"key":"tables","to":"schema"},{"kind":"add_domain","name":"d","contents":` + domain + `}]`,

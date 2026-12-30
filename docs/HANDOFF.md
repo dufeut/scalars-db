@@ -48,6 +48,10 @@ hand, remove the link first.
 - Studio and `scalars-backend` moved to scalars 0.13.0 the same day (plan in `scalars-gui`,
   `docs/superpowers/plans/2026-12-29-limits.md`). The examples are Studio's own again; `products-v0-v4` is for limits.
 
+- `"blank": false` (2026-12-30, scalars 0.14.0; plan `docs/superpowers/plans/2026-12-30-blank.md`) is one more of them. `format` in
+  `internal/catalog/catalog.go` fills in numbers, and the word `false` for `blank` alone. Its function `scalars.blank_text` holds characters
+  that only UTF-8 has, so `checkServer` refuses other databases. With `--skip-scalars` on an older `scalars`, a revision with `blank` fails on the missing function.
+
 **Unique fields (2026-12-28):** `"$db": {"unique": [...]}` on a model
 (`internal/models/unique.go`; README, "Unique fields").
 
@@ -149,8 +153,8 @@ plan is beside it, `docs/superpowers/plans/2026-12-29-status-rules.md`.
 
 **Next:**
 
-0. A trial with a real app's rules (2026-12-29) found four gaps (`docs/superpowers/specs/2026-12-29-trial-gaps-design.md`). Three are closed here. Left:
-   `"blank": false` in `scalars` (`min` takes a text of spaces), Studio's side of all four, and the trial again.
+0. A trial with a real app's rules (2026-12-29) found four gaps (`docs/superpowers/specs/2026-12-29-trial-gaps-design.md`). All four are closed here. Left:
+   Studio's side of them, with scalars 0.14.0 there and in `scalars-backend`, and the trial again.
 1. Studio carries these settings since 2026-12-29; `contract/db-cases.json` holds both to the same verdicts. A new rule needs cases there.
 2. Whose the linked row is, beyond `"others"`: who asked sees the public replies to their own ticket.
 3. Studio's side of access; `api-gateway`. More ideas: `docs/research/2026-12-29-ideas-to-take.md`.

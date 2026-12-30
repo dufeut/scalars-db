@@ -96,12 +96,14 @@ func TestSettingsOf(t *testing.T) {
 		"whole":{"type":"int32","lt":1e2}, "minus":{"type":"decimal","lt":-5},
 		"list":{"type":"array","items":{"type":"string","max":3},"min":1}, "bare":{"type":"array","items":{"type":"string","max":3}}, "longer":{"type":"m.list","max":9},
 		"keys":{"type":"object","max":7},
+		"said":{"type":"string","blank":false}, "copied":{"type":"m.said","max":5}, "yes":{"type":"string","blank":true},
 		"plain":"string", "unfit":{"type":"m.text","gt":3}, "half":{"type":"decimal","precision":5,"gt":"x"}, "worse":{"type":"decimal","precision":"big"}
 	}}}`)
 	for name, want := range map[string]string{
 		"text": `{"max_length":10,"min_length":2}`, "short": `{"max_length":5,"min_length":2}`, "shorter": `{"max_length":4,"min_length":2}`, "same": `{"max_length":4,"min_length":2}`,
 		"small": `{"gt":"0","precision":6,"scale":2}`, "whole": `{"lt":100}`, "minus": `{"lt":"-5"}`,
 		"list": `{"min_items":1}`, "bare": `{}`, "longer": `{"max_items":9,"min_items":1}`, "keys": `{"max_keys":7}`,
+		"said": `{"blank":false}`, "copied": `{"blank":false,"max_length":5}`, "yes": `{}`,
 		"plain": `{}`, "unfit": `{}`, "half": `{"precision":5}`, "worse": `{}`,
 	} {
 		dom, _ := f.Get("a")
@@ -124,6 +126,7 @@ func TestSettingsOf(t *testing.T) {
 // What a field is, is what scalars says it is, for every field of files that scalars takes.
 func TestResolveAgreesWithScalars(t *testing.T) {
 	files := map[string]string{"copies": `{"b":{"other":{"name":"string"},"more":{"far":{"type":"a:m.link","to":"other"},"list":{"type":"a:m.list","items":"other.name"}}},"a":{"o":{"n":"int32"},"n":{"n":"int32"},"m":{
+		"said":{"type":"text","blank":false}, "said_too":"m.said", "short":{"type":"m.said","max":4},
 		"text":{"type":"string","max":9}, "one":{"type":"m.text","min":1}, "two":{"type":"m.one","max":4},
 		"list":{"type":"array","items":"m.text","max":3}, "own":{"type":"m.list","items":"int32","max":2}, "kept":{"type":"m.own","min":1}, "deep":{"type":"m.list","items":{"type":"array","items":"m.two","min":1}},
 		"link":{"type":"link","to":"o"}, "to":{"type":"m.link","to":"n","nullable":true}, "many":{"type":"m.to","many":true}, "single":{"type":"m.link","one":true},

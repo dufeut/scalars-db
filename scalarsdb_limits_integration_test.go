@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	scalarsdb "github.com/dufeut/scalars-db"
+	at "github.com/dufeut/scalars-db/internal/accesstest"
 	"github.com/dufeut/scalars-db/internal/scalars"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -56,6 +57,8 @@ func TestLimitsRefuseRowsOutside(t *testing.T) {
 		"what isn't a list": {`{"type":"array","items":"string"}`, `{"type":"array","items":"string","max":2}`, []any{`"zebra"`, `{"a":"zebra"}`, `[]`}, `'[]'`},
 		"items in an array": {`{"type":"array","items":"string","$db":{"store":"array"}}`, `{"type":"array","items":"string","min":2,"$db":{"store":"array"}}`, []any{`{zebra}`, `{}`, `{a,b}`}, `'{a,b}'`},
 		"keys":              {`"object"`, `{"type":"object","max":1}`, []any{`{"a":"zebra","b":1}`, `{"a":1,"b":1,"c":1}`, `{"a":1}`, `{}`}, `'{}'`},
+		"not blank":         {`{"type":"string","nullable":true}`, `{"type":"string","blank":false,"nullable":true}`, []any{" \u0085\u3000\t", "", " zebra ", "\u200b", nil}, `'a'`},
+		"a text, not blank": {`"text"`, `{"type":"text","blank":false,"max":9}`, []any{"  ", "zebra zebra", "zebra"}, `'a'`},
 		"with another type": {`{"type":"string"}`, `{"type":"int32","lt":100}`, []any{"777", "100", "99"}, `'5'`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -218,6 +221,9 @@ func TestLimitsRefuseFirstValues(t *testing.T) {
 	for name, c := range map[string][2]string{
 		"a backfill": {`{"type":"int32","gt":5}`, `5`},
 		"a default":  {`{"type":"int32","gt":5,"$db":{"default":5}}`, ``},
+
+		"a blank backfill": {`{"type":"string","blank":false}`, `" "`},
+		"a blank default":  {`{"type":"string","nullable":true,"blank":false,"$db":{"default":""}}`, ``},
 	} {
 		raw := filled(t, "["+addField("n", c[0], 2, c[1])+"]", "["+removeField("n", c[0], 2)+"]", `{`+personFields+`,"n":`+c[0]+`}`)
 		eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
@@ -230,6 +236,18 @@ func TestLimitsRefuseFirstValues(t *testing.T) {
 	}
 }
 
+func TestBlankRollbackRefusesRowsOutside(t *testing.T) {
+	raw := limited(t, `{"type":"string","blank":false}`, `"string"`)
+	eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
+		mustRun(t, pool, apply(raw, nil))
+		addX(t, pool, "\t")
+		wantRefused(t, pool, rollbackTo1(raw), scalarsdb.OutsideLimits, "1 row has")
+		exec(t, pool, `UPDATE "app_person" SET x = 'yak'`)
+		mustRun(t, pool, rollbackTo1(raw))
+		noDrift(t, pool, raw)
+	})
+}
+
 func TestLimitsRollbackRefusesRowsOutside(t *testing.T) {
 	raw := limited(t, `{"type":"string","max":5}`, `"string"`)
 	eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
@@ -238,6 +256,41 @@ func TestLimitsRollbackRefusesRowsOutside(t *testing.T) {
 		wantRefused(t, pool, rollbackTo1(raw), scalarsdb.OutsideLimits, "1 row has", "zebra")
 		exec(t, pool, `UPDATE "app_person" SET x = 'yak'`)
 		mustRun(t, pool, rollbackTo1(raw))
+		noDrift(t, pool, raw)
+	})
+}
+
+// A database from before blank: its new function is there before the rows are
+// counted, and the signed-in role may run it.
+func TestBlankAfterAnUpgrade(t *testing.T) {
+	const was, now = `"string"`, `{"type":"string","blank":false}`
+	step := func(from, to string) string {
+		return `[{"kind":"change_field","domain":"d","model":"note","name":"title","from":` + from + `,"to":` + to + `}]`
+	}
+	raw := ownBundle([2]string{step(was, now), step(now, was)})
+	onBoth(t, func(t *testing.T, env string) {
+		pool, ws := ownDB(t, env, raw, "agent")
+		exec(t, pool, `DROP FUNCTION scalars.blank_text(text)`)
+		exec(t, pool, `ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`)
+		exec(t, pool, `UPDATE scalars_db.project SET scalars_version = '0.13.0'`)
+		add := func(title string) string {
+			_, err := at.By("agent", ws).Exec(pool, `INSERT INTO d_note (title) VALUES ($1)`, title)
+			return at.Code(err)
+		}
+		if code := add(" "); code != "" {
+			t.Fatal(code)
+		}
+		if _, err := run(t, pool, ownJob(raw, nil)); codeOf(err) != scalarsdb.OutsideLimits || !strings.Contains(err.Error(), "limits title in d:note, but 1 row has") {
+			t.Fatal(err)
+		}
+		exec(t, pool, `UPDATE d_note SET title = 'a'`)
+		mustRun(t, pool, ownJob(raw, nil))
+		if code := add("b"); code != "" {
+			t.Errorf("a title: %s", code)
+		}
+		if code := add("\u3000"); code != "23514" {
+			t.Errorf("a blank title: %q", code)
+		}
 		noDrift(t, pool, raw)
 	})
 }
@@ -272,12 +325,15 @@ func TestLimitsRowWhileRunning(t *testing.T) {
 
 // Postgres takes and refuses what scalars does, at each limit and beside it.
 func TestLimitsAgreeWithScalars(t *testing.T) {
+	blanks := []string{`""`, `"a"`, `" a "`, `"  "`, `"\t\n\u000b\f\r "`, `"\u0085\u00a0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000"`, `"\u200b"`, `"\ufeff\ufeff"`, `"\u0001 "`, `"\u180e"`}
 	fields := []struct {
 		def    string
 		values []string // JSON
 	}{
 		{`{"type":"string","min":2,"max":3}`, []string{`"a"`, `"ab"`, `"abc"`, `"abcd"`, `"😀😀"`, `"😀😀😀😀"`, `"e\u0301"`, `""`}},
 		{`{"type":"text","min":1}`, []string{`""`, `" "`}},
+		{`{"type":"string","blank":false}`, blanks},
+		{`{"type":"text","blank":false,"min":2}`, blanks},
 		{`{"type":"int32","gt":-2,"lt":2}`, []string{`-2`, `-1`, `1`, `2`}},
 		{`{"type":"uint8","gte":1,"lte":9}`, []string{`0`, `1`, `9`, `10`}},
 		{`{"type":"int64","gte":"9007199254740993","lt":"9223372036854775807"}`, []string{`"9007199254740992"`, `"9007199254740993"`, `"9223372036854775806"`, `"9223372036854775807"`}},
