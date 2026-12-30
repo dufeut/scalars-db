@@ -172,6 +172,81 @@ func TestOwnRows(t *testing.T) {
 	})
 }
 
+// ownModel is expenses that anybody with the role may change, and in version 2
+// only who added them; a decision changes the status of somebody else's.
+func ownModel() []byte {
+	const status = `{"status":["draft"]}`
+	const start = `{"tag":{"name":"string"},"expense":{"$db":{"change":` + status + `},"title":"string",
+		"status":{"type":"enum","values":["draft","submitted","approved"],"$db":{"default":"draft","set":"later","moves":{"draft":["submitted"],"submitted":["draft"]}}},
+		"tags":{"type":"link","to":"tag","many":true}},
+		"decision":{"$db":{"add":{"expense.status":["submitted"]},"then":{"expense.status":"to"}},"expense":{"type":"link","to":"expense","$db":{"set":"once"}},
+		"to":{"type":"enum","values":["approved"],"$db":{"set":"once"}}}}`
+	const change = `{"kind":"set_db","target":{"level":"model","domain":"d","model":"expense"},"key":"change","from":%s,"to":%s}`
+	const remove = `{"kind":"set_db","target":{"level":"model","domain":"d","model":"expense"},"key":"delete","%s":{"created_by":"own"}}`
+	const own = `{"created_by":"own","status":["draft"]}`
+	return bundletest.Make("own", [2]string{
+		"[" + fmt.Sprintf(ownProject, "to") + `,{"kind":"add_domain","name":"d","contents":` + start + `}]`,
+		`[{"kind":"remove_domain","name":"d","contents":` + start + `},` + fmt.Sprintf(ownProject, "from") + "]"},
+		[2]string{"[" + fmt.Sprintf(change, status, own) + "," + fmt.Sprintf(remove, "to") + "]", "[" + fmt.Sprintf(remove, "from") + "," + fmt.Sprintf(change, own, status) + "]"})
+}
+
+func TestOwnOnModel(t *testing.T) {
+	onBoth(t, func(t *testing.T, env string) {
+		s := newStatusDB(t, env, ownModel(), intp(1))
+		// "all" added row 1, the owner row 2, a program row 3.
+		s.owner(`INSERT INTO d_tag (workspace_id, id, name) VALUES ($ws, #11, 'a'), ($ws, #12, 'b')`)
+		s.owner(`INSERT INTO d_expense (workspace_id, id, title, created_by) VALUES ($ws, #11, 'x', 'all'), ($ws, #12, 'y', 'boss'), ($ws, #13, 'z', NULL)`)
+		s.owner(`INSERT INTO d_expense_tags (workspace_id, expense_id, tag_id) VALUES ($ws, #11, #11), ($ws, #12, #11), ($ws, #13, #11)`)
+		link := func(n string) string {
+			return `INSERT INTO d_expense_tags (expense_id, tag_id) VALUES (#1` + n + `, #12)`
+		}
+		look := func(when string, others int) {
+			t.Helper()
+			noDrift(t, s.pool, ownModel())
+			for who, mine := range map[string]string{"all": "1", "boss": "2"} {
+				for _, n := range []string{"1", "2", "3"} {
+					want, linked := any(1), any(1)
+					if n != mine && others == 0 {
+						want, linked = 0, refusedRight
+					}
+					at := ` WHERE id = #1` + n + ``
+					s.try(who, want, `UPDATE d_expense SET title = 'new'`+at)
+					s.try(who, want, `UPDATE d_expense SET status = 'submitted'`+at)
+					s.try(who, want, `DELETE FROM d_expense`+at)
+					s.try(who, want, `DELETE FROM d_expense_tags WHERE expense_id = #1`+n+``)
+					s.try(who, linked, link(n))
+					s.try(who, 1, `SELECT FROM d_expense`+at)
+				}
+				all := 3
+				if others == 0 {
+					all = 1
+				}
+				s.try(who, all, `UPDATE d_expense SET title = 'new'`)
+			}
+			s.try("reader", "PT403 not_allowed", `UPDATE d_expense SET title = 'new'`)
+			if t.Failed() {
+				t.Fatal(when)
+			}
+		}
+		look("before", 1)
+		mustRun(t, s.pool, ownJob(ownModel(), nil))
+		look("after", 0)
+
+		// Withdrawing changes the status only, and is the author's as well.
+		s.owner(`UPDATE d_expense SET status = 'submitted' WHERE id = #11`)
+		s.try("boss", 0, `UPDATE d_expense SET status = 'draft' WHERE id = #11`)
+		s.try("all", 1, `UPDATE d_expense SET status = 'draft' WHERE id = #11`)
+		// A decision isn't bound by it.
+		s.try("boss", 1, `INSERT INTO d_decision (expense_id, "to") VALUES (#11, 'approved')`, `SELECT FROM d_expense WHERE id = #11 AND status = 'approved'`)
+		s.owner(`UPDATE d_expense SET status = 'draft' WHERE id = #11`)
+
+		back := ownJob(ownModel(), intp(1))
+		back.Action = scalarsdb.Rollback
+		mustRun(t, s.pool, back)
+		look("back", 1)
+	})
+}
+
 func TestOwnAndGivingRoles(t *testing.T) {
 	onBoth(t, func(t *testing.T, env string) {
 		pool, ws := ownDB(t, env, ownBundle(), "all", "lead", "agent", "asker")

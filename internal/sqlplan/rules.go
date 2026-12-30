@@ -43,7 +43,10 @@ func Rules(t, record *physical.Table, role string) []string {
 		}
 		rule := func(rule, command, clause, action string) {
 			whose := ""
-			if action != "add" { // whoever adds a row makes it their own
+			switch {
+			case slices.Contains(t.Own, action): // the models say so, for every role
+				whose = " AND " + mine
+			case action != "add": // whoever adds a row makes it their own
 				whose = fmt.Sprintf(" AND ((SELECT scalars_api.all_rows(%s, '%s')) OR %s)", lit(t.Model), action, mine)
 			}
 			add("CREATE POLICY %s ON %s FOR %s TO %s %s (%s = (SELECT scalars_api.can(%s, '%s'))%s)", rule, name, command, user, clause, ws, lit(t.Model), action, whose)
@@ -203,7 +206,7 @@ func neverDeleted(t *physical.Table) bool { return t.Status != nil && t.Status.N
 
 // sameRules: whether a table that was a has the rules and rights of b.
 func sameRules(a, b *physical.Table) bool {
-	return a.Access == b.Access && a.Model == b.Model && neverDeleted(a) == neverDeleted(b) && slices.EqualFunc(a.Columns, b.Columns, func(x, y *physical.Column) bool {
+	return a.Access == b.Access && a.Model == b.Model && neverDeleted(a) == neverDeleted(b) && slices.Equal(a.Own, b.Own) && slices.EqualFunc(a.Columns, b.Columns, func(x, y *physical.Column) bool {
 		return x.Key == y.Key && x.Name == y.Name && x.Set == y.Set
 	})
 }

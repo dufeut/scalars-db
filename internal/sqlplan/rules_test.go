@@ -1,6 +1,7 @@
 package sqlplan_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -88,6 +89,37 @@ func TestRulesWithSet(t *testing.T) {
 	}
 	if got, want := grant(once+","+never), `GRANT SELECT, DELETE, INSERT ("id", "once") ON "d_m" TO "u"`; got != want {
 		t.Errorf("%s, want %s", got, want)
+	}
+}
+
+// created_by: own in change and delete is for every role, so nobody asks whether
+// the role reaches all rows.
+func TestRulesOfOwnRows(t *testing.T) {
+	const set = `{"kind":"set_db","target":{"level":"model","domain":"d","model":"a"},"key":"%s",%s}`
+	const tags = `{"kind":"%s_field","domain":"d","model":"a","name":"to","definition":{"type":"link","to":"b","many":true},"index":1}`
+	own := func(side string) string { return `"` + side + `":{"created_by":"own"}` }
+	raw := renaming(`[`+fmt.Sprintf(tags, "add")+`,`+fmt.Sprintf(set, "change", own("to"))+`,`+fmt.Sprintf(set, "delete", own("to"))+`]`,
+		`[`+fmt.Sprintf(set, "delete", own("from"))+`,`+fmt.Sprintf(set, "change", own("from"))+`,`+fmt.Sprintf(tags, "remove")+`]`)
+	const mine = `"created_by" = (SELECT scalars_api.sub())`
+	const record = `EXISTS (SELECT FROM "d_a" p WHERE p."workspace_id" = "d_a_to"."workspace_id" AND p."id" = "d_a_to"."a_id" AND p.` + mine + `)`
+	up := textOf(t, raw, 2, false)
+	for _, want := range []string{
+		`FOR SELECT TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('d:a', 'read')) AND ((SELECT scalars_api.all_rows('d:a', 'read')) OR ` + mine + `))`,
+		`CREATE POLICY scalars_change ON "d_a" FOR UPDATE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('d:a', 'change')) AND ` + mine + `)`,
+		`CREATE POLICY scalars_delete ON "d_a" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('d:a', 'delete')) AND ` + mine + `)`,
+		`CREATE POLICY scalars_add ON "d_a_to" FOR INSERT TO "app_user" WITH CHECK ("workspace_id" = (SELECT scalars_api.can('d:a', 'change')) AND ` + record + `)`,
+		`CREATE POLICY scalars_delete ON "d_a_to" FOR DELETE TO "app_user" USING ("workspace_id" = (SELECT scalars_api.can('d:a', 'change')) AND ` + record + `)`,
+	} {
+		if !strings.Contains(up, want) {
+			t.Errorf("no %s in\n%s", want, up)
+		}
+	}
+	if strings.Contains(up, "scalars_rules") {
+		t.Errorf("a rule on a status, and nobody asked for one:\n%s", up)
+	}
+	down := textOf(t, raw, 2, true)
+	if !strings.Contains(down, `DROP POLICY IF EXISTS scalars_change ON "d_a"`) || !strings.Contains(down, `all_rows('d:a', 'change')`) {
+		t.Errorf("going back:\n%s", down)
 	}
 }
 

@@ -259,6 +259,17 @@ func (tb *tableBuilder) status() error {
 	if err != nil {
 		return err
 	}
+	// The row rules see to these, and nothing of what a status allows does.
+	if s.ChangeOwn {
+		tb.t.Own = append(tb.t.Own, "change")
+		for _, j := range tb.joins {
+			j.Own = []string{"change"}
+		}
+	}
+	if s.DeleteOwn {
+		tb.t.Own = append(tb.t.Own, "delete")
+	}
+	s.ChangeOwn, s.DeleteOwn = false, false
 	if !reflect.DeepEqual(*s, models.StatusRules{}) {
 		tb.lastChanges(s)
 		tb.t.Status = s

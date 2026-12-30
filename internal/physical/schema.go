@@ -53,6 +53,7 @@ type Table struct {
 	Uniques           []*Unique
 	Indexes           []*Index
 	Status            *models.StatusRules
+	Own               []string // change, delete: only by who added the row, or for a join table the record, whatever their role
 }
 
 // Column is one column. Check is one expression (several are ANDed), empty
