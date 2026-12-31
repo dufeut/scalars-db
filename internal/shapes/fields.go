@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/dufeut/scalars-db/internal/catalog"
-	"github.com/dufeut/scalars-db/internal/errs"
 	"github.com/dufeut/scalars-db/internal/jsonx"
 	"github.com/dufeut/scalars-db/internal/models"
 	"github.com/dufeut/scalars-db/internal/physical"
@@ -25,9 +24,6 @@ func (b *builder) table(d, m string, model *jsonx.Object) ([]*Shape, error) {
 	access := models.AccessOf(b.f, d, m)
 	if access == models.AccessPrivate {
 		return nil, nil
-	}
-	if b.form == ForTables {
-		return nil, errs.New(errs.UnsupportedSetting, "not built yet")
 	}
 	status, err := models.StatusOf(b.f, d, m, b.cat)
 	if err != nil {
@@ -101,11 +97,46 @@ func (b *builder) whole(d, m string, model *jsonx.Object, role Role) *Shape {
 	return s
 }
 
-// fields are what the field of a table's row is: itself.
+// fields are what a field of a table is in its rows: itself or, by the columns,
+// one or several of those, and none for a link to many, which is a table.
 func (b *builder) fields(d, m string, model *jsonx.Object, field string) []Field {
+	if b.form == ForTables {
+		return b.columns(b.schema.Table(d+":"+m), d, m, model, field, "")
+	}
 	def, _ := model.Get(field)
 	return []Field{b.field(d, m, field, def)}
 }
+
+// columns are the columns of t for a field of model d:m, which is an embedded
+// model when pre, the key of what holds it, isn't "".
+func (b *builder) columns(t *physical.Table, d, m string, model *jsonx.Object, field, pre string) []Field {
+	def, _ := model.Get(field)
+	r := models.Resolve(b.f, d, def, b.cat)
+	c := t.Column(pre + field)
+	if c == nil {
+		if r.Kind != models.Embedded {
+			return nil
+		}
+		dom, _ := object(b.f, r.Domain)
+		inner, _ := object(dom, r.Model)
+		var out []Field
+		for _, name := range models.Fields(inner) {
+			out = append(out, b.columns(t, r.Domain, r.Model, inner, name, pre+field+".")...)
+		}
+		return out
+	}
+	out := b.field(d, m, field, def)
+	out.Name, out.Nullable = c.Name, !c.NotNull
+	out.Type.Number = big[out.Type.Scalar]
+	if items := out.Type.Items; items != nil && c.Type != "jsonb" {
+		items.Number = big[items.Scalar]
+	}
+	return []Field{out}
+}
+
+// big are the types that are text in scalars, to stay exact, and numbers in a
+// column, which engines send as such.
+var big = map[string]bool{"int64": true, "uint64": true, "decimal": true, "decimal128": true}
 
 // field is a field of model d:m as scalars sees it.
 func (b *builder) field(d, m, name string, def any) Field {
