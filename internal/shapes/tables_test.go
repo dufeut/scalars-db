@@ -22,7 +22,7 @@ func TestTablesNames(t *testing.T) {
 	s := build(t, text, ForTables)
 	want(t, "row", names(s["ShopOrder"]), "id customer_id ship_to_street ship_to_city ship_to_kind bill_to workspace_id created_by")
 	want(t, "nullable", those(s["ShopOrder"], func(f Field) bool { return f.Nullable }, false), "ship_to_street ship_to_city ship_to_kind created_by")
-	want(t, "create", names(s["ShopOrderCreate"]), "id? customer_id ship_to_street? ship_to_city? ship_to_kind? bill_to")
+	want(t, "create", names(s["ShopOrderCreate"]), "id customer_id ship_to_street? ship_to_city? ship_to_kind? bill_to")
 	want(t, "update", names(s["ShopOrderUpdate"]), "customer_id? bill_to?")
 	if got := field(t, s["ShopOrder"], "bill_to").Type; got.Kind != Ref || got.Ref != "ShopAddress" {
 		t.Errorf("bill_to: %+v", got)
@@ -108,4 +108,12 @@ func TestTablesTexts(t *testing.T) {
 	want(t, "raw", those(build(t, text, ForTables)["AM"], raw, false), "b h d at")
 	want(t, "raw inside", those(build(t, text, ForTables)["AV"], raw, false), "")
 	want(t, "raw of the models", those(build(t, text, ForModels)["AM"], raw, false), "")
+}
+
+// Without id_default the column has no default, so a request must give the id.
+func TestTablesID(t *testing.T) {
+	const m = `"a":{"m":{"x":"string"}}}`
+	want(t, "no default", names(build(t, `{`+m, ForTables)["AMCreate"]), "id x")
+	want(t, "uuidv7", names(build(t, `{"$db":{"id_default":"uuidv7"},`+m, ForTables)["AMCreate"]), "id? x")
+	want(t, "an API of one's own can make it", names(build(t, `{`+m, ForModels)["AMCreate"]), "id? x")
 }

@@ -245,7 +245,8 @@
             }
           },
           "status": {
-            "$ref": "#/components/schemas/ExpensesExpenseStatus"
+            "$ref": "#/components/schemas/ExpensesExpenseStatus",
+            "description": "From draft: submitted. From submitted: draft. From approved: nothing. From rejected: draft, submitted."
           }
         },
         "additionalProperties": false
@@ -266,8 +267,7 @@
           "submitted",
           "approved",
           "rejected"
-        ],
-        "description": "From draft: submitted. From submitted: draft. From approved: nothing. From rejected: draft, submitted."
+        ]
       },
       "ExpensesDecision": {
         "type": "object",

@@ -36,6 +36,8 @@ func (b *builder) table(d, m string, model *jsonx.Object) ([]*Shape, error) {
 	row, create, update := shape(Row, ""), shape(Create, "Create"), shape(Update, "Update")
 
 	id := Field{Name: "id", Type: Type{Scalar: "uuid_v7"}}
+	// The API of a table has nobody else to make one.
+	id.Required = b.form == ForTables && b.schema.Table(d+":"+m).Column("id").Default == ""
 	create.Fields = append(create.Fields, id)
 	id.Required, id.ReadOnly = true, true
 	row.Fields = append(row.Fields, id)
@@ -64,7 +66,9 @@ func (b *builder) table(d, m string, model *jsonx.Object) ([]*Shape, error) {
 				create.Fields = append(create.Fields, given)
 			}
 			if set == "" || set == models.SetLater {
-				update.Fields = append(update.Fields, fd)
+				change := fd
+				change.Moves = status.Moves[field]
+				update.Fields = append(update.Fields, change)
 			}
 		}
 	}
@@ -175,11 +179,6 @@ func (b *builder) enum(key string, r models.Resolved) string {
 	place, field, _ := strings.Cut(key, ".")
 	d, m, _ := strings.Cut(place, ":")
 	s := &Shape{Name: Pascal(d, m, field), Domain: d, Model: m, Field: field, Role: Values, Values: valuesOf(r)}
-	if access := models.AccessOf(b.f, d, m); access != models.AccessPrivate {
-		if status, err := models.StatusOf(b.f, d, m, b.cat); err == nil {
-			s.Moves = status.Moves[field]
-		}
-	}
 	b.enums[key] = s
 	return key
 }

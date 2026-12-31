@@ -470,7 +470,8 @@
             }
           },
           "status": {
-            "$ref": "#/components/schemas/InspectionsInspectionStatus"
+            "$ref": "#/components/schemas/InspectionsInspectionStatus",
+            "description": "From draft: finished. From finished: nothing."
           }
         },
         "additionalProperties": false
@@ -480,8 +481,7 @@
         "enum": [
           "draft",
           "finished"
-        ],
-        "description": "From draft: finished. From finished: nothing."
+        ]
       },
       "InspectionsAnswer": {
         "type": "object",

@@ -27,8 +27,11 @@ func scalar(t *catalog.Type) *jsonx.Object {
 	return out
 }
 
-func (w *writer) field(f shapes.Field) *jsonx.Object {
+func (w *writer) field(f shapes.Field, values map[string][]string) *jsonx.Object {
 	out, more := w.typ(f.Type, f.Nullable)
+	if f.Moves != nil {
+		out.Set("description", moves(f.Moves, values[f.Type.Ref]))
+	}
 	if f.ReadOnly {
 		out.Set("readOnly", true)
 	}
@@ -43,6 +46,20 @@ func (w *writer) field(f shapes.Field) *jsonx.Object {
 		}
 	}
 	return with(out, more)
+}
+
+// moves says what each of values may become. They are the field's, not the
+// enum's: a copy of an enum can have others.
+func moves(to map[string][]string, values []string) string {
+	said := make([]string, len(values))
+	for i, v := range values {
+		next := "nothing"
+		if len(to[v]) > 0 {
+			next = strings.Join(to[v], ", ")
+		}
+		said[i] = "From " + v + ": " + next + "."
+	}
+	return strings.Join(said, " ")
 }
 
 func with(out, more *jsonx.Object) *jsonx.Object {

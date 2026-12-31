@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/dufeut/scalars-db/internal/catalog"
 	"github.com/dufeut/scalars-db/internal/errs"
@@ -26,9 +25,12 @@ const refTo = "#/components/schemas/"
 func Write(title string, version int, all []*shapes.Shape, cat *catalog.Catalog) ([]byte, error) {
 	w := &writer{cat: cat, used: map[string]*catalog.Type{}}
 	schemas := jsonx.NewObject()
-	places := map[string]string{}
+	places, values := map[string]string{}, map[string][]string{}
 	for _, s := range all {
-		schemas.Set(s.Name, w.shape(s))
+		values[s.Name] = s.Values
+	}
+	for _, s := range all {
+		schemas.Set(s.Name, w.shape(s, values))
 		places[s.Name] = s.Place()
 	}
 	var names []string
@@ -111,29 +113,18 @@ func operation(all []*shapes.Shape) *jsonx.Object {
 	)
 }
 
-func (w *writer) shape(s *shapes.Shape) *jsonx.Object {
+// shape is the component of s; values are those of each enum's shape.
+func (w *writer) shape(s *shapes.Shape, values map[string][]string) *jsonx.Object {
 	if s.Role == shapes.Values {
-		values := make([]any, len(s.Values))
+		list := make([]any, len(s.Values))
 		for i, v := range s.Values {
-			values[i] = v
+			list[i] = v
 		}
-		out := object("type", "string", "enum", values)
-		if s.Moves != nil {
-			var said []string
-			for _, v := range s.Values {
-				to := strings.Join(s.Moves[v], ", ")
-				if to == "" {
-					to = "nothing"
-				}
-				said = append(said, "From "+v+": "+to+".")
-			}
-			out.Set("description", strings.Join(said, " "))
-		}
-		return out
+		return object("type", "string", "enum", list)
 	}
 	properties, required := object(), []any{}
 	for _, f := range s.Fields {
-		properties.Set(f.Name, w.field(f))
+		properties.Set(f.Name, w.field(f, values))
 		if f.Required {
 			required = append(required, f.Name)
 		}
@@ -142,7 +133,7 @@ func (w *writer) shape(s *shapes.Shape) *jsonx.Object {
 	if len(required) > 0 {
 		out.Set("required", required)
 	}
-	if s.Role != shapes.Row { // a row may get more fields later
+	if s.Role == shapes.Create || s.Role == shapes.Update { // what is read may get more fields later
 		out.Set("additionalProperties", false)
 	}
 	return out

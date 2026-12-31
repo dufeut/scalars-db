@@ -114,8 +114,11 @@ func TestShapesOfATable(t *testing.T) {
 	want(t, "read only", those(s["ShopOrderCreate"], func(f Field) bool { return f.ReadOnly }, false), "")
 	want(t, "nullable", those(s["ShopOrder"], func(f Field) bool { return f.Nullable }, false), "note created_by")
 	st := s["ShopOrderStatus"]
-	if !reflect.DeepEqual(st.Values, []string{"open", "paid"}) || !reflect.DeepEqual(st.Moves, map[string][]string{"open": {"paid"}}) || st.Field != "status" || st.Role != Values {
+	if !reflect.DeepEqual(st.Values, []string{"open", "paid"}) || st.Field != "status" || st.Role != Values {
 		t.Errorf("status: %+v", st)
+	}
+	if got := field(t, s["ShopOrderUpdate"], "status").Moves; !reflect.DeepEqual(got, map[string][]string{"open": {"paid"}}) {
+		t.Errorf("moves of status: %v", got)
 	}
 	if got := field(t, s["ShopOrder"], "status").Type; got.Kind != Ref || got.Ref != "ShopOrderStatus" {
 		t.Errorf("type of status: %+v", got)

@@ -261,7 +261,7 @@ writes one OpenAPI 3.1 file with the shapes of every model, so that nobody write
 | Shape | What it is |
 | --- | --- |
 | `ShopOrder` | the row as it is read |
-| `ShopOrderCreate` | what adds one: without fields that are `later` or `never`. Those with a default can be left out |
+| `ShopOrderCreate` | what adds one: without fields that are `later` or `never`. Those with a default can be left out, and so can `id`; with `--for tables` only if the project has `"id_default": "uuidv7"` |
 | `ShopOrderUpdate` | what changes one: without fields that are `once` or `never`. All can be left out |
 | `ShopOrderStatus` | the values of the enum `status` |
 

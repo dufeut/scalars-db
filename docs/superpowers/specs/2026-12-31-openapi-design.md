@@ -39,9 +39,9 @@ For a model `shop:order`:
 | Shape | Holds |
 | --- | --- |
 | `ShopOrder` | the row as it is read. Every field is there; a nullable one can be `null` |
-| `ShopOrderCreate` | without fields that are `later` or `never`. Those with a default or nullable are optional, and so is `id` |
+| `ShopOrderCreate` | without fields that are `later` or `never`. Those with a default or nullable are optional. So is `id`, but with `--for tables` only if the project has `id_default`: nobody else makes one |
 | `ShopOrderUpdate` | without `id` and fields that are `once` or `never`. All are optional |
-| `ShopOrderStatus` | the values of an enum field. A field that copies it uses the same one. `moves` are in its description |
+| `ShopOrderStatus` | the values of an enum field. A field that copies it uses the same one. `moves` are in the description of the field in `Update`, as a copy can have others |
 
 - With access `workspace`, `workspace_id` and `created_by` are in the row, marked `readOnly`, and never in the other two.
 - `shared` has no `Create` or `Update`, as nobody writes it through the API. `private` has no shape at all.

@@ -33,15 +33,14 @@ const (
 	Virtual  Role = "virtual"
 )
 
-// Shape is one type of the data. Values and Moves are for the role Values
-// only, and Field is then the enum's; Moves is nil when any change is allowed.
+// Shape is one type of the data. Values are for the role Values only, and Field
+// is then the enum's.
 type Shape struct {
 	Name, Domain, Model, Field string
 
 	Role   Role
 	Fields []Field
 	Values []string
-	Moves  map[string][]string
 }
 
 // Place is where the models file has it: "domain:model", or with a field.
@@ -55,12 +54,14 @@ func (s *Shape) Place() string {
 
 // Field is one field of a shape. Default is a string, json.Number or bool, nil
 // for none; Now says that it is the time of the request.
+// Moves, in what changes a row, are the values that each may become, nil for any.
 type Field struct {
 	Name                         string
 	Type                         Type
 	Required, Nullable, ReadOnly bool
 	Default                      any
 	Now                          bool
+	Moves                        map[string][]string
 
 	enum string // "domain:model.field" of the enum whose values it has, or ""
 }

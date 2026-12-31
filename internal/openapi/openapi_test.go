@@ -288,3 +288,39 @@ func TestDefaultWithAnExponent(t *testing.T) {
 		t.Errorf("the one of the int64 belongs in x-scalars:\n%s", doc)
 	}
 }
+
+// Two fields can have the same values and other moves.
+func TestMovesOfACopy(t *testing.T) {
+	const m = `{"$db":{"access":"workspace"},"a":{
+	 "o":{"status":{"type":"enum","values":["x","y"],"$db":{"default":"x","set":"later","moves":{"x":["y"]}}}},
+	 "p":{"st":{"type":"o.status","$db":{"default":"y","set":"later","moves":{"y":["x"]}}}},
+	 "log":{"was":"o.status"}}}`
+	all := components(t, text(t, m, shapes.ForModels))
+	at := func(name string) string {
+		v, _ := all.Get(name)
+		raw, err := jsonx.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	for name, part := range map[string]string{"AOUpdate": "From x: y. From y: nothing.", "APUpdate": "From x: nothing. From y: x."} {
+		if !strings.Contains(at(name), part) {
+			t.Errorf("%s doesn't say %q: %s", name, part, at(name))
+		}
+	}
+	for _, name := range []string{"AOStatus", "ALogUpdate", "AOCreate"} {
+		if strings.Contains(at(name), "From ") {
+			t.Errorf("%s says moves: %s", name, at(name))
+		}
+	}
+}
+
+// Who reads a row must not break when an embedded model in it gets a field.
+func TestEmbeddedMayGetMore(t *testing.T) {
+	doc := text(t, `{"a":{"e":{"$kind":"embedded","x":"string"},"m":{"e":"e"}}}`, shapes.ForModels)
+	const id = `"018f4b2c-9c1e-7a3b-8f2d-1a2b3c4d5e6f"`
+	try(t, doc, "AM", `{"id":`+id+`,"e":{"x":"a","later":1}}`, true)
+	try(t, doc, "AM", `{"id":`+id+`,"e":{}}`, false)
+	try(t, doc, "AMCreate", `{"e":{"x":"a"},"later":1}`, false)
+}
