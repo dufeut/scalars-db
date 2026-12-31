@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Fixed: `apply` and `attack` now check the issuer role too, not only the
+  signed-in role. In the sign-in-service setup every request runs as the
+  role named like the issuer (which is granted the signed-in role), so a
+  `BYPASSRLS` or a stray grant left on it -- including by another app that
+  shares the issuer on the server -- would have walked around the row rules
+  while both tools reported the database clean. `apply` refuses such an issuer
+  role (`api_not_prepared`) and `attack` reports it. A deployment whose tokens
+  name their own `role` has no issuer role and is unaffected.
+
 - Changed: a model's kind is written as `$kind`: `table` (the default), `embedded`
   (before: `"$value": true`), or the new `virtual`, for a model that is only
   checked and never stored. `set_model_kind` uses the same three words. Bundles

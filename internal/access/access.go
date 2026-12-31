@@ -135,14 +135,49 @@ func Ready(ctx context.Context, q Querier, s Settings) error {
 	if s.Issuer == "" || s.Audience == "" {
 		return errs.New(errs.APIIdentityMissing, "the project has access rules, so scalars-db needs to know whose tokens to trust and what this app is called in them; pass both the first time (--issuer, --audience)")
 	}
-	var why string
-	if err := q.QueryRow(ctx, notReady, s.UserRole).Scan(&why); err != nil {
-		return wrap("look at the signed-in role", err)
-	}
-	if why != "" {
+	if why, err := roleHazards(ctx, q, s.UserRole); err != nil {
+		return err
+	} else if why != "" {
 		return errs.New(errs.APINotPrepared, "access rules would not hold for the role %q: %s; the SQL that api-roles prints puts right what it can", s.UserRole, why)
 	}
+	// In the sign-in-service deployment PostgREST sets the request's role from
+	// the token's issuer (jwt-role-claim-key = iss), and api-roles grants the
+	// signed-in role to that issuer role. So the issuer role is the role every
+	// request runs as; a BYPASSRLS or a stray grant on it -- perhaps left by
+	// another app that shares the issuer on this server -- would get past every
+	// rule unseen. Check it whenever a role of that name exists; a gateway that
+	// mints its own "role" claim has none.
+	if s.Issuer != s.UserRole {
+		there, err := roleExists(ctx, q, s.Issuer)
+		if err != nil {
+			return err
+		}
+		if there {
+			if why, err := roleHazards(ctx, q, s.Issuer); err != nil {
+				return err
+			} else if why != "" {
+				return errs.New(errs.APINotPrepared, "access rules would not hold for the issuer role %q, which every request runs as: %s; the SQL that api-roles prints puts right what it can", s.Issuer, why)
+			}
+		}
+	}
 	return nil
+}
+
+// roleExists reports whether a role of this name is on the server.
+func roleExists(ctx context.Context, q Querier, role string) (bool, error) {
+	var there bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = $1)`, role).Scan(&there)
+	return there, wrap("look for a role", err)
+}
+
+// roleHazards lists, as one line, how role could walk around the row rules, or
+// "" when it is safe. notReady names each hazard with its place.
+func roleHazards(ctx context.Context, q Querier, role string) (string, error) {
+	var why string
+	if err := q.QueryRow(ctx, notReady, role).Scan(&why); err != nil {
+		return "", wrap("look at the role", err)
+	}
+	return why, nil
 }
 
 // RolesSQL is what somebody with the server's own login runs once in each

@@ -99,11 +99,36 @@ func inventory(ctx context.Context, tx pgx.Tx, s *physical.Schema, user string) 
 
 func (a *attack) inventory() error {
 	open, err := Inventory(a.ctx, a.tx, a.Schema, a.Settings.UserRole)
+	seen := map[[2]string]bool{}
 	for _, o := range open {
+		seen[[2]string{o.Kind, o.Name}] = true
 		a.find("the signed-in role", o.Kind, o.Name, "%s", o.What)
 	}
 	if err != nil {
 		return err
+	}
+	// Every request runs as the issuer-named role (PostgREST sets it from the
+	// token's iss), which is granted the signed-in role. A BYPASSRLS or a stray
+	// grant on it -- perhaps from another app that shares the issuer here -- gets
+	// past the rules while the signed-in role looks clean, so look at it too.
+	// What it reaches only by being the signed-in role is already reported above.
+	if iss := a.Settings.Issuer; iss != "" && iss != a.Settings.UserRole {
+		var there bool
+		if err := a.tx.QueryRow(a.ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = $1)`, iss).Scan(&there); err != nil {
+			return fmt.Errorf("attack: look for the issuer role: %w", err)
+		}
+		if there {
+			issOpen, err := inventory(a.ctx, a.tx, a.Schema, iss)
+			if err != nil {
+				return err
+			}
+			for _, o := range issOpen {
+				if seen[[2]string{o.Kind, o.Name}] {
+					continue
+				}
+				a.find("the issuer role", o.Kind, o.Name, "%s", strings.ReplaceAll(o.What, "the signed-in role", "the issuer role"))
+			}
+		}
 	}
 	// What was changed by hand may be open in a way that no try thinks of.
 	diffs, err := drift.Compare(a.ctx, a.tx, a.Schema, a.Settings.UserRole)

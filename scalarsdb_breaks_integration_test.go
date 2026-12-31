@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	scalarsdb "github.com/dufeut/scalars-db"
+	"github.com/dufeut/scalars-db/internal/access"
 	at "github.com/dufeut/scalars-db/internal/accesstest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -248,6 +249,46 @@ func TestBreakBypass(t *testing.T) {
 			exec(t, admin, `ALTER ROLE `+role+` BYPASSRLS`)
 			if res := attackDesk(t, pool, 1); !found(res.Findings, role, "role", "BYPASSRLS") || !found(res.Findings, `"public"."crm_customer"`, "read", "rows more") {
 				t.Error(show(res.Findings))
+			}
+		})
+	})
+}
+
+// In the sign-in-service deployment every request runs as the issuer-named
+// role, which is granted the signed-in role, not as the signed-in role itself.
+// A BYPASSRLS on it gets past the rules, so apply refuses it and attack reports
+// it, exactly as for the signed-in role (TestBreakBypass). A clean issuer role
+// raises nothing.
+func TestIssuerRoleIsChecked(t *testing.T) {
+	const user = "scalars_test_issrole"
+	const issuer = "scalars_test_issrole_iss"
+	onBoth(t, func(t *testing.T, env string) {
+		_, server := at.New(t, env) // outlives the database below
+		t.Cleanup(func() {
+			for _, r := range []string{issuer, user, user + "_anon"} {
+				_, _ = server.Exec(context.Background(), `DROP ROLE IF EXISTS `+pgx.Identifier{r}.Sanitize())
+			}
+		})
+		t.Run("", func(t *testing.T) {
+			ctx := context.Background()
+			pool, admin := at.New(t, env)
+			exec(t, admin, apiRoles(t, user, issuer))
+			job := deskJob(intp(1))
+			job.UserRole, job.Issuer = user, issuer
+			mustRun(t, pool, job)
+			s := access.Settings{UserRole: user, Issuer: issuer, Audience: at.Aud}
+			if err := access.Ready(ctx, pool, s); err != nil {
+				t.Fatalf("a clean issuer role should be ready: %v", err)
+			}
+			if clean := attackDesk(t, pool, 1); found(clean.Findings, issuer, "role", "") {
+				t.Errorf("a clean issuer role should raise nothing: %s", show(clean.Findings))
+			}
+			exec(t, admin, `ALTER ROLE `+pgx.Identifier{issuer}.Sanitize()+` BYPASSRLS`)
+			if err := access.Ready(ctx, pool, s); codeOf(err) != scalarsdb.APINotPrepared || !strings.Contains(err.Error(), issuer) {
+				t.Errorf("apply should refuse a BYPASSRLS issuer role, got %v", err)
+			}
+			if res := attackDesk(t, pool, 1); !found(res.Findings, issuer, "role", "BYPASSRLS") {
+				t.Errorf("attack missed a BYPASSRLS issuer role: %s", show(res.Findings))
 			}
 		})
 	})

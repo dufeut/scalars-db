@@ -15,6 +15,30 @@ previews the down SQL of a rollback to `To` without the lock or any write.
 The private product backend (`dufeut/scalars-backend`) imports this core;
 it needs a tagged release to depend on.
 
+**Security assessment (2026-12-30):** `docs/security/2026-12-30-assessment.md`.
+Adversarial read + scanners (Trivy, Gitleaks, govulncheck) + live probes behind
+PostgREST/Caddy. Verdict: the generated-RLS authorization model is sound —
+retain it, do not add OpenFGA/SpiceDB (an external PDP reintroduces the
+out-of-band-disagreement risk the "rules in Postgres" decision avoids).
+
+- Fixed here (F1): `access.Ready` and `attack` now check the **issuer role**, not
+  only the signed-in role. In the sign-in-service deployment PostgREST sets the
+  request's role from the token's `iss` (`jwt-role-claim-key = $$.iss`), and
+  `api-roles --issuer` grants the signed-in role to that issuer role — so the
+  issuer role is the live request role, yet `Ready`/`attack`/`drift` previously
+  inspected only `app_user`/`app_user_anon`. A `BYPASSRLS`/stray grant on it (or
+  from another app sharing the issuer on the server) bypassed RLS invisibly.
+  `Ready` now runs the `notReady` hazard check against the issuer role when one
+  exists (`roleHazards`/`roleExists`), and `attack` inventories it
+  (`internal/attack/inventory.go`), deduped so a clean issuer role is silent.
+  Regression: `TestIssuerRoleIsChecked` (pg16/pg18). `drift` is left alone on
+  purpose — role attributes aren't schema objects.
+- Not changed, documented as limits: F2 unthrottled `create_org` (mitigate at the
+  gateway, not the DB), F3 caller regex via `?col=match.` (measured: bounded by
+  `statement_timeout`; a compile-bomb is rejected by Postgres's `MaxAllocSize`,
+  no memory spike under 16-way concurrency), F4 token lifetime >1h (engine's job).
+  Roadmap in the report's §6.
+
 **Kinds of models (2026-12-28):** `$kind` is `table` (also when left out),
 `embedded` or `virtual`, as in scalars since 0.12.0 (`internal/models/kinds.go`). A
 virtual model builds nothing and takes no `$db`. `CheckKinds` refuses any other
