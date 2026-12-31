@@ -29,7 +29,7 @@ A row doesn't look the same everywhere, as the plan of the expenses app shows:
 | A link | `expense` | `expense_id` |
 | `int64`, `uint64`, `decimal`, `decimal128` | string, exact | number; still a string inside `jsonb` |
 | An embedded model stored as columns | an object | its columns |
-| A link with `many` | a list of ids | not in the row, only in `Details`: it is a table of its own |
+| A link with `many` | a list of ids | left out: it is a table of its own |
 
 ## The shapes
 
@@ -40,7 +40,6 @@ For a model `shop:order`:
 | `ShopOrder` | the row as it is read. Every field is there; a nullable one can be `null` |
 | `ShopOrderCreate` | without fields that are `later` or `never`. Those with a default or nullable are optional, and so is `id` |
 | `ShopOrderUpdate` | without `id` and fields that are `once` or `never`. All are optional |
-| `ShopOrderDetails` | the row, with the rows it links to and those that link to it |
 | `ShopOrderStatus` | the values of an enum field. A field that copies it uses the same one. `moves` are in its description |
 
 - With access `workspace`, `workspace_id` and `created_by` are in the row, marked `readOnly`, and never in the other two.
@@ -50,17 +49,6 @@ For a model `shop:order`:
 - An embedded model has one shape, and only if something in the file holds it, as `set` can't be inside it. A virtual one has one too.
 - **Names always start with the domain**, also when the model's name is the only one: a second domain must not rename the first's types.
   Two names that come out the same are refused, with a message that names both.
-
-### `Details`
-
-One more level and no further: it holds plain rows, never another `Details`, so it can't loop.
-
-- A link holds the row under the name of its field. With `--for tables` its `expense_id` stays beside it.
-- Rows that link here are a list under their model's name (`decision`), or one row or `null` if the link is `one` (`payment`).
-- If that name is taken, or several links come from the same model, it is `<model>_by_<link>`, and if that is taken too
-  `<domain>_<model>_by_<link>`.
-- Without links in either direction there is no `Details`: it would be the row.
-- The API must answer with these names. PostgREST can rename in the request.
 
 ### The types
 
@@ -85,6 +73,11 @@ One more level and no further: it holds plain rows, never another `Details`, so 
 nothing refers to then keep them all. Its description says that it is a list of the models and not an address of the API.
 
 ## Not part of it
+
+**A row with its linked rows** (`Details`), dropped by the owner on 2026-12-31 as fragile. Its names would be made up here, an API would have to
+answer with the same ones, and a second link between two models would rename a field. Whoever needs one joins the shapes in a line of their
+own code, as `ExpensesExpense & { decision: ExpensesDecision[] }`; `x-scalars` says where each link leads. It can be added later without
+changing any other shape.
 
 Real endpoints, filters, sorting, pages and errors (each engine has its own), code for any language, YAML, and settings in `$db`: this
 only reads those there are.
