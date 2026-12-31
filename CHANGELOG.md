@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Added: `openapi` writes the models as OpenAPI 3.1: the row, what adds one and what changes one, for an API of your own or, with
+  `--for tables`, as PostgREST and Hasura send them. New error `same_name`; in Go, `scalarsdb.OpenAPI`.
+
 ## 0.3.0 (2026-12-30)
 
 - Fixed: `apply` and `attack` now check the issuer role too, not only the

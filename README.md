@@ -1,7 +1,8 @@
 # scalars-db
 
 Applies Schema Studio `scalars-migrations/1` bundles to a UTF-8 database on Postgres 16 or newer.
-It does migrations only: no introspection, no code generation, no sign-in.
+It does migrations: no introspection, no code generation, no sign-in. It also writes
+the models as [OpenAPI](#the-models-as-openapi), from which other tools make code and docs.
 With `access` in the models, the database also keeps workspaces apart and
 people to their roles: [docs/access.md](docs/access.md).
 `id_default: uuidv7` emits `DEFAULT uuidv7()`, which needs Postgres 18; on an
@@ -37,6 +38,7 @@ With Go:
     scalars-db plan-rollback <bundle> --to <n>    print the SQL rollback to version n would run
     scalars-db drift         <bundle>             show what was changed in the database by hand
     scalars-db check         <bundle>             verify the bundle; no database needed
+    scalars-db openapi       <bundle>             write the models as OpenAPI; no database needed
 
 For projects with access rules ([docs/access.md](docs/access.md)):
 
@@ -78,12 +80,13 @@ Flags:
 | Flag | Meaning |
 | --- | --- |
 | `--db <url>` | Postgres URL; default `$SCALARS_DB_URL`. Needed by `apply`, `rollback`, `status`, `plan-rollback`, `drift`; optional for `plan` (offline without it, so with no row counts) |
-| `--to <n>` | target version; required by `rollback` and `plan-rollback` |
+| `--to <n>` | target version; required by `rollback` and `plan-rollback`. For `openapi`, the version of the models (default the last) |
 | `--confirm-destroy` | allow destructive revisions: steps marked destructive, or SQL that drops a table, column or type or changes a column's type (a column whose data moves elsewhere first does not count, nor does what the revision itself added) |
 | `--skip-scalars` | do not install the scalars schema; only check that a `scalars` schema exists (its version is not checked: `scalars.sql` has no version marker) |
 | `--lock-timeout <d>` | wait this long for a connection and for another run on the database (default `30s`) |
 | `--table-lock-timeout <d>` | how long each statement waits for a table or row lock held by other work before the run fails with `table_locked` (default `5s`) |
 | `--user-role <r>`, `--issuer <url>`, `--audience <name>` | access rules: who may come in; needed by the first `apply` |
+| `--for models\|tables`, `--out <file>` | `openapi` only: whose view of the data, and where to write it (default stdout) |
 | `--json` | print the result as JSON on stdout |
 
 `--json` prints `{"action", "current", "revisions": [{"version", "revision",
@@ -249,6 +252,38 @@ in the `$db` of a model and its fields say so (`add`, `change`, `delete`, `then`
 [docs/access.md](docs/access.md#rules-on-a-status), also for what stays a trigger of your own.
 `last_change` on a field holds when, or by whom, other fields of its row were last changed; the time needs no access rules.
 
+## The models as OpenAPI
+
+    scalars-db openapi shop.migrations.json --out openapi.json
+
+writes one OpenAPI 3.1 file with the shapes of every model, so that nobody writes them again by hand. A model `shop:order` gives:
+
+| Shape | What it is |
+| --- | --- |
+| `ShopOrder` | the row as it is read |
+| `ShopOrderCreate` | what adds one: without fields that are `later` or `never`. Those with a default can be left out |
+| `ShopOrderUpdate` | what changes one: without fields that are `once` or `never`. All can be left out |
+| `ShopOrderStatus` | the values of the enum `status` |
+
+Embedded and virtual models have one shape. `shared` models have only the row, as nobody writes them through the API, and `private` ones have
+none. Names always start with the domain, so a new domain never renames a type. If two models give the same name, the command says which
+(`same_name`).
+
+A row looks different depending on who sends it. `--for` says which one the file describes:
+
+| | `--for models` (default) | `--for tables` |
+| --- | --- | --- |
+| For | an API of your own, which validates with scalars | PostgREST, and Hasura with its default names |
+| A link | `customer` | `customer_id` |
+| `int64`, `uint64`, `decimal`, `decimal128` | text, exact | number |
+| Bytes, `duration`, `time` | as scalars writes them | text as Postgres writes it |
+| An embedded model stored as columns | an object | its columns |
+| A link with `many` | a list of ids | left out: it is a table of its own |
+
+`x-scalars` has what OpenAPI has no word for: the type's name, where a link leads, a limit on a number that is text. The file describes the data,
+not an API: its one operation, `GET /schemas`, only lists the shapes, as some generators drop what nothing refers to. Rows with their linked
+rows aren't in it, because each API names those in its own way: join the shapes in your code.
+
 ## Errors
 
 Errors print as `error[<code>]: <message>`, with `  --> revision <n>` on a
@@ -259,7 +294,7 @@ second line when the error belongs to a revision. Codes: `invalid_bundle`,
 `ahead_of_bundle`, `ahead_of_target`, `rollback_beyond_bundle`,
 `partial_revision`, `destructive_not_confirmed`, `backfill_required`,
 `duplicate_values`, `outside_limits`, `enum_value_removed`, `unsupported_server`, `lock_timeout`,
-`table_locked`, `sql_failed`; with access rules also `api_role_missing`,
+`table_locked`, `sql_failed`, and from `openapi` `same_name`; with access rules also `api_role_missing`,
 `api_identity_missing`, `api_not_prepared`, `server_too_old`, `invalid_roles`,
 `role_in_use`, `attack_needs_empty`, `attack_needs_sample`,
 `front_needs_an_answer` and `access_needs_empty_table`.

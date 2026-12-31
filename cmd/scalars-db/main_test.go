@@ -276,3 +276,37 @@ func TestCheckWarns(t *testing.T) {
 		t.Errorf("exit %d, %s", code, out)
 	}
 }
+
+func TestOpenAPICommand(t *testing.T) {
+	code, out, errs := exec(t, "openapi", sample)
+	if code != 0 || !strings.HasPrefix(out, "{\n  \"openapi\": \"3.1.0\"") || errs != "" {
+		t.Fatalf("exit %d, stderr %q, stdout %.80q", code, errs, out)
+	}
+	path := filepath.Join(t.TempDir(), "openapi.json")
+	if code, printed, errs := exec(t, "openapi", sample, "--out", path); code != 0 || printed != "" {
+		t.Fatalf("exit %d: %s%s", code, printed, errs)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != out {
+		t.Errorf("--out writes something else: %v", err)
+	}
+	_, tables, _ := exec(t, "openapi", sample, "--for", "tables")
+	if tables == out || tables == "" {
+		t.Error("--for tables changes nothing")
+	}
+	if _, early, errs := exec(t, "openapi", sample, "--to", "2"); !strings.Contains(early, `"version": "2"`) {
+		t.Errorf("--to 2: %s", errs)
+	}
+	for _, c := range []struct {
+		code int
+		args []string
+	}{
+		{2, []string{"openapi", sample, "--for", "hasura"}},
+		{2, []string{"openapi"}},
+		{1, []string{"openapi", "no-such-file.json"}},
+		{1, []string{"openapi", sample, "--to", "9"}},
+	} {
+		if code, printed, errs := exec(t, c.args...); code != c.code || printed != "" || errs == "" {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", c.args, code, printed, errs)
+		}
+	}
+}
