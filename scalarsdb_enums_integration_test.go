@@ -432,3 +432,47 @@ func TestEnumWays(t *testing.T) {
 		})
 	}
 }
+
+// A connection that a program keeps open remembers its statements, and with them
+// the type of a value. A type that was made again since isn't the one they know.
+func TestEnumTypeOnAKeptConnection(t *testing.T) {
+	two := func(add, remove string) []byte { return upDown(`{"m":{"o":"string"}}`, steps(add), steps(remove)) }
+	again := func(add, remove string) []byte {
+		in, out := steps(add), steps(remove)
+		return bundletest.Make("def", [2]string{steps(addD(`{"m":{"o":"string"}}`)), steps(dropD(`{"m":{"o":"string"}}`))}, [2]string{in, out}, [2]string{out, in}, [2]string{in, out})
+	}
+	s, def := enumField(`"a","b"`, ""), enumField(`"a","b"`, `,"$db":{"default":"a"}`)
+	for name, c := range map[string]struct {
+		raw  []byte
+		runs int
+	}{
+		"filled in, in runs":    {two(field("add", "s", s, `,"backfill":"a"`), field("remove", "s", s, "")), 3},
+		"filled in, in one run": {again(field("add", "s", s, `,"backfill":"a"`), field("remove", "s", s, `,"backfill":"a"`)), 1},
+		"with a default":        {two(field("add", "s", def, `,"backfill":"a"`), field("remove", "s", def, "")), 3},
+		"a default, in one run": {again(field("add", "s", def, `,"backfill":"a"`), field("remove", "s", def, `,"backfill":"a"`)), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			eachServer(t, func(t *testing.T, pool *pgxpool.Pool) {
+				cfg := pool.Config()
+				cfg.MaxConns = 1
+				kept, err := pgxpool.NewWithConfig(context.Background(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer kept.Close()
+				mustRun(t, pool, apply(c.raw, intp(1)))
+				exec(t, pool, `INSERT INTO d_m (id, o) VALUES (`+v7+`, 'x')`)
+				for i := range c.runs {
+					if i > 0 {
+						mustRun(t, kept, rollback(c.raw, 1))
+					}
+					mustRun(t, kept, confirmed(c.raw, nil))
+				}
+				if n := count(t, pool, `SELECT count(*) FROM d_m WHERE s = 'a'`); n != 1 {
+					t.Errorf("%d rows were filled in", n)
+				}
+				noDrift(t, pool, c.raw)
+			})
+		})
+	}
+}

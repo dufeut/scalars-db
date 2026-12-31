@@ -532,7 +532,7 @@ func (r *runner) probe(ctx context.Context, u *unit) error {
 		}
 		arg := bindArgs([]any{p.Arg})
 		if p.Default {
-			arg = nil
+			arg = bindArgs(nil)
 		}
 		if p.Cast != "" {
 			if _, err := r.db.Exec(ctx, p.Cast, arg...); err != nil {
@@ -546,7 +546,7 @@ func (r *runner) probe(ctx context.Context, u *unit) error {
 		}
 		if p.Default && p.Valid != "" {
 			var ok bool
-			if err := r.db.QueryRow(ctx, p.Valid).Scan(&ok); err != nil {
+			if err := r.db.QueryRow(ctx, p.Valid, arg...).Scan(&ok); err != nil {
 				return stmtErr(ctx, u.version, sqlplan.Statement{SQL: p.Valid}, err)
 			}
 			if !ok {
@@ -699,10 +699,14 @@ func batch(ctx context.Context, e querier, st sqlplan.Statement) (n, undone int6
 }
 
 // bindArgs maps plan arguments to what pgx binds: the SQL casts each one
-// ($1::<type>), so a JSON number and JSON text go as their text.
+// ($1::<type>), so a JSON number and JSON text go as their text. First goes that
+// pgx must not remember the statement: it would keep the type of a value, which a
+// revision may drop and make again, under the same name, before the next use.
 func bindArgs(args []any) []any {
-	out := make([]any, len(args))
+	out := make([]any, len(args)+1)
+	out[0] = pgx.QueryExecModeDescribeExec
 	for i, a := range args {
+		i++
 		switch x := a.(type) {
 		case json.Number:
 			out[i] = x.String()
