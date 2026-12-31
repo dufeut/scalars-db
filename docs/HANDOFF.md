@@ -59,8 +59,9 @@ hand, remove the link first.
   between the steps nothing guards them; the others stay. Postgres itself drops a check with a column that is in it, without a word.
 - Counting compares as text: an enum type asked for a value that the same revision adds would be an error.
 - `attack` drops these checks in its own transaction, which is undone: they say what goes together, not who may do what. Its inventory notices a missing one before that.
-- Known, older, not about this: a connection kept open that filled in a column of an enum type fails (`cache lookup failed for type`) when a later
-  run on it fills in the same column after the type was dropped and made again. `pgx` keeps the prepared statement. The command line opens a new connection for each run.
+- Fixed since, older: filling in a field of an enum type failed (`cache lookup failed for type`) when the same connection had done so before the type was
+  dropped and made again, in an earlier run or an earlier version of the same run. `pgx` kept the prepared statement; statements with values of the
+  models are no longer kept (`bindArgs`, `TestEnumTypeOnAKeptConnection`).
 
 **Unique fields (2026-12-28):** `"$db": {"unique": [...]}` on a model
 (`internal/models/unique.go`; README, "Unique fields").
