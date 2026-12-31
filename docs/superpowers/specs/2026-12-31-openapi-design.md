@@ -1,6 +1,6 @@
 # The models as OpenAPI
 
-2026-12-31. **Waiting for the owner's approval.** Nothing is built.
+2026-12-31. **Approved by the owner on 2026-12-31.** Nothing is built yet.
 
 ## Why
 
@@ -46,7 +46,8 @@ For a model `shop:order`:
 - With access `workspace`, `workspace_id` and `created_by` are in the row, marked `readOnly`, and never in the other two.
 - `shared` has no `Create` or `Update`, as nobody writes it through the API. `private` has no shape at all.
 - A shape without fields is left out: a `payment` whose fields are all `once` has no `Update`.
-- An embedded model has one shape, as `set` can't be inside it. A virtual one has one too.
+- Fields that the database fills by itself (`since`, `last_change`) count as `never`, also in a project without access rules.
+- An embedded model has one shape, and only if something in the file holds it, as `set` can't be inside it. A virtual one has one too.
 - **Names always start with the domain**, also when the model's name is the only one: a second domain must not rename the first's types.
   Two names that come out the same are refused, with a message that names both.
 
@@ -56,7 +57,9 @@ One more level and no further: it holds plain rows, never another `Details`, so 
 
 - A link holds the row under the name of its field. With `--for tables` its `expense_id` stays beside it.
 - Rows that link here are a list under their model's name (`decision`), or one row or `null` if the link is `one` (`payment`).
-- If that name is taken, or several links come from the same model, it is `<model>_by_<link>`.
+- If that name is taken, or several links come from the same model, it is `<model>_by_<link>`, and if that is taken too
+  `<domain>_<model>_by_<link>`.
+- Without links in either direction there is no `Details`: it would be the row.
 - The API must answer with these names. PostgREST can rename in the request.
 
 ### The types
@@ -65,6 +68,16 @@ One more level and no further: it holds plain rows, never another `Details`, so 
 - What OpenAPI has a word for uses it: `default`, `enum`, `maxLength`, `minimum`, `readOnly`.
 - `x-scalars` has the rest: the type's name, the target of a link (`to`, `many`, `one`), and limits without a word of their own, such
   as `gt` on an `int64` that is a string. No SQL types, indexes or rules.
+- `info` has `"x-scalars": { "format": 1 }`. Adding a key keeps the number; changing what one means raises it.
+
+## To last
+
+- **The shapes are worked out apart from the writing of OpenAPI**: first plain Go values for every shape and field, then one writer. If
+  another standard takes OpenAPI's place, only the writer changes. No plugins.
+- **Exact numbers are strings** unless the engine sends numbers, as JSON readers turn those into floating point. The file says what arrives.
+- The models don't follow the conventions of PostgREST or Hasura. What differs is in `--for tables`, and nowhere else.
+- Later, and apart from this: PostgREST may send exact strings through its domain representations (casts from `scalars.int64` to
+  `json`). Not tried.
 
 ## The one operation
 
@@ -90,13 +103,14 @@ only reads those there are.
 
 - Golden files of `expenses`, `inspections` and `tickets`, for both values of `--for`.
 - Every golden file is checked against the official JSON Schema of OpenAPI 3.1.
-- Examples made for a row, `Create` and `Update` pass the shape, and one with a field too many or too few doesn't.
+- Examples made for a row, `Create` and `Update` pass the shape, and one with a required field too few doesn't. A field too many is
+  refused in `Create` and `Update` only: a row may get new fields later, and who reads it must not break.
 - With `--for tables`: the columns of each shape are those of the planned tables, and `Create` and `Update` those of the grants. An
   integration test compares a row that PostgREST answers.
 - By hand, once: TypeScript, Python, Go and Swift generated from `expenses`. Some generators support 3.1 only in part; the docs will say
   which worked. If an important one doesn't, the version is a question for the owner.
 
-## Calls made while writing, to check
+## Calls made while writing, approved with the design
 
 1. `--for` replaces the `--big-numbers` option that was discussed: links and embedded models differ too, not only numbers.
 2. The operation refers to every shape, not only to the main ones, or some generators would drop `Create` and `Update`.
