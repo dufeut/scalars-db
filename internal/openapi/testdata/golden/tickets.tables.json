@@ -80,7 +80,7 @@
         "type": "object",
         "properties": {
           "id": {
-            "$ref": "#/components/schemas/UuidV7",
+            "$ref": "#/components/schemas/ScalarUuidV7",
             "readOnly": true
           },
           "title": {
@@ -110,7 +110,7 @@
           "solved_at": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/DateTime"
+                "$ref": "#/components/schemas/ScalarDateTime"
               },
               {
                 "type": "null"
@@ -119,11 +119,11 @@
             "readOnly": true
           },
           "created_at": {
-            "$ref": "#/components/schemas/DateTime",
+            "$ref": "#/components/schemas/ScalarDateTime",
             "readOnly": true
           },
           "workspace_id": {
-            "$ref": "#/components/schemas/Uuid",
+            "$ref": "#/components/schemas/ScalarUuid",
             "readOnly": true
           },
           "created_by": {
@@ -151,7 +151,7 @@
         "type": "object",
         "properties": {
           "id": {
-            "$ref": "#/components/schemas/UuidV7"
+            "$ref": "#/components/schemas/ScalarUuidV7"
           },
           "title": {
             "type": "string"
@@ -225,11 +225,11 @@
         "type": "object",
         "properties": {
           "id": {
-            "$ref": "#/components/schemas/UuidV7",
+            "$ref": "#/components/schemas/ScalarUuidV7",
             "readOnly": true
           },
           "ticket_id": {
-            "$ref": "#/components/schemas/UuidV7",
+            "$ref": "#/components/schemas/ScalarUuidV7",
             "x-scalars": {
               "type": "link",
               "to": "tickets:ticket"
@@ -245,11 +245,11 @@
             "type": "boolean"
           },
           "created_at": {
-            "$ref": "#/components/schemas/DateTime",
+            "$ref": "#/components/schemas/ScalarDateTime",
             "readOnly": true
           },
           "workspace_id": {
-            "$ref": "#/components/schemas/Uuid",
+            "$ref": "#/components/schemas/ScalarUuid",
             "readOnly": true
           },
           "created_by": {
@@ -274,10 +274,10 @@
         "type": "object",
         "properties": {
           "id": {
-            "$ref": "#/components/schemas/UuidV7"
+            "$ref": "#/components/schemas/ScalarUuidV7"
           },
           "ticket_id": {
-            "$ref": "#/components/schemas/UuidV7",
+            "$ref": "#/components/schemas/ScalarUuidV7",
             "x-scalars": {
               "type": "link",
               "to": "tickets:ticket"
@@ -312,7 +312,7 @@
         },
         "additionalProperties": false
       },
-      "DateTime": {
+      "ScalarDateTime": {
         "format": "date-time",
         "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$",
         "type": "string",
@@ -322,7 +322,7 @@
           "type": "date_time"
         }
       },
-      "Uuid": {
+      "ScalarUuid": {
         "format": "uuid",
         "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
         "type": "string",
@@ -332,7 +332,7 @@
           "type": "uuid"
         }
       },
-      "UuidV7": {
+      "ScalarUuidV7": {
         "format": "uuid",
         "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
         "type": "string",

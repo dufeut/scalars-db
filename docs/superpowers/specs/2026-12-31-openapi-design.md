@@ -1,6 +1,6 @@
 # The models as OpenAPI
 
-2026-12-31. **Approved by the owner on 2026-12-31.** Nothing is built yet.
+2026-12-31. **Approved by the owner on 2026-12-31.** Built the same day.
 
 ## Why
 
@@ -28,6 +28,7 @@ A row doesn't look the same everywhere, as the plan of the expenses app shows:
 | For | an API of your own, which validates with `scalars` | PostgREST, and Hasura with its default names |
 | A link | `expense` | `expense_id` |
 | `int64`, `uint64`, `decimal`, `decimal128` | string, exact | number; still a string inside `jsonb` |
+| Bytes, `duration`, `time` | as `scalars` writes them | text as Postgres writes it, without a pattern |
 | An embedded model stored as columns | an object | its columns |
 | A link with `many` | a list of ids | left out: it is a table of its own |
 
@@ -52,7 +53,8 @@ For a model `shop:order`:
 
 ### The types
 
-- A type with a pattern or a list of values (`Country`, `Email`) is in the file once and referred to. Plain ones are written in place.
+- A type with a pattern or a list of values (`ScalarCountry`, `ScalarEmail`) is in the file once and referred to. Without the
+  prefix, generators have to rename a `Date` or an `Int64`, which their languages have already. Plain ones are written in place.
 - What OpenAPI has a word for uses it: `default`, `enum`, `maxLength`, `minimum`, `readOnly`.
 - `x-scalars` has the rest: the type's name, the target of a link (`to`, `many`, `one`), and limits without a word of their own, such
   as `gt` on an `int64` that is a string. No SQL types, indexes or rules.

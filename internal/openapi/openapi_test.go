@@ -268,13 +268,13 @@ func TestKinds(t *testing.T) {
 func TestNothing(t *testing.T) { valid(t, text(t, `{}`, shapes.ForModels)) }
 
 func TestNameOfAType(t *testing.T) {
-	v, _ := jsonx.Decode([]byte(`{"country":{"alpha3":{"code":"country_alpha3"}}}`))
+	v, _ := jsonx.Decode([]byte(`{"scalar":{"country":{"code":"country"}}}`))
 	cat := catalog.Default()
 	all, err := shapes.Build(v.(*jsonx.Object), shapes.ForModels, cat)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Write("x", 1, all, cat); err == nil || !strings.Contains(err.Error(), "country:alpha3") {
+	if _, err := Write("x", 1, all, cat); err == nil || !strings.Contains(err.Error(), "scalar:country") {
 		t.Errorf("a model with the name of a type: %v", err)
 	}
 }

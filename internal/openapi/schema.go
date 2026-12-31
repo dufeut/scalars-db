@@ -142,7 +142,7 @@ func (w *writer) typ(t shapes.Type, nullable bool) (out, more *jsonx.Object) {
 func (w *writer) once(name string) *jsonx.Object {
 	typ, _ := w.cat.Lookup(name)
 	w.used[typ.Name] = typ
-	return ref(shapes.Pascal(typ.Name))
+	return ref(component(typ.Name))
 }
 
 // orNull lets s be null too.

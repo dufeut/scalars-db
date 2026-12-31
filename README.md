@@ -284,6 +284,15 @@ A row looks different depending on who sends it. `--for` says which one the file
 not an API: its one operation, `GET /schemas`, only lists the shapes, as some generators drop what nothing refers to. Rows with their linked
 rows aren't in it, because each API names those in its own way: join the shapes in your code.
 
+Code that these made of it compiles (2026-12-31). The TypeScript and Python code also refuses a new row without a required field:
+
+| Language | Tool |
+| --- | --- |
+| TypeScript | `openapi-typescript` 7.13.0, with `--default-non-nullable false`, or fields with a default must be given |
+| Python | `openapi-generator` 7.30.0-SNAPSHOT, `-g python` |
+| Go | `oapi-codegen` v2, `-generate types` |
+| Swift | `openapi-generator` 7.30.0-SNAPSHOT, `-g swift6` |
+
 ## Errors
 
 Errors print as `error[<code>]: <message>`, with `  --> revision <n>` on a

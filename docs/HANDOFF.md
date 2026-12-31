@@ -18,6 +18,14 @@ it is frozen since 2026-12-30, on a commit from before `v0.3.0`. When work on it
 **No new settings for now (2026-12-30).** Next is one real app on `v0.3.0`, with real users and data, through several changes of its
 models and a rollback. Fix what that finds; a new setting waits until a second app needs it.
 
+**The models as OpenAPI (2026-12-31):** `scalars-db openapi`, README "The models as OpenAPI"; design in
+`docs/superpowers/specs/2026-12-31-openapi-design.md`. `internal/shapes` works out the shapes, `internal/openapi` writes them, so another format
+needs only another writer. It reads `$db` and adds no setting. Rows with their linked rows (`Details`) were dropped on purpose: their names
+would be made up here. After a change: `go test ./internal/openapi -run Golden -update` and review the diff.
+
+- Open: with `--for tables`, a link with `many` isn't in the file. No app of the owner's has one yet.
+- Not tried: PostgREST could send `int64` and `decimal` as exact text through its domain representations (casts to `json` in `scalars.sql`).
+
 **Security assessment (2026-12-30):** `docs/security/2026-12-30-assessment.md`.
 Adversarial read + scanners (Trivy, Gitleaks, govulncheck) + live probes behind
 PostgREST/Caddy. Verdict: the generated-RLS authorization model is sound —

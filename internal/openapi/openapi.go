@@ -37,11 +37,11 @@ func Write(title string, version int, all []*shapes.Shape, cat *catalog.Catalog)
 	}
 	slices.Sort(names)
 	for _, name := range names {
-		component := shapes.Pascal(name)
-		if place, ok := places[component]; ok {
-			return nil, errs.New(errs.SameName, "%s and the type %s both give the name %s: rename the model", place, name, component)
+		as := component(name)
+		if place, ok := places[as]; ok {
+			return nil, errs.New(errs.SameName, "%s and the type %s both give the name %s: rename the model", place, name, as)
 		}
-		schemas.Set(component, scalar(w.used[name]))
+		schemas.Set(as, scalar(w.used[name]))
 	}
 	doc := object(
 		"openapi", "3.1.0",
@@ -69,6 +69,10 @@ func object(pairs ...any) *jsonx.Object {
 	}
 	return o
 }
+
+// component is the name of a type that is written once. Many languages have a
+// Date or an Int64 of their own.
+func component(typ string) string { return shapes.Pascal("scalar", typ) }
 
 func ref(name string) *jsonx.Object { return object("$ref", refTo+name) }
 
