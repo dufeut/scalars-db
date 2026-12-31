@@ -13,7 +13,10 @@ Plan and PlanRollback report per revision whether it needs ConfirmDestroy
 previews the down SQL of a rollback to `To` without the lock or any write.
 
 The private product backend (`dufeut/scalars-backend`) imports this core;
-it needs a tagged release to depend on.
+it is frozen since 2026-12-30, on a commit from before `v0.3.0`. When work on it starts again, move it to that tag.
+
+**No new settings for now (2026-12-30).** Next is one real app on `v0.3.0`, with real users and data, through several changes of its
+models and a rollback. Fix what that finds; a new setting waits until a second app needs it.
 
 **Security assessment (2026-12-30):** `docs/security/2026-12-30-assessment.md`.
 Adversarial read + scanners (Trivy, Gitleaks, govulncheck) + live probes behind
@@ -220,7 +223,7 @@ are attached to"; why in `docs/superpowers/specs/2026-12-30-linked-rows-design.m
    - Closed: the page says that a `CHECK` of one's own is a difference for `drift`, and when a trigger that adds rows gives `sign_in`.
    - Closed: a row that is seen only through what links to it, such as an attached file ("Linked rows" above). Tried with that app, the first one
      and invented tickets: one line in the roles file each, all checks pass. What it doesn't say: the files of a reply to one's own ticket (2 below).
-   - Open, not said by the settings, and common: a field required because of another.
+   - Closed: a field required because of another ("Fields that depend on another" above).
 1. Studio carries these settings since 2026-12-29; `contract/db-cases.json` holds both to the same verdicts. A new rule needs cases there.
 2. Whose the linked row is, beyond `"others"`: who asked sees the public replies to their own ticket.
 3. Studio's side of access; `api-gateway`. More ideas: `docs/research/2026-12-29-ideas-to-take.md`.

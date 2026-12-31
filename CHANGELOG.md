@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-30)
 
 - Fixed: `apply` and `attack` now check the issuer role too, not only the
   signed-in role. In the sign-in-service setup every request runs as the
@@ -54,6 +54,14 @@
   warns of a status that nothing leads to. `drift` needs `CREATE` on the database in a project that has them.
 - Changed: a value can be taken out of an enum, by `apply` and by `rollback`, when no row has it.
   `enum_value_removed` now says that some rows still do, and how many.
+- Added: `required_when` and `only_when` in the `$db` of a nullable field: it must be filled in, or stay empty, depending on
+  other fields of the same row. `apply` and `rollback` look for rows that don't fit first (`outside_limits`). See the README,
+  "Fields that depend on another".
+- Added: `"read": "linked"` in the roles file: a person sees the rows that a row they may read links to, such as an attached
+  file, and their own. In every project with access rules, a new link to a row that the person doesn't see is refused.
+  See `docs/access.md`.
+- Fixed: filling in a field of an enum type failed (`cache lookup failed for type`) when the type had been dropped and made
+  again on the same connection.
 - Fixed: a field that is only `"link"`, without a target, crashed `check`. It is
   refused.
 - Changed: installs scalars 0.14.0. An `email` column refuses capitals.
