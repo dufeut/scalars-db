@@ -244,8 +244,13 @@ A test whose URL is unset is skipped. Each test makes its own database and
 drops it. CI runs the same against `postgres:16` and `postgres:18`.
 
 Fault injection and known issues: `docs/resilience/README.md`,
-`scripts/stress.sh`. Its last run (2026-12-29) ended in FAIL on two tests of `scalars-backend`, `TestIdlePoolClosed/pg16` and
-`TestHoldServerHangs/pg18`: both measure time while everything runs at once, and pass alone. `--race` wasn't run since the rules on a status.
+`scripts/stress.sh`. Before `v0.3.0` (2026-12-30) `--race` found no race and passed here. In `scalars-backend` five tests of its
+commands fail under `--race`, as they take the server `pg16` for a remote one without TLS; with the servers as `localhost` they pass.
+The run without `--race` wasn't repeated; its crash test and Studio part were run by themselves, and pass.
+
+From Windows the whole integration suite can fail with `no connection to the database within 30s`, in other tests each time (1, 11 and 12 of them
+that day). The same suite passed in CI, and against the same servers from a `golang:1.26` container on the network `scalars-db_default`, with
+`pg16:5432` and `pg18:5432` in the URLs. So it is probably the way from Windows into Docker; the exact cause isn't known. Run it in such a container.
 
 ## Releasing
 
