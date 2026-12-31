@@ -1,0 +1,677 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "test",
+    "version": "1",
+    "x-scalars": {
+      "format": 1
+    }
+  },
+  "paths": {
+    "/schemas": {
+      "get": {
+        "operationId": "getSchemas",
+        "summary": "Every shape of the models",
+        "description": "Not an address of the API. It lists the models, so that tools find them all.",
+        "responses": {
+          "200": {
+            "description": "The shapes, by domain and model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "expenses": {
+                      "type": "object",
+                      "properties": {
+                        "expense": {
+                          "type": "object",
+                          "properties": {
+                            "row": {
+                              "$ref": "#/components/schemas/ExpensesExpense"
+                            },
+                            "create": {
+                              "$ref": "#/components/schemas/ExpensesExpenseCreate"
+                            },
+                            "update": {
+                              "$ref": "#/components/schemas/ExpensesExpenseUpdate"
+                            },
+                            "values": {
+                              "type": "object",
+                              "properties": {
+                                "category": {
+                                  "$ref": "#/components/schemas/ExpensesExpenseCategory"
+                                },
+                                "status": {
+                                  "$ref": "#/components/schemas/ExpensesExpenseStatus"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "decision": {
+                          "type": "object",
+                          "properties": {
+                            "row": {
+                              "$ref": "#/components/schemas/ExpensesDecision"
+                            },
+                            "create": {
+                              "$ref": "#/components/schemas/ExpensesDecisionCreate"
+                            },
+                            "values": {
+                              "type": "object",
+                              "properties": {
+                                "decision": {
+                                  "$ref": "#/components/schemas/ExpensesDecisionDecision"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "payment": {
+                          "type": "object",
+                          "properties": {
+                            "row": {
+                              "$ref": "#/components/schemas/ExpensesPayment"
+                            },
+                            "create": {
+                              "$ref": "#/components/schemas/ExpensesPaymentCreate"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ExpensesExpense": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UuidV7",
+            "readOnly": true
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "spent_on": {
+            "$ref": "#/components/schemas/Date"
+          },
+          "category": {
+            "$ref": "#/components/schemas/ExpensesExpenseCategory"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "format": "int64",
+            "exclusiveMinimum": 0,
+            "x-scalars": {
+              "type": "int64"
+            }
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExpensesExpenseStatus"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/DateTime",
+            "readOnly": true
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/Uuid",
+            "readOnly": true
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "spent_on",
+          "category",
+          "amount_cents",
+          "currency",
+          "comment",
+          "status",
+          "created_at",
+          "workspace_id",
+          "created_by"
+        ]
+      },
+      "ExpensesExpenseCreate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UuidV7"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "spent_on": {
+            "$ref": "#/components/schemas/Date"
+          },
+          "category": {
+            "$ref": "#/components/schemas/ExpensesExpenseCategory",
+            "default": "other"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "format": "int64",
+            "exclusiveMinimum": 0,
+            "x-scalars": {
+              "type": "int64"
+            }
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency",
+            "default": "USD"
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "spent_on",
+          "amount_cents"
+        ],
+        "additionalProperties": false
+      },
+      "ExpensesExpenseUpdate": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "spent_on": {
+            "$ref": "#/components/schemas/Date"
+          },
+          "category": {
+            "$ref": "#/components/schemas/ExpensesExpenseCategory"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "format": "int64",
+            "exclusiveMinimum": 0,
+            "x-scalars": {
+              "type": "int64"
+            }
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency"
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExpensesExpenseStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExpensesExpenseCategory": {
+        "type": "string",
+        "enum": [
+          "travel",
+          "food",
+          "equipment",
+          "other"
+        ]
+      },
+      "ExpensesExpenseStatus": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "submitted",
+          "approved",
+          "rejected"
+        ],
+        "description": "From draft: submitted. From submitted: draft. From approved: nothing. From rejected: draft, submitted."
+      },
+      "ExpensesDecision": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UuidV7",
+            "readOnly": true
+          },
+          "expense_id": {
+            "$ref": "#/components/schemas/UuidV7",
+            "x-scalars": {
+              "type": "link",
+              "to": "expenses:expense"
+            }
+          },
+          "decision": {
+            "$ref": "#/components/schemas/ExpensesDecisionDecision"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "format": "int64",
+            "x-scalars": {
+              "type": "int64"
+            }
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/DateTime",
+            "readOnly": true
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/Uuid",
+            "readOnly": true
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true
+          }
+        },
+        "required": [
+          "id",
+          "expense_id",
+          "decision",
+          "amount_cents",
+          "comment",
+          "created_at",
+          "workspace_id",
+          "created_by"
+        ]
+      },
+      "ExpensesDecisionCreate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UuidV7"
+          },
+          "expense_id": {
+            "$ref": "#/components/schemas/UuidV7",
+            "x-scalars": {
+              "type": "link",
+              "to": "expenses:expense"
+            }
+          },
+          "decision": {
+            "$ref": "#/components/schemas/ExpensesDecisionDecision"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "format": "int64",
+            "x-scalars": {
+              "type": "int64"
+            }
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          }
+        },
+        "required": [
+          "expense_id",
+          "decision",
+          "amount_cents"
+        ],
+        "additionalProperties": false
+      },
+      "ExpensesDecisionDecision": {
+        "type": "string",
+        "enum": [
+          "approved",
+          "rejected"
+        ]
+      },
+      "ExpensesPayment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UuidV7",
+            "readOnly": true
+          },
+          "expense_id": {
+            "$ref": "#/components/schemas/UuidV7",
+            "x-scalars": {
+              "type": "link",
+              "to": "expenses:expense",
+              "one": true
+            }
+          },
+          "paid_on": {
+            "$ref": "#/components/schemas/Date"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/DateTime",
+            "readOnly": true
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/Uuid",
+            "readOnly": true
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true
+          }
+        },
+        "required": [
+          "id",
+          "expense_id",
+          "paid_on",
+          "created_at",
+          "workspace_id",
+          "created_by"
+        ]
+      },
+      "ExpensesPaymentCreate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UuidV7"
+          },
+          "expense_id": {
+            "$ref": "#/components/schemas/UuidV7",
+            "x-scalars": {
+              "type": "link",
+              "to": "expenses:expense",
+              "one": true
+            }
+          },
+          "paid_on": {
+            "$ref": "#/components/schemas/Date"
+          }
+        },
+        "required": [
+          "expense_id",
+          "paid_on"
+        ],
+        "additionalProperties": false
+      },
+      "Currency": {
+        "enum": [
+          "AED",
+          "AFN",
+          "ALL",
+          "AMD",
+          "AOA",
+          "ARS",
+          "AUD",
+          "AWG",
+          "AZN",
+          "BAM",
+          "BBD",
+          "BDT",
+          "BHD",
+          "BIF",
+          "BMD",
+          "BND",
+          "BOB",
+          "BOV",
+          "BRL",
+          "BSD",
+          "BTN",
+          "BWP",
+          "BYN",
+          "BZD",
+          "CAD",
+          "CDF",
+          "CHE",
+          "CHF",
+          "CHW",
+          "CLF",
+          "CLP",
+          "CNY",
+          "COP",
+          "COU",
+          "CRC",
+          "CUP",
+          "CVE",
+          "CZK",
+          "DJF",
+          "DKK",
+          "DOP",
+          "DZD",
+          "EGP",
+          "ERN",
+          "ETB",
+          "EUR",
+          "FJD",
+          "FKP",
+          "GBP",
+          "GEL",
+          "GHS",
+          "GIP",
+          "GMD",
+          "GNF",
+          "GTQ",
+          "GYD",
+          "HKD",
+          "HNL",
+          "HTG",
+          "HUF",
+          "IDR",
+          "ILS",
+          "INR",
+          "IQD",
+          "IRR",
+          "ISK",
+          "JMD",
+          "JOD",
+          "JPY",
+          "KES",
+          "KGS",
+          "KHR",
+          "KMF",
+          "KPW",
+          "KRW",
+          "KWD",
+          "KYD",
+          "KZT",
+          "LAK",
+          "LBP",
+          "LKR",
+          "LRD",
+          "LSL",
+          "LYD",
+          "MAD",
+          "MDL",
+          "MGA",
+          "MKD",
+          "MMK",
+          "MNT",
+          "MOP",
+          "MRU",
+          "MUR",
+          "MVR",
+          "MWK",
+          "MXN",
+          "MXV",
+          "MYR",
+          "MZN",
+          "NAD",
+          "NGN",
+          "NIO",
+          "NOK",
+          "NPR",
+          "NZD",
+          "OMR",
+          "PAB",
+          "PEN",
+          "PGK",
+          "PHP",
+          "PKR",
+          "PLN",
+          "PYG",
+          "QAR",
+          "RON",
+          "RSD",
+          "RUB",
+          "RWF",
+          "SAR",
+          "SBD",
+          "SCR",
+          "SDG",
+          "SEK",
+          "SGD",
+          "SHP",
+          "SLE",
+          "SOS",
+          "SRD",
+          "SSP",
+          "STN",
+          "SVC",
+          "SYP",
+          "SZL",
+          "THB",
+          "TJS",
+          "TMT",
+          "TND",
+          "TOP",
+          "TRY",
+          "TTD",
+          "TWD",
+          "TZS",
+          "UAH",
+          "UGX",
+          "USD",
+          "USN",
+          "UYI",
+          "UYU",
+          "UYW",
+          "UZS",
+          "VED",
+          "VES",
+          "VND",
+          "VUV",
+          "WST",
+          "XAD",
+          "XAF",
+          "XAG",
+          "XAU",
+          "XBA",
+          "XBB",
+          "XBC",
+          "XBD",
+          "XCD",
+          "XCG",
+          "XDR",
+          "XOF",
+          "XPD",
+          "XPF",
+          "XPT",
+          "XSU",
+          "XTS",
+          "XUA",
+          "XXX",
+          "YER",
+          "ZAR",
+          "ZMW",
+          "ZWG"
+        ],
+        "pattern": "^[A-Z]{3}$",
+        "type": "string",
+        "title": "Currency",
+        "description": "Pick a currency, like USD or EUR",
+        "x-scalars": {
+          "type": "currency"
+        }
+      },
+      "Date": {
+        "format": "date",
+        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        "type": "string",
+        "title": "Date",
+        "description": "Year-month-day, like 2026-08-16",
+        "x-scalars": {
+          "type": "date"
+        }
+      },
+      "DateTime": {
+        "format": "date-time",
+        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$",
+        "type": "string",
+        "title": "Date and time",
+        "description": "An exact moment, with its time zone",
+        "x-scalars": {
+          "type": "date_time"
+        }
+      },
+      "Uuid": {
+        "format": "uuid",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+        "type": "string",
+        "title": "Unique ID",
+        "description": "A long ID with dashes, made by the computer",
+        "x-scalars": {
+          "type": "uuid"
+        }
+      },
+      "UuidV7": {
+        "format": "uuid",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+        "type": "string",
+        "title": "Time-ordered ID",
+        "description": "A unique ID that sorts by time",
+        "x-scalars": {
+          "type": "uuid_v7"
+        }
+      }
+    }
+  }
+}

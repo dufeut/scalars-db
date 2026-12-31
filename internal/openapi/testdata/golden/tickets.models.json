@@ -1,0 +1,347 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "test",
+    "version": "1",
+    "x-scalars": {
+      "format": 1
+    }
+  },
+  "paths": {
+    "/schemas": {
+      "get": {
+        "operationId": "getSchemas",
+        "summary": "Every shape of the models",
+        "description": "Not an address of the API. It lists the models, so that tools find them all.",
+        "responses": {
+          "200": {
+            "description": "The shapes, by domain and model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tickets": {
+                      "type": "object",
+                      "properties": {
+                        "ticket": {
+                          "type": "object",
+                          "properties": {
+                            "row": {
+                              "$ref": "#/components/schemas/TicketsTicket"
+                            },
+                            "create": {
+                              "$ref": "#/components/schemas/TicketsTicketCreate"
+                            },
+                            "update": {
+                              "$ref": "#/components/schemas/TicketsTicketUpdate"
+                            },
+                            "values": {
+                              "type": "object",
+                              "properties": {
+                                "priority": {
+                                  "$ref": "#/components/schemas/TicketsTicketPriority"
+                                },
+                                "status": {
+                                  "$ref": "#/components/schemas/TicketsTicketStatus"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "reply": {
+                          "type": "object",
+                          "properties": {
+                            "row": {
+                              "$ref": "#/components/schemas/TicketsReply"
+                            },
+                            "create": {
+                              "$ref": "#/components/schemas/TicketsReplyCreate"
+                            },
+                            "update": {
+                              "$ref": "#/components/schemas/TicketsReplyUpdate"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "TicketsTicket": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UuidV7",
+            "readOnly": true
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "priority": {
+            "$ref": "#/components/schemas/TicketsTicketPriority"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TicketsTicketStatus"
+          },
+          "assignee": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "solved_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DateTime"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "readOnly": true
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/DateTime",
+            "readOnly": true
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/Uuid",
+            "readOnly": true
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "description",
+          "priority",
+          "status",
+          "assignee",
+          "solved_at",
+          "created_at",
+          "workspace_id",
+          "created_by"
+        ]
+      },
+      "TicketsTicketCreate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UuidV7"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "priority": {
+            "$ref": "#/components/schemas/TicketsTicketPriority",
+            "default": "normal"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "TicketsTicketUpdate": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "priority": {
+            "$ref": "#/components/schemas/TicketsTicketPriority"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TicketsTicketStatus"
+          },
+          "assignee": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "TicketsTicketPriority": {
+        "type": "string",
+        "enum": [
+          "low",
+          "normal",
+          "high"
+        ]
+      },
+      "TicketsTicketStatus": {
+        "type": "string",
+        "enum": [
+          "open",
+          "waiting",
+          "solved"
+        ]
+      },
+      "TicketsReply": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UuidV7",
+            "readOnly": true
+          },
+          "ticket": {
+            "$ref": "#/components/schemas/UuidV7",
+            "x-scalars": {
+              "type": "link",
+              "to": "tickets:ticket"
+            }
+          },
+          "body": {
+            "type": "string",
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "internal": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/DateTime",
+            "readOnly": true
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/Uuid",
+            "readOnly": true
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true
+          }
+        },
+        "required": [
+          "id",
+          "ticket",
+          "body",
+          "internal",
+          "created_at",
+          "workspace_id",
+          "created_by"
+        ]
+      },
+      "TicketsReplyCreate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/UuidV7"
+          },
+          "ticket": {
+            "$ref": "#/components/schemas/UuidV7",
+            "x-scalars": {
+              "type": "link",
+              "to": "tickets:ticket"
+            }
+          },
+          "body": {
+            "type": "string",
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "internal": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "ticket",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "TicketsReplyUpdate": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string",
+            "x-scalars": {
+              "type": "text"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "DateTime": {
+        "format": "date-time",
+        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$",
+        "type": "string",
+        "title": "Date and time",
+        "description": "An exact moment, with its time zone",
+        "x-scalars": {
+          "type": "date_time"
+        }
+      },
+      "Uuid": {
+        "format": "uuid",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+        "type": "string",
+        "title": "Unique ID",
+        "description": "A long ID with dashes, made by the computer",
+        "x-scalars": {
+          "type": "uuid"
+        }
+      },
+      "UuidV7": {
+        "format": "uuid",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+        "type": "string",
+        "title": "Time-ordered ID",
+        "description": "A unique ID that sorts by time",
+        "x-scalars": {
+          "type": "uuid_v7"
+        }
+      }
+    }
+  }
+}

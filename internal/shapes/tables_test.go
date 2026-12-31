@@ -101,3 +101,11 @@ func TestTablesAreTheColumns(t *testing.T) {
 		}
 	}
 }
+
+func TestTablesTexts(t *testing.T) {
+	const text = `{"a":{"v":{"$kind":"embedded","n":"duration"},"m":{"b":"binary","h":"sha256","d":"duration","at":"time","on":"date","v":"v"}}}`
+	raw := func(f Field) bool { return f.Type.Raw }
+	want(t, "raw", those(build(t, text, ForTables)["AM"], raw, false), "b h d at")
+	want(t, "raw inside", those(build(t, text, ForTables)["AV"], raw, false), "")
+	want(t, "raw of the models", those(build(t, text, ForModels)["AM"], raw, false), "")
+}

@@ -44,8 +44,8 @@ type Shape struct {
 	Moves  map[string][]string
 }
 
-// place is where the models file has it.
-func (s *Shape) place() string {
+// Place is where the models file has it: "domain:model", or with a field.
+func (s *Shape) Place() string {
 	p := s.Domain + ":" + s.Model
 	if s.Field != "" {
 		p += "." + s.Field
@@ -86,6 +86,7 @@ type Type struct {
 	Many, One bool
 	Settings  map[string]any
 	Number    bool
+	Raw       bool // a text as Postgres writes it, not as scalars does
 	Nullable  bool // of a list's entries only: a field says it itself
 }
 
@@ -159,7 +160,7 @@ func Build(f *jsonx.Object, form Form, cat *catalog.Catalog) ([]*Shape, error) {
 	taken := map[string]*Shape{}
 	add := func(s *Shape) error {
 		if t := taken[s.Name]; t != nil {
-			return errs.New(errs.SameName, "%s and %s both give the name %s: rename one", t.place(), s.place(), s.Name)
+			return errs.New(errs.SameName, "%s and %s both give the name %s: rename one", t.Place(), s.Place(), s.Name)
 		}
 		taken[s.Name] = s
 		out = append(out, s)

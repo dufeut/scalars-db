@@ -127,9 +127,9 @@ func (b *builder) columns(t *physical.Table, d, m string, model *jsonx.Object, f
 	}
 	out := b.field(d, m, field, def)
 	out.Name, out.Nullable = c.Name, !c.NotNull
-	out.Type.Number = big[out.Type.Scalar]
+	b.asColumn(&out.Type)
 	if items := out.Type.Items; items != nil && c.Type != "jsonb" {
-		items.Number = big[items.Scalar]
+		b.asColumn(items)
 	}
 	return []Field{out}
 }
@@ -137,6 +137,18 @@ func (b *builder) columns(t *physical.Table, d, m string, model *jsonx.Object, f
 // big are the types that are text in scalars, to stay exact, and numbers in a
 // column, which engines send as such.
 var big = map[string]bool{"int64": true, "uint64": true, "decimal": true, "decimal128": true}
+
+// raw are the Postgres types whose text is not what scalars writes: \x6869,
+// 3 days 04:30:00, 14:30:00+00.
+var raw = map[string]bool{"bytea": true, "interval": true, "timetz": true}
+
+// asColumn says how a value of t leaves a column of its own. Inside jsonb it
+// stays as it was given.
+func (b *builder) asColumn(t *Type) {
+	if typ, ok := b.cat.Lookup(t.Scalar); ok && t.Kind == Scalar {
+		t.Number, t.Raw = big[typ.Name], raw[typ.PG.Type]
+	}
+}
 
 // field is a field of model d:m as scalars sees it.
 func (b *builder) field(d, m, name string, def any) Field {
