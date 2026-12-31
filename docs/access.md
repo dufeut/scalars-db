@@ -52,6 +52,9 @@ then say otherwise in its own `$db`:
   A `created_at` is a `date_time` with `"$db": { "default": "now", "set": "never" }`.
   `set` isn't for links with `many`, nor for fields inside an
   embedded model.
+  There is no `read_only` or `write_only`. Read-only is `"set": "never"`. For a value that nobody may read
+  through the API, such as the hash of a token, use a model of its own with `"access": "private"`, and let a
+  program of yours write it.
 - The word `org` is reserved for `access`, and refused for now.
 - Turning access on, or changing it for a model, is refused while the table has
   rows (`access_needs_empty_table`): nobody could say whose they are. If the app
