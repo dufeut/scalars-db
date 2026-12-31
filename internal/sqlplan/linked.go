@@ -95,7 +95,7 @@ func anyTable(*physical.Table) bool { return true }
 func linkedSQL(model string, links []inLink, schema, role string, keyOf func(*physical.Table) string) []string {
 	var b strings.Builder
 	line := func(depth int, format string, args ...any) {
-		b.WriteString(strings.Repeat("  ", depth) + fmt.Sprintf(format, args...) + "\n")
+		b.WriteString(indentf(depth, format, args...) + "\n")
 	}
 	b.WriteString("#variable_conflict use_variable\n")
 	line(0, "DECLARE")

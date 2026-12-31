@@ -16,11 +16,37 @@ programming language.**
 Always:
 
 1. Start every change on a branch off `main` (`feat/...`, `fix/...`, `docs/...`).
-2. Commit there; run the unit and integration tests (see `docs/HANDOFF.md`).
+2. Commit there; run the tests the change needs (see `## Testing`, and `docs/HANDOFF.md` for how).
 3. Merge into `main` locally, push `main`.
 4. Delete the branch, locally and on the remote if it was pushed.
 
 When the work is done, the only branch left is `main`.
+
+## Testing
+
+Always run the unit tests before merging; they need no database:
+
+    go test ./...
+
+Then, before merging to `main`, run integration tests to the scope of the change:
+
+- Docs, comments or non-Go only: unit tests only.
+- A behavior-preserving refactor: the integration tests of every affected package, not the
+  whole suite, *only when* the golden SQL tests show no diff **and** nothing changes runtime
+  behavior outside their coverage (shared execution paths, cross-package contracts). Scope the
+  run to cover every affected package, e.g.:
+
+      go test -tags=integration ./internal/sqlplan/...
+
+- Generated SQL, the physical schema, planning, access, attack, drift, history or execution:
+  the full integration suite.
+
+Before any release or tag: the full integration suite, unconditionally, whatever the change
+and whatever earlier runs showed.
+
+The golden SQL tests establish that the generated SQL is the same, not that runtime behavior
+is. A no-diff golden result is necessary but never sufficient on its own to skip the
+integration tests a change would otherwise need.
 
 ## After a large task
 

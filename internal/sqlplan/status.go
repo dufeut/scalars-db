@@ -120,6 +120,12 @@ func texts(vs []string) string {
 	return "ARRAY[" + strings.Join(out, ", ") + "]::text[]"
 }
 
+// indentf is format at the given depth, two spaces a level. The builders of the
+// function bodies (statusWriter.line, linkedSQL) share it.
+func indentf(depth int, format string, args ...any) string {
+	return strings.Repeat("  ", depth) + fmt.Sprintf(format, args...)
+}
+
 // statusOwner is the table that link of t leads to, t itself for "": see
 // physical.Table.Status. nil when it leads nowhere, as there may be between two
 // steps.
@@ -149,7 +155,7 @@ type statusWriter struct {
 }
 
 func (w *statusWriter) line(depth int, format string, args ...any) {
-	w.lines = append(w.lines, strings.Repeat("  ", depth)+fmt.Sprintf(format, args...))
+	w.lines = append(w.lines, indentf(depth, format, args...))
 }
 
 // body ends a function; declare are its variables.
