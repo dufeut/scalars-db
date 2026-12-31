@@ -1,0 +1,171 @@
+package shapes
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/dufeut/scalars-db/internal/catalog"
+	"github.com/dufeut/scalars-db/internal/errs"
+	"github.com/dufeut/scalars-db/internal/jsonx"
+	"github.com/dufeut/scalars-db/internal/models"
+	"github.com/dufeut/scalars-db/internal/physical"
+)
+
+type builder struct {
+	f      *jsonx.Object
+	form   Form
+	cat    *catalog.Catalog
+	schema *physical.Schema
+	enums  map[string]*Shape // by "domain:model.field"
+	held   map[string]bool   // embedded models that a shape holds
+}
+
+// table is the row of model d:m, and what adds and changes one.
+func (b *builder) table(d, m string, model *jsonx.Object) ([]*Shape, error) {
+	access := models.AccessOf(b.f, d, m)
+	if access == models.AccessPrivate {
+		return nil, nil
+	}
+	if b.form == ForTables {
+		return nil, errs.New(errs.UnsupportedSetting, "not built yet")
+	}
+	status, err := models.StatusOf(b.f, d, m, b.cat)
+	if err != nil {
+		return nil, err
+	}
+	name := Pascal(d, m)
+	shape := func(role Role, suffix string) *Shape {
+		return &Shape{Name: name + suffix, Domain: d, Model: m, Role: role}
+	}
+	row, create, update := shape(Row, ""), shape(Create, "Create"), shape(Update, "Update")
+
+	id := Field{Name: "id", Type: Type{Scalar: "uuid_v7"}}
+	create.Fields = append(create.Fields, id)
+	id.Required, id.ReadOnly = true, true
+	row.Fields = append(row.Fields, id)
+
+	for _, field := range models.Fields(model) {
+		set := models.SetOf(b.f, d, m, field, b.cat)
+		if slices.ContainsFunc(status.Since, func(s models.Since) bool { return s.Field == field }) ||
+			slices.ContainsFunc(status.Last, func(l models.LastChange) bool { return l.Field == field }) {
+			set = models.SetNever // the database writes over whatever is given
+		}
+		first, hasFirst := models.DefaultOf(b.f, d, m, field, b.cat)
+		for _, fd := range b.fields(d, m, model, field) {
+			read := fd
+			read.Required, read.ReadOnly = true, set == models.SetNever
+			row.Fields = append(row.Fields, read)
+			if set == "" || set == models.SetOnce {
+				given := fd
+				given.Required = !fd.Nullable && !hasFirst
+				if hasFirst {
+					if typ, _ := b.cat.Lookup(fd.Type.Scalar); models.IsNow(typ, first) {
+						given.Now = true
+					} else {
+						given.Default = first
+					}
+				}
+				create.Fields = append(create.Fields, given)
+			}
+			if set == "" || set == models.SetLater {
+				update.Fields = append(update.Fields, fd)
+			}
+		}
+	}
+	if access == models.AccessWorkspace {
+		row.Fields = append(row.Fields,
+			Field{Name: "workspace_id", Type: Type{Scalar: "uuid"}, Required: true, ReadOnly: true},
+			Field{Name: "created_by", Type: Type{Scalar: "string"}, Required: true, ReadOnly: true, Nullable: true})
+	}
+	out := []*Shape{row}
+	if access == models.AccessShared {
+		return out, nil // nobody writes it through the API
+	}
+	out = append(out, create)
+	if len(update.Fields) > 0 {
+		out = append(out, update)
+	}
+	return out, nil
+}
+
+// whole is the one shape of an embedded or a virtual model: it is given and
+// read as a whole.
+func (b *builder) whole(d, m string, model *jsonx.Object, role Role) *Shape {
+	s := &Shape{Name: Pascal(d, m), Domain: d, Model: m, Role: role}
+	for _, field := range models.Fields(model) {
+		def, _ := model.Get(field)
+		f := b.field(d, m, field, def)
+		f.Required = !f.Nullable
+		s.Fields = append(s.Fields, f)
+	}
+	return s
+}
+
+// fields are what the field of a table's row is: itself.
+func (b *builder) fields(d, m string, model *jsonx.Object, field string) []Field {
+	def, _ := model.Get(field)
+	return []Field{b.field(d, m, field, def)}
+}
+
+// field is a field of model d:m as scalars sees it.
+func (b *builder) field(d, m, name string, def any) Field {
+	r := models.Resolve(b.f, d, def, b.cat)
+	out := Field{Name: name, Nullable: models.IsNullable(b.f, d, def, b.cat)}
+	if r.Kind == models.Plain && r.Type.Name == "enum" {
+		out.enum = b.enum(d+":"+m+"."+name, r)
+		out.Type = Type{Kind: Ref, Ref: b.enums[out.enum].Name}
+		return out
+	}
+	out.Type = b.typeOf(r)
+	return out
+}
+
+// enum makes the shape of an enum's values, once, and returns its key. A copy
+// without values of its own has those of the field it copies.
+func (b *builder) enum(key string, r models.Resolved) string {
+	if r.Source != "" {
+		key = r.Source
+	}
+	if b.enums[key] != nil {
+		return key
+	}
+	place, field, _ := strings.Cut(key, ".")
+	d, m, _ := strings.Cut(place, ":")
+	s := &Shape{Name: Pascal(d, m, field), Domain: d, Model: m, Field: field, Role: Values, Values: valuesOf(r)}
+	if access := models.AccessOf(b.f, d, m); access != models.AccessPrivate {
+		if status, err := models.StatusOf(b.f, d, m, b.cat); err == nil {
+			s.Moves = status.Moves[field]
+		}
+	}
+	b.enums[key] = s
+	return key
+}
+
+func valuesOf(r models.Resolved) []string {
+	var out []string
+	if def, ok := r.Def.(*jsonx.Object); ok {
+		v, _ := def.Get("values")
+		list, _ := v.([]any)
+		for _, e := range list {
+			if s, ok := e.(string); ok {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+func (b *builder) typeOf(r models.Resolved) Type {
+	switch r.Kind {
+	case models.Link:
+		return Type{Kind: Link, To: r.Domain + ":" + r.Model, Many: r.Many, One: r.One}
+	case models.Embedded, models.Virtual:
+		b.held[r.Domain+":"+r.Model] = true
+		return Type{Kind: Ref, Ref: Pascal(r.Domain, r.Model)}
+	case models.List:
+		items := b.typeOf(*r.Items)
+		items.Nullable = r.Items.Null
+		return Type{Kind: List, Items: &items, Settings: models.SettingsOf(r)}
+	}
+	return Type{Kind: Scalar, Scalar: r.Type.Name, Settings: models.SettingsOf(r)}
+}

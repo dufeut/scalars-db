@@ -41,6 +41,7 @@ const (
 	LockTimeout             Code = "lock_timeout"
 	TableLocked             Code = "table_locked"
 	SQLFailed               Code = "sql_failed"
+	SameName                Code = "same_name"
 )
 
 // Error is a coded failure, optionally tied to a version and step.
