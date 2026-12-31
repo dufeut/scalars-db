@@ -152,6 +152,29 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, en
 		root.AddCommand(cmd)
 	}
 
+	var view, outFile string
+	shapes := &cobra.Command{
+		Use:   "openapi <bundle>",
+		Short: "Write the models as OpenAPI, for tools that generate code or docs; needs no database",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if v := scalarsdb.OpenAPIFor(view); v != scalarsdb.ForModels && v != scalarsdb.ForTables {
+				return fmt.Errorf("--for is models or tables, not %q", view)
+			}
+			opts := scalarsdb.OpenAPIOptions{For: scalarsdb.OpenAPIFor(view)}
+			if cmd.Flags().Changed("to") {
+				opts.To = &o.to
+			}
+			if err := writeOpenAPI(args[0], outFile, opts, stdout); err != nil {
+				return runFailure{err}
+			}
+			return nil
+		},
+	}
+	shapes.Flags().StringVar(&view, "for", string(scalarsdb.ForModels), "models: as scalars validates them, for an API of your own; tables: as PostgREST and Hasura send them")
+	shapes.Flags().StringVar(&outFile, "out", "", "the file to write (default stdout)")
+	root.AddCommand(shapes)
+
 	var owner string
 	roles := &cobra.Command{
 		Use:   "api-roles --user-role <name> --owner <login> [--issuer <url>]",
@@ -256,6 +279,22 @@ func openPool(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("bad database URL: %w", err)
 	}
 	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+func writeOpenAPI(path, out string, opts scalarsdb.OpenAPIOptions, stdout io.Writer) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	doc, err := scalarsdb.OpenAPI(raw, opts)
+	if err != nil {
+		return err
+	}
+	if out != "" {
+		return os.WriteFile(out, doc, 0o644)
+	}
+	_, err = stdout.Write(doc)
+	return err
 }
 
 func applyRoles(ctx context.Context, path string, check bool, o *options, stdout io.Writer) error {

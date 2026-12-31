@@ -1,0 +1,698 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "test",
+    "version": "1",
+    "x-scalars": {
+      "format": 1
+    }
+  },
+  "paths": {
+    "/schemas": {
+      "get": {
+        "operationId": "getSchemas",
+        "summary": "Every shape of the models",
+        "description": "Not an address of the API. It lists the models, so that tools find them all.",
+        "responses": {
+          "200": {
+            "description": "The shapes, by domain and model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "inspections": {
+                      "type": "object",
+                      "properties": {
+                        "template": {
+                          "type": "object",
+                          "properties": {
+                            "row": {
+                              "$ref": "#/components/schemas/InspectionsTemplate"
+                            },
+                            "create": {
+                              "$ref": "#/components/schemas/InspectionsTemplateCreate"
+                            },
+                            "update": {
+                              "$ref": "#/components/schemas/InspectionsTemplateUpdate"
+                            }
+                          }
+                        },
+                        "template_item": {
+                          "type": "object",
+                          "properties": {
+                            "row": {
+                              "$ref": "#/components/schemas/InspectionsTemplateItem"
+                            },
+                            "create": {
+                              "$ref": "#/components/schemas/InspectionsTemplateItemCreate"
+                            },
+                            "update": {
+                              "$ref": "#/components/schemas/InspectionsTemplateItemUpdate"
+                            }
+                          }
+                        },
+                        "inspection": {
+                          "type": "object",
+                          "properties": {
+                            "row": {
+                              "$ref": "#/components/schemas/InspectionsInspection"
+                            },
+                            "create": {
+                              "$ref": "#/components/schemas/InspectionsInspectionCreate"
+                            },
+                            "update": {
+                              "$ref": "#/components/schemas/InspectionsInspectionUpdate"
+                            },
+                            "values": {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "$ref": "#/components/schemas/InspectionsInspectionStatus"
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "answer": {
+                          "type": "object",
+                          "properties": {
+                            "row": {
+                              "$ref": "#/components/schemas/InspectionsAnswer"
+                            },
+                            "create": {
+                              "$ref": "#/components/schemas/InspectionsAnswerCreate"
+                            },
+                            "update": {
+                              "$ref": "#/components/schemas/InspectionsAnswerUpdate"
+                            },
+                            "values": {
+                              "type": "object",
+                              "properties": {
+                                "result": {
+                                  "$ref": "#/components/schemas/InspectionsAnswerResult"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "InspectionsTemplate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ScalarUuidV7",
+            "readOnly": true
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "archived": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/ScalarDateTime",
+            "readOnly": true
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/ScalarUuid",
+            "readOnly": true
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "archived",
+          "created_at",
+          "workspace_id",
+          "created_by"
+        ]
+      },
+      "InspectionsTemplateCreate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ScalarUuidV7"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "archived": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "InspectionsTemplateUpdate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "InspectionsTemplateItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ScalarUuidV7",
+            "readOnly": true
+          },
+          "template": {
+            "$ref": "#/components/schemas/ScalarUuidV7",
+            "x-scalars": {
+              "type": "link",
+              "to": "inspections:template"
+            }
+          },
+          "question": {
+            "type": "string"
+          },
+          "position": {
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": -2147483648,
+            "type": "integer",
+            "x-scalars": {
+              "type": "int32"
+            }
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/ScalarDateTime",
+            "readOnly": true
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/ScalarUuid",
+            "readOnly": true
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true
+          }
+        },
+        "required": [
+          "id",
+          "template",
+          "question",
+          "position",
+          "created_at",
+          "workspace_id",
+          "created_by"
+        ]
+      },
+      "InspectionsTemplateItemCreate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ScalarUuidV7"
+          },
+          "template": {
+            "$ref": "#/components/schemas/ScalarUuidV7",
+            "x-scalars": {
+              "type": "link",
+              "to": "inspections:template"
+            }
+          },
+          "question": {
+            "type": "string"
+          },
+          "position": {
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": -2147483648,
+            "type": "integer",
+            "default": 0,
+            "x-scalars": {
+              "type": "int32"
+            }
+          }
+        },
+        "required": [
+          "template",
+          "question"
+        ],
+        "additionalProperties": false
+      },
+      "InspectionsTemplateItemUpdate": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "position": {
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": -2147483648,
+            "type": "integer",
+            "x-scalars": {
+              "type": "int32"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "InspectionsInspection": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ScalarUuidV7",
+            "readOnly": true
+          },
+          "template": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScalarUuidV7"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-scalars": {
+              "type": "link",
+              "to": "inspections:template"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "place": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inspected_on": {
+            "$ref": "#/components/schemas/ScalarDate"
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/InspectionsInspectionStatus"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScalarDateTime"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "readOnly": true
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/ScalarDateTime",
+            "readOnly": true
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/ScalarUuid",
+            "readOnly": true
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true
+          }
+        },
+        "required": [
+          "id",
+          "template",
+          "title",
+          "place",
+          "inspected_on",
+          "comment",
+          "status",
+          "finished_at",
+          "created_at",
+          "workspace_id",
+          "created_by"
+        ]
+      },
+      "InspectionsInspectionCreate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ScalarUuidV7"
+          },
+          "template": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScalarUuidV7"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-scalars": {
+              "type": "link",
+              "to": "inspections:template"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "place": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inspected_on": {
+            "$ref": "#/components/schemas/ScalarDate",
+            "x-scalars": {
+              "default": "now"
+            }
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "InspectionsInspectionUpdate": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "place": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inspected_on": {
+            "$ref": "#/components/schemas/ScalarDate"
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/InspectionsInspectionStatus",
+            "description": "From draft: finished. From finished: nothing."
+          }
+        },
+        "additionalProperties": false
+      },
+      "InspectionsInspectionStatus": {
+        "type": "string",
+        "enum": [
+          "draft",
+          "finished"
+        ]
+      },
+      "InspectionsAnswer": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ScalarUuidV7",
+            "readOnly": true
+          },
+          "inspection": {
+            "$ref": "#/components/schemas/ScalarUuidV7",
+            "x-scalars": {
+              "type": "link",
+              "to": "inspections:inspection"
+            }
+          },
+          "question": {
+            "type": "string"
+          },
+          "position": {
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": -2147483648,
+            "type": "integer",
+            "x-scalars": {
+              "type": "int32"
+            }
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InspectionsAnswerResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/ScalarDateTime",
+            "readOnly": true
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/ScalarUuid",
+            "readOnly": true
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "readOnly": true
+          }
+        },
+        "required": [
+          "id",
+          "inspection",
+          "question",
+          "position",
+          "result",
+          "comment",
+          "created_at",
+          "workspace_id",
+          "created_by"
+        ]
+      },
+      "InspectionsAnswerCreate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ScalarUuidV7"
+          },
+          "inspection": {
+            "$ref": "#/components/schemas/ScalarUuidV7",
+            "x-scalars": {
+              "type": "link",
+              "to": "inspections:inspection"
+            }
+          },
+          "question": {
+            "type": "string"
+          },
+          "position": {
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": -2147483648,
+            "type": "integer",
+            "default": 0,
+            "x-scalars": {
+              "type": "int32"
+            }
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InspectionsAnswerResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          }
+        },
+        "required": [
+          "inspection",
+          "question"
+        ],
+        "additionalProperties": false
+      },
+      "InspectionsAnswerUpdate": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string"
+          },
+          "position": {
+            "format": "int32",
+            "maximum": 2147483647,
+            "minimum": -2147483648,
+            "type": "integer",
+            "x-scalars": {
+              "type": "int32"
+            }
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InspectionsAnswerResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-scalars": {
+              "type": "text"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "InspectionsAnswerResult": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "problem",
+          "not_applicable"
+        ]
+      },
+      "ScalarDate": {
+        "format": "date",
+        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        "type": "string",
+        "title": "Date",
+        "description": "Year-month-day, like 2026-08-16",
+        "x-scalars": {
+          "type": "date"
+        }
+      },
+      "ScalarDateTime": {
+        "format": "date-time",
+        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2})$",
+        "type": "string",
+        "title": "Date and time",
+        "description": "An exact moment, with its time zone",
+        "x-scalars": {
+          "type": "date_time"
+        }
+      },
+      "ScalarUuid": {
+        "format": "uuid",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+        "type": "string",
+        "title": "Unique ID",
+        "description": "A long ID with dashes, made by the computer",
+        "x-scalars": {
+          "type": "uuid"
+        }
+      },
+      "ScalarUuidV7": {
+        "format": "uuid",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+        "type": "string",
+        "title": "Time-ordered ID",
+        "description": "A unique ID that sorts by time",
+        "x-scalars": {
+          "type": "uuid_v7"
+        }
+      }
+    }
+  }
+}

@@ -31,7 +31,7 @@ type Error = errs.Error
 // Code names a class of failure; the values are stable.
 type Code = errs.Code
 
-// Every code Run can return in an Error.
+// Every code Run, ApplyRoles and OpenAPI can return in an Error.
 const (
 	InvalidBundle           = errs.InvalidBundle
 	ChecksumMismatch        = errs.ChecksumMismatch
@@ -66,4 +66,5 @@ const (
 	LockTimeout             = errs.LockTimeout
 	TableLocked             = errs.TableLocked
 	SQLFailed               = errs.SQLFailed
+	SameName                = errs.SameName
 )

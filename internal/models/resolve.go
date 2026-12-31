@@ -28,6 +28,7 @@ type Resolved struct {
 	Domain string
 	Model  string // Embedded, Virtual: the model; Link: the target
 	Items  *Resolved
+	Null   bool // of a list's Items: an entry may be null
 	Type   *catalog.Type
 	Def    any    // the definition, after following copies, with the settings that these have of their own
 	Source string // "domain:model.field" of the last copy followed, else ""; a copied enum with values of its own is the last one
@@ -127,6 +128,7 @@ func resolve(f *jsonx.Object, domain string, def any, cat *catalog.Catalog, seen
 			base.Kind = List
 			if inside {
 				it := resolve(f, domain, items, cat, seen, "", true)
+				it.Null = IsNullable(f, domain, items, cat)
 				base.Items = &it
 			}
 			return base
@@ -168,6 +170,7 @@ func resolve(f *jsonx.Object, domain string, def any, cat *catalog.Catalog, seen
 	out := withOwn(resolve(f, d, src, cat, way, key, inside && items == nil), def, domain, source)
 	if items != nil && inside && out.Kind == List {
 		it := resolve(f, domain, items, cat, seen, "", true)
+		it.Null = IsNullable(f, domain, items, cat)
 		out.Items = &it
 	}
 	return out

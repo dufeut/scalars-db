@@ -22,6 +22,7 @@ import (
 	"github.com/dufeut/scalars-db/internal/front"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func httpJob(version int) scalarsdb.Job {
@@ -825,5 +826,64 @@ func TestHTTPDepends(t *testing.T) {
 		merge := []string{"Prefer", "resolution=merge-duplicates,return=representation"}
 		a.want("an upsert with both", sam, "POST", "/d_deal?on_conflict=workspace_id,title", `{"title":"one","status":"lost","lost_reason":"price"}`, 200, []string{`"status":"lost"`}, merge...)
 		a.want("one without the reason that is there", sam, "POST", "/d_deal?on_conflict=workspace_id,title", `{"title":"one","status":"lost"}`, 400, no, merge...)
+	})
+}
+
+// What the OpenAPI file for tables says is what goes in and comes out.
+func TestHTTPOpenAPI(t *testing.T) {
+	raw, roles := bundletest.App("expenses")
+	doc, err := scalarsdb.OpenAPI(raw, scalarsdb.OpenAPIOptions{For: scalarsdb.ForTables})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fits := func(t *testing.T, name, value string) error {
+		t.Helper()
+		d, err := jsonschema.UnmarshalJSON(strings.NewReader(string(doc)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := jsonschema.NewCompiler()
+		if err := c.AddResource("doc.json", d); err != nil {
+			t.Fatal(err)
+		}
+		s, err := c.Compile("doc.json#/components/schemas/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := jsonschema.UnmarshalJSON(strings.NewReader(value))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if list, ok := v.([]any); ok && len(list) == 1 {
+			v = list[0]
+		}
+		return s.Validate(v)
+	}
+	onApp(t, raw, roles, nil, func(t *testing.T, a *app) {
+		sam := a.join("sam", "member")
+		send := func(what, token, method, path, shape, body string, status int, row string) string {
+			t.Helper()
+			if err := fits(t, shape, body); (err == nil) != (status < 300) {
+				t.Errorf("%s: the answer is %d, but the file says %v", what, status, err)
+			}
+			got := a.want(what, token, method, path, body, status, nil, "Prefer", "return=representation")
+			if status >= 300 {
+				return ""
+			}
+			if err := fits(t, row, got.Body); err != nil {
+				t.Errorf("%s: %s isn't a %s: %v", what, got, row, err)
+			}
+			var made []struct{ ID string }
+			if err := json.Unmarshal([]byte(got.Body), &made); err != nil || len(made) != 1 {
+				t.Fatal(what, got)
+			}
+			return made[0].ID
+		}
+		const table, create = "/expenses_expense", "ExpensesExpenseCreate"
+		id := send("an expense", sam, "POST", table, create, `{"title":"Taxi","spent_on":"2026-01-01","amount_cents":700}`, 201, "ExpensesExpense")
+		send("with a status", sam, "POST", table, create, `{"title":"Taxi","spent_on":"2026-01-01","amount_cents":700,"status":"approved"}`, 403, "")
+		send("without an amount", sam, "POST", table, create, `{"title":"Taxi","spent_on":"2026-01-01"}`, 400, "")
+		send("submit", sam, "PATCH", table+"?id=eq."+id, "ExpensesExpenseUpdate", `{"status":"submitted"}`, 200, "ExpensesExpense")
+		send("a decision", a.ann, "POST", "/expenses_decision", "ExpensesDecisionCreate", `{"expense_id":"`+id+`","decision":"approved","amount_cents":700}`, 201, "ExpensesDecision")
 	})
 }

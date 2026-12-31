@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/dufeut/scalars-db/internal/jsonx"
 )
 
 //go:embed scalars.json
@@ -31,7 +33,10 @@ type Catalog struct {
 type Type struct {
 	Name     string
 	PG       Postgres
-	Examples []string // valid values, as text; JSON for one that is not a string
+	Examples []string      // valid values, as text; JSON for one that is not a string
+	Schema   *jsonx.Object // JSON Schema of a value; not to be changed
+	Label    string
+	Hint     string
 }
 
 // Postgres is a type's Postgres mapping.
@@ -56,8 +61,11 @@ func Default() *Catalog {
 		var raw struct {
 			Version string `json:"version"`
 			Types   map[string]struct {
-				Aliases  []string `json:"aliases"`
-				Postgres Postgres `json:"postgres"`
+				Aliases  []string        `json:"aliases"`
+				Label    string          `json:"label"`
+				Hint     string          `json:"hint"`
+				Schema   json.RawMessage `json:"schema"`
+				Postgres Postgres        `json:"postgres"`
 				Examples struct {
 					Valid []json.RawMessage `json:"valid"`
 				} `json:"examples"`
@@ -68,7 +76,12 @@ func Default() *Catalog {
 		}
 		c := &Catalog{Version: raw.Version, Types: map[string]*Type{}}
 		for name, t := range raw.Types {
-			ty := &Type{Name: name, PG: t.Postgres}
+			ty := &Type{Name: name, PG: t.Postgres, Label: t.Label, Hint: t.Hint}
+			schema, err := jsonx.Decode(t.Schema)
+			if err != nil {
+				panic("catalog: broken embedded scalars.json: " + err.Error())
+			}
+			ty.Schema = schema.(*jsonx.Object)
 			for _, e := range t.Examples.Valid {
 				var s string
 				if t.Postgres.Type == "jsonb" || json.Unmarshal(e, &s) != nil {
