@@ -75,6 +75,9 @@ temporary tables to compare with, so the role needs the `TEMPORARY` privilege
 (every role has it by default), with access rules or rules on a status also `CREATE` on the
 database, and the server cannot be a read replica.
 
+An index or constraint of your own on those tables is reported too, as `extra`, and
+the exit code is 1 each time: compare the list with what you added yourself.
+
 Flags:
 
 | Flag | Meaning |
