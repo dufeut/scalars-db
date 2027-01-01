@@ -11,6 +11,16 @@ programming language.**
 - What doesn't fit stays ordinary SQL or code of the author's. Say so in the docs, and leave it alone in the tools.
 - Refuse what isn't known, with a message that says where. Never ignore it without a word.
 
+## Trying an idea: no app, no GUI
+
+The owner's rule (2026-12-31), after a page was built for a test app that didn't need one:
+
+- Try an idea in `Documents/trials/<name>`, never in this repo: a models file, a roles file, and a short script of checks against the API.
+  Example: `trials/lending`, `design/` and `lib/rules.mjs`. Reuse its helpers; they start and remove a throwaway Postgres and PostgREST.
+- Don't build a page or an app for it, unless the owner asks for one in those words. "Test it with a small app" means the design and its checks.
+- `scalars-db` applies and checks a bundle on a database it is given. Don't add a command that starts a local database or API, makes test people or
+  runs queries. If several real users ask for that, it is a small tool of its own that calls `scalars-db`.
+
 ## Git flow
 
 Always:

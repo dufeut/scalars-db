@@ -18,6 +18,11 @@ it is frozen since 2026-12-30, on a commit from before `v0.3.0`. When work on it
 **No new settings for now (2026-12-30).** Next is one real app on `v0.3.0`, with real users and data, through several changes of its
 models and a rollback. Fix what that finds; a new setting waits until a second app needs it.
 
+**A small trial, equipment lending (2026-12-31):** four models and two roles, 20 checks through PostgREST, `attack` with 0 findings. In
+`Documents/trials`, not here. "An item is out once at a time" has no setting and stays a partial unique index of the app's own; `drift` reports it
+and exits 1, as it does for any index that isn't in the models (now in the README). A test app gets no GUI, and this repo no command for a local
+setup: `CLAUDE.md`, "Trying an idea". It had made-up people and data, so the real app asked for above is still to come.
+
 **The models as OpenAPI (2026-12-31):** `scalars-db openapi`, README "The models as OpenAPI"; design in
 `docs/superpowers/specs/2026-12-31-openapi-design.md`. `internal/shapes` works out the shapes, `internal/openapi` writes them, so another format
 needs only another writer. It reads `$db` and adds no setting. Rows with their linked rows (`Details`) were dropped on purpose: their names
